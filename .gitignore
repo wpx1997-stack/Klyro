@@ -1,0 +1,16 @@
+/target
+**/target
+/node_modules
+**/node_modules
+/dist
+/src-tauri/gen
+/.tmp
+**/.tmp
+/.superpowers
+*.log
+.DS_Store
+Thumbs.db
+.idea
+.vscode
+.env
+.env.*

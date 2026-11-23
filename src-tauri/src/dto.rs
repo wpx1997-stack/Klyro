@@ -250,6 +250,48 @@ pub struct AppInfoDto {
     pub app_data_dir: String,
 }
 
+/// A connection-test request.
+///
+/// Carries optional secret fields (`password` / `passphrase`), so it
+/// deliberately does **not** derive `Debug` and must never be logged.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestConnectionRequest {
+    pub session_id: Option<String>,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub auth_type: AuthType,
+    pub key_path: Option<String>,
+    pub password: Option<String>,
+    pub passphrase: Option<String>,
+    pub trust_new_host: bool,
+    pub timeout_seconds: u64,
+    pub proxy_type: ProxyType,
+    pub jump_host: Option<String>,
+}
+
+impl TestConnectionRequest {
+    /// Normalizes the optional passphrase: an empty string means "no
+    /// passphrase" and becomes `None`.
+    pub fn normalized_passphrase(&self) -> Option<String> {
+        match &self.passphrase {
+            Some(passphrase) if !passphrase.is_empty() => Some(passphrase.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// The outcome of a successful connection test.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestConnectionResult {
+    pub ok: bool,
+    pub latency_ms: u128,
+    pub host: String,
+    pub port: u16,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CredentialState, FolderDto, SessionDto, SessionFormDto};

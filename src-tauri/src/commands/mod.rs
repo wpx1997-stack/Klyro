@@ -1,5 +1,6 @@
 //! Tauri command modules.
 
+pub mod connection;
 pub mod folders;
 pub mod sessions;
 pub mod settings;

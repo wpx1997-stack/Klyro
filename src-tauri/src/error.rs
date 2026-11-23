@@ -1,5 +1,6 @@
 //! Command-layer error type serialized to the frontend.
 
+use quickshell_core::CoreError;
 use quickshell_store::StoreError;
 use serde::Serialize;
 
@@ -31,6 +32,41 @@ impl CommandError {
     pub fn with_details(mut self, details: serde_json::Value) -> Self {
         self.details = Some(details);
         self
+    }
+
+    /// Maps a `quickshell-core` error to a frontend error code + details.
+    ///
+    /// Authentication errors are deliberately generic so they never reveal
+    /// whether a user does not exist or a password was wrong.
+    pub fn from_core(error: CoreError) -> Self {
+        match error {
+            CoreError::UnknownHostKey {
+                host,
+                port,
+                fingerprint,
+            } => CommandError::new("unknown_host_key", "未知主机密钥").with_details(
+                serde_json::json!({
+                    "host": host,
+                    "port": port,
+                    "fingerprint": fingerprint,
+                }),
+            ),
+            CoreError::HostKeyMismatch { .. } => {
+                CommandError::new("host_key_mismatch", "主机密钥不匹配")
+            }
+            CoreError::Auth(_) => CommandError::new("auth", "认证失败"),
+            CoreError::Key(_) => CommandError::new("key", "私钥错误"),
+            CoreError::Ssh(_) => CommandError::new("ssh", "SSH 连接错误"),
+            CoreError::Sftp(_) => CommandError::new("ssh", "SFTP 连接错误"),
+            CoreError::Io(_) => CommandError::new("io", "网络错误"),
+            CoreError::InvalidConfig(_) => CommandError::new("invalid_input", "输入无效"),
+        }
+    }
+}
+
+impl From<CoreError> for CommandError {
+    fn from(error: CoreError) -> Self {
+        CommandError::from_core(error)
     }
 }
 

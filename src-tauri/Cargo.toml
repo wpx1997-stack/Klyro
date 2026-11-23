@@ -26,6 +26,8 @@ keyring = "4"
 secrecy = "0.10"
 uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["sync", "rt-multi-thread", "time", "net", "macros"] }
+dirs = "6"
+quickshell-core = { path = "../crates/quickshell-core" }
 quickshell-store = { path = "../crates/quickshell-store" }
 
 [dev-dependencies]

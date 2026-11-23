@@ -27,7 +27,9 @@ impl ConnectConfig {
             return Err(CoreError::InvalidConfig("host is required".into()));
         }
         if self.port == 0 {
-            return Err(CoreError::InvalidConfig("port must be between 1 and 65535".into()));
+            return Err(CoreError::InvalidConfig(
+                "port must be between 1 and 65535".into(),
+            ));
         }
         if self.user.trim().is_empty() {
             return Err(CoreError::InvalidConfig("user is required".into()));
@@ -113,6 +115,9 @@ mod tests {
     fn debug_output_does_not_leak_password() {
         let cfg = valid();
         let rendered = format!("{cfg:?}");
-        assert!(!rendered.contains("test"), "secret leaked in Debug: {rendered}");
+        assert!(
+            !rendered.contains("test"),
+            "secret leaked in Debug: {rendered}"
+        );
     }
 }

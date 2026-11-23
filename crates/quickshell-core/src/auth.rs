@@ -18,11 +18,8 @@ mod tests {
     use tempfile::{tempdir, TempDir};
 
     fn write_test_key(dir: &TempDir, passphrase: Option<&str>) -> PathBuf {
-        let key = ssh_key::PrivateKey::random(
-            &mut rand::rngs::OsRng,
-            ssh_key::Algorithm::Ed25519,
-        )
-        .expect("generate test key");
+        let key = ssh_key::PrivateKey::random(&mut rand::rngs::OsRng, ssh_key::Algorithm::Ed25519)
+            .expect("generate test key");
 
         let key = if let Some(passphrase) = passphrase {
             key.encrypt(&mut rand::rngs::OsRng, passphrase)

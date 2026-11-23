@@ -1,0 +1,34 @@
+//! Shared application state managed by Tauri.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use quickshell_store::Store;
+
+use crate::vault::CredentialStore;
+
+/// Absolute paths for the on-disk application data.
+pub struct AppPaths {
+    pub db: PathBuf,
+    pub known_hosts: PathBuf,
+    pub app_data: PathBuf,
+}
+
+/// State shared by every command.
+pub struct AppState {
+    pub store: Arc<Mutex<Store>>,
+    pub vault: Arc<dyn CredentialStore>,
+    pub paths: AppPaths,
+    pub test_lock: tokio::sync::Mutex<()>,
+}
+
+impl AppState {
+    pub fn new(store: Store, vault: Arc<dyn CredentialStore>, paths: AppPaths) -> Self {
+        AppState {
+            store: Arc::new(Mutex::new(store)),
+            vault,
+            paths,
+            test_lock: tokio::sync::Mutex::new(()),
+        }
+    }
+}

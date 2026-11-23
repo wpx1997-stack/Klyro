@@ -1,17 +1,85 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+//! QuickShell Tauri application entry point.
+
+pub mod commands;
+pub mod dto;
+pub mod error;
 pub mod secrets;
+pub mod state;
 pub mod vault;
 
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
+use std::sync::Arc;
+
+use tauri::Manager;
+use tauri_plugin_dialog::DialogExt;
+
+use crate::state::{AppPaths, AppState};
+use crate::vault::CredentialStore;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let paths = match resolve_paths(app) {
+                Ok(paths) => paths,
+                Err(message) => {
+                    show_fatal(app, message);
+                    return Ok(());
+                }
+            };
+
+            let store = match quickshell_store::Store::open(&paths.db) {
+                Ok(store) => store,
+                Err(error) => {
+                    show_fatal(app, format!("无法初始化数据库：{error}"));
+                    return Ok(());
+                }
+            };
+
+            let vault: Arc<dyn CredentialStore> = Arc::new(crate::vault::KeyringStore::new());
+            app.manage(AppState::new(store, vault, paths));
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::folders::list_folders,
+            commands::folders::create_folder,
+            commands::folders::rename_folder,
+            commands::folders::delete_folder,
+            commands::settings::get_settings,
+            commands::settings::update_settings,
+            commands::settings::get_app_info,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// Resolves the app-data directory and the paths derived from it.
+fn resolve_paths(app: &tauri::App) -> Result<AppPaths, String> {
+    let app_data = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法确定应用数据目录：{e}"))?;
+    std::fs::create_dir_all(&app_data)
+        .map_err(|e| format!("无法创建应用数据目录 {}：{e}", app_data.display()))?;
+    Ok(AppPaths {
+        db: app_data.join("quickshell.db"),
+        known_hosts: app_data.join("known_hosts"),
+        app_data,
+    })
+}
+
+/// Shows a non-blocking error dialog and exits after the user acknowledges it.
+///
+/// `blocking_show` must not run on the main thread; the async `show` here runs
+/// through the event loop, so it is safe to call from `setup`.
+fn show_fatal(app: &tauri::App, message: String) {
+    eprintln!("QuickShell 启动失败：{message}");
+    let handle = app.handle().clone();
+    handle
+        .dialog()
+        .message(message)
+        .title("QuickShell")
+        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+        .show(move |_| handle.exit(1));
 }

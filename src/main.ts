@@ -1,5 +1,8 @@
 import { renderBootError, renderShell } from "./app";
+import { toIpcError } from "./ipc/errors";
 import { applyAppearance, type AppearanceSettings } from "./lib/theme";
+import { AppStore } from "./store/app-store";
+import { renderSessionManager } from "./views/session-manager";
 
 const DEFAULT_APPEARANCE: AppearanceSettings = {
   theme: "dark",
@@ -7,23 +10,25 @@ const DEFAULT_APPEARANCE: AppearanceSettings = {
   density: "compact",
 };
 
-function boot(): void {
-  // Apply the default appearance before rendering the shell. Settings are
-  // loaded and applied in a later task; for now this keeps the dark shell
-  // consistent with `index.html` and avoids a white flash.
-  applyAppearance(DEFAULT_APPEARANCE);
-
+async function boot(): Promise<void> {
   const root = document.getElementById("app");
   if (!root) {
     return;
   }
 
+  const store = new AppStore();
   try {
-    renderShell(root);
+    await store.loadAll();
+    const snapshot = store.snapshot();
+
+    // Apply the persisted appearance before rendering so the shell never
+    // flashes with the wrong theme; fall back to dark defaults on first run.
+    applyAppearance(snapshot.settings ?? DEFAULT_APPEARANCE);
+
+    renderShell(root, renderSessionManager(store));
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    renderBootError(root, message);
+    renderBootError(root, toIpcError(error).message);
   }
 }
 
-boot();
+void boot();

@@ -4,9 +4,10 @@
 
 ## 当前阶段
 
-- UI/UX 高保真原型已完成并归档到 [`prototype/`](prototype/)
-- 技术方案与实施计划已定稿，准备进入 M0：工具链 + Tauri 骨架 + SSH 核心
-- 当前机器还缺 Rust/MSVC 工具链，安装后开始写正式代码
+- M0 已完成（2026-11-23）：Rust/MSVC 工具链、Tauri 2 桌面壳、`quickshell-core`
+  （密码/公钥认证、known_hosts、命令执行、SFTP 目录读取）和 `ssh-probe` CLI。
+- 下一步进入 M1：SQLite 会话存储 + 会话管理 UI。
+- UI/UX 高保真原型已完成并归档到 [`prototype/`](prototype/)，仅作设计参考。
 
 ## 文档
 
@@ -21,10 +22,10 @@
 QuickShell/
 ├─ prototype/    纯前端原型（不参与正式构建）
 ├─ docs/         规格、架构、路线、实施计划
-├─ crates/       Rust 核心（规划：quickshell-core）
+├─ crates/       Rust 核心（quickshell-core）
 ├─ tools/        ssh-probe 等开发工具
 ├─ src/          正式前端（TypeScript / Vite）
-└─ src-tauri/    Tauri 2 桌面壳（待创建）
+└─ src-tauri/    Tauri 2 桌面壳
 ```
 
 ## 运行原型
@@ -51,11 +52,11 @@ node serve.js
 
 Windows 10/11 优先，核心从一开始保持 macOS-ready；不会硬编码 Windows 路径/API。
 
-## 下一步（M0）
+## 下一步（M1）
 
-1. 安装 Rust + MSVC Build Tools
-2. 搭 Tauri 2 骨架与 Cargo workspace
-3. 用 `ssh-probe` 跑通密码/公钥、known_hosts、exec、SFTP
-4. 通过后再进入会话管理和真实终端
+1. 设计 SQLite schema（文件夹 / 会话 / 设置）
+2. 用 Windows Credential Manager 保存密码和私钥口令
+3. 实现 Tauri commands：会话与分组 CRUD、设置
+4. 用正式前端替换 hello 页面，完成会话管理、会话编辑器弹框和快速连接
 
-完整步骤见 [M0 实施计划](docs/superpowers/plans/2026-11-23-quickshell-ssh-core.md)。
+完整阶段见 [实施路线](docs/ROADMAP.md)。

@@ -179,9 +179,8 @@ pub struct SessionInput {
     pub forwards: Vec<ForwardInput>,
 }
 
-/// The colour scheme setting (the only persisted enumeration; others that look
-/// like enums — accent, density, cursor — are kept as free strings so the UI
-/// can evolve them without a schema change).
+/// The colour scheme setting. Unknown values in stored JSON fall back to the
+/// dark default when read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeSetting {
@@ -221,18 +220,50 @@ impl<'de> Deserialize<'de> for ThemeSetting {
     }
 }
 
+/// Accent colour options. Unknown values in stored JSON fail deserialization
+/// and fall back to the default (blue) when read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    #[default]
+    Blue,
+    Cyan,
+    Purple,
+    Green,
+    Amber,
+}
+
+/// Layout density options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    #[default]
+    Compact,
+    Comfortable,
+}
+
+/// Terminal cursor style options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorStyle {
+    #[default]
+    Block,
+    Bar,
+    Underline,
+}
+
 /// Global application settings, serialized as a single JSON document under the
 /// `app` key in the `settings` table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub theme: ThemeSetting,
-    pub accent: String,
-    pub density: String,
+    pub accent: Accent,
+    pub density: Density,
     pub terminal_font: String,
     pub terminal_font_size: i32,
     pub terminal_line_height: f64,
-    pub terminal_cursor: String,
+    pub terminal_cursor: CursorStyle,
     pub terminal_cursor_blink: bool,
     pub scrollback: i32,
     pub confirm_close: bool,
@@ -242,12 +273,12 @@ impl Default for AppSettings {
     fn default() -> Self {
         AppSettings {
             theme: ThemeSetting::Dark,
-            accent: "blue".into(),
-            density: "compact".into(),
+            accent: Accent::Blue,
+            density: Density::Compact,
             terminal_font: "Cascadia Code, SF Mono, Menlo, JetBrains Mono, monospace".into(),
             terminal_font_size: 14,
             terminal_line_height: 1.4,
-            terminal_cursor: "block".into(),
+            terminal_cursor: CursorStyle::Block,
             terminal_cursor_blink: true,
             scrollback: 10000,
             confirm_close: true,

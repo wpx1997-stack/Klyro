@@ -56,7 +56,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use crate::models::{AppSettings, ThemeSetting};
+    use crate::models::{Accent, AppSettings, ThemeSetting};
     use crate::Store;
 
     #[test]
@@ -85,5 +85,13 @@ mod tests {
         assert_eq!(s.terminal_font_size, 24);
         assert_eq!(s.terminal_line_height, 1.8);
         assert_eq!(s.scrollback, 1000);
+    }
+
+    #[test]
+    fn unknown_accent_falls_back_to_default() {
+        let store = Store::open_in_memory().unwrap();
+        let json = r#"{"theme":"light","accent":"neon","density":"compact","terminalFont":"monospace","terminalFontSize":14,"terminalLineHeight":1.4,"terminalCursor":"block","terminalCursorBlink":true,"scrollback":10000,"confirmClose":true}"#;
+        store.set_setting_raw_for_test("app", json).unwrap();
+        assert_eq!(store.get_settings().unwrap().accent, Accent::Blue);
     }
 }

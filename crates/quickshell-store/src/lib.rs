@@ -15,6 +15,6 @@ mod settings;
 pub use db::Store;
 pub use error::StoreError;
 pub use models::{
-    AppSettings, AuthType, Folder, Forward, ForwardInput, ForwardType, ProxyType, Session,
-    SessionInput, ThemeSetting,
+    Accent, AppSettings, AuthType, CursorStyle, Density, Folder, Forward, ForwardInput,
+    ForwardType, ProxyType, Session, SessionInput, ThemeSetting,
 };

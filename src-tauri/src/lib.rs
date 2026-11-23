@@ -4,6 +4,7 @@ pub mod commands;
 pub mod dto;
 pub mod error;
 pub mod secrets;
+pub mod services;
 pub mod state;
 pub mod vault;
 
@@ -46,6 +47,11 @@ pub fn run() {
             commands::folders::create_folder,
             commands::folders::rename_folder,
             commands::folders::delete_folder,
+            commands::sessions::list_sessions,
+            commands::sessions::create_session,
+            commands::sessions::update_session,
+            commands::sessions::delete_session,
+            commands::sessions::duplicate_session,
             commands::settings::get_settings,
             commands::settings::update_settings,
             commands::settings::get_app_info,

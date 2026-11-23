@@ -1,8 +1,10 @@
 //! camelCase DTOs exchanged with the frontend.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use quickshell_store::Folder;
+use quickshell_store::{
+    AuthType, Folder, Forward, ForwardInput, ForwardType, ProxyType, Session, SessionInput,
+};
 
 /// A folder as returned to the frontend.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -29,6 +31,213 @@ impl From<Folder> for FolderDto {
     }
 }
 
+/// Whether the credential a session needs is available. Serialized as
+/// `present | missing | not_required | unavailable`; it never carries the
+/// secret value itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialState {
+    Present,
+    Missing,
+    NotRequired,
+    Unavailable,
+}
+
+/// A forwarding rule as returned to the frontend (without `session_id`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardDto {
+    pub id: String,
+    pub r#type: ForwardType,
+    pub bind: String,
+    pub local_port: i64,
+    pub remote_host: Option<String>,
+    pub remote_port: Option<i64>,
+    pub enabled: bool,
+}
+
+impl From<Forward> for ForwardDto {
+    fn from(forward: Forward) -> Self {
+        ForwardDto {
+            id: forward.id,
+            r#type: forward.r#type,
+            bind: forward.bind,
+            local_port: forward.local_port,
+            remote_host: forward.remote_host,
+            remote_port: forward.remote_port,
+            enabled: forward.enabled,
+        }
+    }
+}
+
+/// A session plus its forwarding rules and credential state, returned to the
+/// frontend. Never contains secret material.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDto {
+    pub id: String,
+    pub name: String,
+    pub folder_id: Option<String>,
+    pub host: String,
+    pub port: i64,
+    pub user: String,
+    pub auth_type: AuthType,
+    pub key_path: Option<String>,
+    pub proxy_type: ProxyType,
+    pub proxy_host: Option<String>,
+    pub proxy_port: Option<i64>,
+    pub jump_host: Option<String>,
+    pub keepalive: i64,
+    pub timeout: i64,
+    pub auto_reconnect: bool,
+    pub default_path: Option<String>,
+    pub start_command: Option<String>,
+    pub log_enabled: bool,
+    pub tags: Vec<String>,
+    pub note: Option<String>,
+    pub color: String,
+    pub favorite: bool,
+    pub last_connected_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub forwards: Vec<ForwardDto>,
+    pub credential_state: CredentialState,
+}
+
+/// Builds a [`SessionDto`] from a stored [`Session`] and its computed
+/// [`CredentialState`], copying every field.
+pub fn to_session_dto(session: Session, state: CredentialState) -> SessionDto {
+    SessionDto {
+        id: session.id,
+        name: session.name,
+        folder_id: session.folder_id,
+        host: session.host,
+        port: session.port,
+        user: session.user,
+        auth_type: session.auth_type,
+        key_path: session.key_path,
+        proxy_type: session.proxy_type,
+        proxy_host: session.proxy_host,
+        proxy_port: session.proxy_port,
+        jump_host: session.jump_host,
+        keepalive: session.keepalive,
+        timeout: session.timeout,
+        auto_reconnect: session.auto_reconnect,
+        default_path: session.default_path,
+        start_command: session.start_command,
+        log_enabled: session.log_enabled,
+        tags: session.tags,
+        note: session.note,
+        color: session.color,
+        favorite: session.favorite,
+        last_connected_at: session.last_connected_at,
+        created_at: session.created_at,
+        updated_at: session.updated_at,
+        forwards: session.forwards.into_iter().map(ForwardDto::from).collect(),
+        credential_state: state,
+    }
+}
+
+/// A forwarding rule submitted by the frontend (no id).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardFormDto {
+    pub r#type: ForwardType,
+    pub bind: String,
+    pub local_port: i64,
+    pub remote_host: Option<String>,
+    pub remote_port: Option<i64>,
+    pub enabled: bool,
+}
+
+impl ForwardFormDto {
+    /// Converts to the store's [`ForwardInput`] representation.
+    pub fn into_input(self) -> ForwardInput {
+        ForwardInput {
+            r#type: self.r#type,
+            bind: self.bind,
+            local_port: self.local_port,
+            remote_host: self.remote_host,
+            remote_port: self.remote_port,
+            enabled: self.enabled,
+        }
+    }
+}
+
+/// A session submitted by the frontend for creation or update.
+///
+/// Carries optional secret fields (`password` / `passphrase`), so it
+/// deliberately does **not** derive `Debug` and must never be logged.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFormDto {
+    pub name: String,
+    pub folder_id: Option<String>,
+    pub host: String,
+    pub port: i64,
+    pub user: String,
+    pub auth_type: AuthType,
+    pub key_path: Option<String>,
+    pub proxy_type: ProxyType,
+    pub proxy_host: Option<String>,
+    pub proxy_port: Option<i64>,
+    pub jump_host: Option<String>,
+    pub keepalive: i64,
+    pub timeout: i64,
+    pub auto_reconnect: bool,
+    pub default_path: Option<String>,
+    pub start_command: Option<String>,
+    pub log_enabled: bool,
+    pub tags: Vec<String>,
+    pub note: Option<String>,
+    pub color: String,
+    pub favorite: bool,
+    pub forwards: Vec<ForwardFormDto>,
+    pub password: Option<String>,
+    pub passphrase: Option<String>,
+    pub clear_password: bool,
+    pub clear_passphrase: bool,
+}
+
+impl SessionFormDto {
+    /// Converts the non-secret fields into a validated [`SessionInput`].
+    ///
+    /// The caller is responsible for extracting the secret fields first and
+    /// passing them to the secret-planning layer.
+    pub fn into_input(self) -> Result<SessionInput, quickshell_store::StoreError> {
+        let input = SessionInput {
+            name: self.name,
+            folder_id: self.folder_id,
+            host: self.host,
+            port: self.port,
+            user: self.user,
+            auth_type: self.auth_type,
+            key_path: self.key_path,
+            proxy_type: self.proxy_type,
+            proxy_host: self.proxy_host,
+            proxy_port: self.proxy_port,
+            jump_host: self.jump_host,
+            keepalive: self.keepalive,
+            timeout: self.timeout,
+            auto_reconnect: self.auto_reconnect,
+            default_path: self.default_path,
+            start_command: self.start_command,
+            log_enabled: self.log_enabled,
+            tags: self.tags,
+            note: self.note,
+            color: self.color,
+            favorite: self.favorite,
+            forwards: self
+                .forwards
+                .into_iter()
+                .map(ForwardFormDto::into_input)
+                .collect(),
+        };
+        input.validate()?;
+        Ok(input)
+    }
+}
+
 /// Application settings are passed through unchanged: `AppSettings` is already
 /// camelCase.
 pub type AppSettingsDto = quickshell_store::AppSettings;
@@ -43,8 +252,8 @@ pub struct AppInfoDto {
 
 #[cfg(test)]
 mod tests {
-    use super::FolderDto;
-    use quickshell_store::Folder;
+    use super::{CredentialState, FolderDto, SessionDto, SessionFormDto};
+    use quickshell_store::{AuthType, Folder, ForwardType};
 
     #[test]
     fn folder_dto_uses_camel_case_fields() {
@@ -60,5 +269,99 @@ mod tests {
         let json = serde_json::to_string(&dto).unwrap();
         assert!(json.contains("\"parentId\":null"));
         assert!(json.contains("\"createdAt\":\"t\""));
+    }
+
+    #[test]
+    fn credential_state_serializes_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&CredentialState::Present).unwrap(),
+            "\"present\""
+        );
+        assert_eq!(
+            serde_json::to_string(&CredentialState::Missing).unwrap(),
+            "\"missing\""
+        );
+        assert_eq!(
+            serde_json::to_string(&CredentialState::NotRequired).unwrap(),
+            "\"not_required\""
+        );
+        assert_eq!(
+            serde_json::to_string(&CredentialState::Unavailable).unwrap(),
+            "\"unavailable\""
+        );
+    }
+
+    #[test]
+    fn session_dto_uses_camel_case_fields() {
+        let dto = SessionDto {
+            id: "s-1".into(),
+            name: "web".into(),
+            folder_id: None,
+            host: "h".into(),
+            port: 22,
+            user: "u".into(),
+            auth_type: AuthType::Password,
+            key_path: None,
+            proxy_type: quickshell_store::ProxyType::None,
+            proxy_host: None,
+            proxy_port: None,
+            jump_host: None,
+            keepalive: 30,
+            timeout: 10,
+            auto_reconnect: true,
+            default_path: None,
+            start_command: None,
+            log_enabled: true,
+            tags: vec![],
+            note: None,
+            color: "blue".into(),
+            favorite: false,
+            last_connected_at: None,
+            created_at: "t".into(),
+            updated_at: "t".into(),
+            forwards: vec![super::ForwardDto {
+                id: "f-1".into(),
+                r#type: ForwardType::Local,
+                bind: "127.0.0.1".into(),
+                local_port: 3306,
+                remote_host: Some("db".into()),
+                remote_port: Some(3306),
+                enabled: true,
+            }],
+            credential_state: CredentialState::Present,
+        };
+        let json = serde_json::to_string(&dto).unwrap();
+        assert!(json.contains("\"credentialState\":\"present\""));
+        assert!(json.contains("\"autoReconnect\":true"));
+        assert!(json.contains("\"logEnabled\":true"));
+        assert!(json.contains("\"lastConnectedAt\":null"));
+        assert!(json.contains("\"localPort\":3306"));
+    }
+
+    #[test]
+    fn session_form_dto_deserializes_camel_case() {
+        let json = r#"{
+            "name": "web",
+            "host": "h",
+            "port": 22,
+            "user": "u",
+            "authType": "password",
+            "proxyType": "none",
+            "keepalive": 30,
+            "timeout": 10,
+            "autoReconnect": true,
+            "logEnabled": true,
+            "tags": [],
+            "color": "blue",
+            "favorite": false,
+            "forwards": [],
+            "clearPassword": false,
+            "clearPassphrase": false
+        }"#;
+        let form: SessionFormDto = serde_json::from_str(json).unwrap();
+        assert_eq!(form.name, "web");
+        assert_eq!(form.auth_type, AuthType::Password);
+        let input = form.into_input().unwrap();
+        assert_eq!(input.host, "h");
     }
 }

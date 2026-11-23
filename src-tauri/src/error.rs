@@ -3,6 +3,7 @@
 use quickshell_store::StoreError;
 use serde::Serialize;
 
+use crate::secrets::SecretError;
 use crate::vault::VaultError;
 
 /// An error returned by a Tauri command, serialized as
@@ -47,6 +48,12 @@ impl From<StoreError> for CommandError {
 impl From<VaultError> for CommandError {
     fn from(error: VaultError) -> Self {
         CommandError::new("credential", error.to_string())
+    }
+}
+
+impl From<SecretError> for CommandError {
+    fn from(error: SecretError) -> Self {
+        CommandError::new("invalid_input", error.to_string())
     }
 }
 

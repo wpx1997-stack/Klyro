@@ -1,6 +1,7 @@
 //! Tauri command modules.
 
 pub mod folders;
+pub mod sessions;
 pub mod settings;
 
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use quickshell_store::Store;
 
 use crate::error::CommandError;
 use crate::state::AppState;
+use crate::vault::CredentialStore;
 
 /// Runs `f` with a mutable [`Store`] guard on the blocking thread pool, so
 /// SQLite work never blocks the async runtime or the UI thread.
@@ -23,6 +25,25 @@ where
             .lock()
             .map_err(|_| CommandError::internal("存储锁不可用"))?;
         f(&mut guard)
+    })
+    .await
+    .map_err(|e| CommandError::internal(e.to_string()))?
+}
+
+/// Like [`with_store`], but also hands the shared [`CredentialStore`] to the
+/// closure, for commands that touch both SQLite and the credential store.
+pub(crate) async fn with_store_and_vault<T, F>(state: &AppState, f: F) -> Result<T, CommandError>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut Store, &dyn CredentialStore) -> Result<T, CommandError> + Send + 'static,
+{
+    let store = Arc::clone(&state.store);
+    let vault = Arc::clone(&state.vault);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = store
+            .lock()
+            .map_err(|_| CommandError::internal("存储锁不可用"))?;
+        f(&mut guard, vault.as_ref())
     })
     .await
     .map_err(|e| CommandError::internal(e.to_string()))?

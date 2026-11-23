@@ -27,3 +27,6 @@ secrecy = "0.10"
 uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["sync", "rt-multi-thread", "time", "net", "macros"] }
 quickshell-store = { path = "../crates/quickshell-store" }
+
+[dev-dependencies]
+tempfile = "3"

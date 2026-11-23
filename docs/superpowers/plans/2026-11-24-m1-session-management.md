@@ -470,7 +470,8 @@ git commit -m "feat(vault): add OS credential store and secret change planning"
   - `CommandError { code: String, message: String, details: Option<serde_json::Value> }`
   - `FolderDto { id, name, parentId, sortOrder, createdAt, updatedAt }`
   - `AppSettingsDto = quickshell_store::AppSettings`（camelCase）
-  - Tauri commands `list_folders`、`create_folder`、`rename_folder`、`delete_folder`、`get_settings`、`update_settings`
+  - `AppInfoDto { version: String, appDataDir: String }`
+  - Tauri commands `list_folders`、`create_folder`、`rename_folder`、`delete_folder`、`get_settings`、`update_settings`、`get_app_info`
 
 - [ ] **Step 1: 写失败的 DTO/错误测试**
 
@@ -513,7 +514,7 @@ Expected: FAIL。
 ```toml
 quickshell-store = { path = "../crates/quickshell-store" }
 uuid = { version = "1", features = ["v4"] }
-tokio = { version = "1", features = ["sync", "rt", "time"] }
+tokio = { version = "1", features = ["sync", "rt-multi-thread", "time", "net", "macros"] }
 tauri-plugin-dialog = "2"
 ```
 
@@ -532,6 +533,7 @@ tauri-plugin-dialog = "2"
 - 所有命令 async，克隆 `Arc<Mutex<Store>>` 后 `tauri::async_runtime::spawn_blocking`。
 - `create_folder` 在命令层生成 `Uuid::new_v4().to_string()`，`parentId` 固定传 None（M1 UI 一级分组）。
 - `update_settings` 返回 sanitized 后的设置。
+- `get_app_info` 返回 `env!("CARGO_PKG_VERSION")` 和 `paths.app_data` 的字符串；不返回数据库内容或秘密。
 - 命令参数：`create_folder(name: String)`、`rename_folder(id: String, name: String)`、`delete_folder(id: String)`。
 
 - [ ] **Step 6: 运行编译与测试**
@@ -747,7 +749,7 @@ git commit -m "feat(app): add session CRUD services with credential compensation
 - Produces:
   - `TestConnectionRequest { sessionId: Option<String>, host: String, port: u16, user: String, authType: AuthType, keyPath: Option<String>, password: Option<String>, passphrase: Option<String>, trustNewHost: bool, timeoutSeconds: u64, proxyType: ProxyType, jumpHost: Option<String> }`
   - `TestConnectionResult { ok: bool, latencyMs: u128, host: String, port: u16 }`
-  - `connection::test(store: Arc<Mutex<Store>>, vault: Arc<dyn CredentialStore>, paths: AppPaths, request: TestConnectionRequest) -> Result<TestConnectionResult, CommandError>`（async；网络操作期间不持有 store 锁）
+  - `connection::test(store: Arc<Mutex<Store>>, vault: Arc<dyn CredentialStore>, paths: AppPaths, lock: &tokio::sync::Mutex<()>, request: TestConnectionRequest) -> Result<TestConnectionResult, CommandError>`（async；网络操作期间不持有 store 锁，先取得 `lock`）
   - Tauri command `test_connection`
 
 - [ ] **Step 1: 写失败的超时/秘密/unsupported 测试**
@@ -757,14 +759,14 @@ git commit -m "feat(app): add session CRUD services with credential compensation
 async fn rejects_proxy_and_jump_host_as_unsupported() {
     let mut req = sample_request();
     req.proxy_type = ProxyType::Http;
-    let err = connection::test(store_handle(), vault_handle(), paths(), req)
+    let err = connection::test(store_handle(), vault_handle(), paths(), &test_lock(), req)
         .await
         .unwrap_err();
     assert_eq!(err.code, "unsupported");
 
     let mut req = sample_request();
     req.jump_host = Some("ops@10.0.0.5".into());
-    let err = connection::test(store_handle(), vault_handle(), paths(), req)
+    let err = connection::test(store_handle(), vault_handle(), paths(), &test_lock(), req)
         .await
         .unwrap_err();
     assert_eq!(err.code, "unsupported");
@@ -778,7 +780,7 @@ async fn unreachable_sshd_times_out() {
     req.host = "127.0.0.1".into();
     req.port = addr.port();
     req.timeout_seconds = 1;
-    let err = connection::test(store_handle(), vault_handle(), paths(), req)
+    let err = connection::test(store_handle(), vault_handle(), paths(), &test_lock(), req)
         .await
         .unwrap_err();
     assert_eq!(err.code, "timeout");
@@ -803,7 +805,7 @@ fn empty_passphrase_becomes_none() {
 }
 ```
 
-`sample_request()` 返回 `127.0.0.1:22`、用户 `qs`、密码 `qs-test`、timeout 10、无代理/跳板；`store_handle()` 返回 `Arc<Mutex<Store::open_in_memory()>>`；`vault_handle()` 返回空的 `MemoryCredentialStore`；`paths()` 指向临时目录。
+`sample_request()` 返回 `127.0.0.1:22`、用户 `qs`、密码 `qs-test`、timeout 10、无代理/跳板；`store_handle()` 返回 `Arc<Mutex<Store::open_in_memory()>>`；`vault_handle()` 返回空的 `MemoryCredentialStore`；`paths()` 指向临时目录；`test_lock()` 返回新的 `tokio::sync::Mutex<()>`。
 
 - [ ] **Step 2: 运行测试确认失败**
 
@@ -1024,7 +1026,7 @@ git commit -m "feat(ui): add design tokens, theme system, and app shell"
 **Interfaces:**
 - Produces:
   - `Folder`、`Forward`、`Session`、`SessionForm`、`AppSettings`、`CommandError`、`CredentialState`、`TestConnectionRequest`、`TestConnectionResult` 类型（`AppSettings` 继承 `AppearanceSettings` 并追加终端/确认字段）
-  - `AppApi` 接口与 `api` 默认实现；方法 `listFolders/listSessions/getSettings/createFolder/renameFolder/deleteFolder/createSession/updateSession/deleteSession/duplicateSession/updateSettings/testConnection`
+  - `AppApi` 接口与 `api` 默认实现；方法 `listFolders/listSessions/getSettings/createFolder/renameFolder/deleteFolder/createSession/updateSession/deleteSession/duplicateSession/updateSettings/getAppInfo/testConnection`
   - `AppStore(api: AppApi = api)`、`ViewFilter`、`ViewMode`
   - `visibleSessions(state)`、`recentSessions(state, limit)`、`favoriteSessions(state)`、`folderCounts(state)`
 
@@ -1149,7 +1151,7 @@ it("requires key path on key auth", () => {
 });
 ```
 
-`emptyForm()` 返回全空、authType=password、port=22、credentialState=missing 的表单；`validForm()` 返回 host `10.0.0.5`、user `deploy`、name `prod-web-01`、密码 `"qs-test-password"`。
+`emptyForm()` 返回全空、authType=password、port=22、credentialState=missing 的表单；`validForm()` 返回 host `10.0.0.5`、user `deploy`、name `prod-web-01`、credentialState=`present`、密码 `"qs-test-password"`。
 
 - [ ] **Step 2: 运行测试确认失败**
 
@@ -1250,6 +1252,7 @@ Expected: FAIL。
 - 会话卡片菜单：编辑、复制、收藏/取消收藏、移动到分组、删除。
 - 删除会话确认框；复制后 toast，并保留凭据。
 - 拖拽会话到分组：HTML5 dragstart/dragover/drop；乐观更新，失败回滚并 toast。
+- `moveSession` 从当前 `Session` 构造完整 `SessionForm`，只改 `folderId`，密码/口令字段留空（后端保留已存秘密），不能只发送 `{folderId}`。
 - 空分组/空状态。
 
 - [ ] **Step 4: 实现 store actions 与错误回滚**
@@ -1510,7 +1513,7 @@ Expected: FAIL。
 - 外观：深色/浅色/跟随系统、5 强调色、密度、语言固定中文。
 - 终端：字体、字号、行高、光标、闪烁、滚动缓冲、关闭确认。
 - 快捷键：只读表；注明 M4 支持自定义。
-- 关于：版本、app data 路径（从后端获取？M1 可显示 `~`；不要暴露敏感路径）、不使用遥测。
+- 关于：版本、app data 路径（调用 `get_app_info` 只读展示）、不使用遥测。
 - 草稿 + 实时预览：修改外观立即 apply；取消/Esc 恢复并 apply；保存调用 `update_settings`，成功后更新 store，失败恢复并 toast。
 - 点击顶栏齿轮打开。
 

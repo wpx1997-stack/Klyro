@@ -1,4 +1,6 @@
-use quickshell_core::{AuthMethod, ConnectConfig, CoreError, KnownHosts, SshClient};
+use quickshell_core::{
+    AuthMethod, ConnectConfig, CoreError, KnownHosts, RemoteEntryKind, SshClient,
+};
 use secrecy::SecretString;
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -123,4 +125,81 @@ async fn exec_preserves_binary_bytes_and_exit_status() {
 
     assert_eq!(output.stdout, b"a\0b");
     assert_eq!(output.exit_status, Some(7));
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn sftp_lists_root_and_reports_missing_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+
+    let mut client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+
+    let entries = client.list_dir("/").await.expect("list / should succeed");
+    assert!(!entries.is_empty(), "root listing should not be empty");
+    assert!(
+        entries
+            .iter()
+            .any(|entry| matches!(entry.kind, RemoteEntryKind::Dir)),
+        "root listing should contain a directory: {entries:?}"
+    );
+    assert!(
+        entries
+            .iter()
+            .all(|entry| !entry.name.is_empty() && !entry.path.is_empty()),
+        "entries must have names and paths: {entries:?}"
+    );
+
+    let err = client
+        .list_dir("/quickshell-does-not-exist")
+        .await
+        .expect_err("missing directory must fail");
+    assert!(
+        matches!(err, CoreError::Sftp(_)),
+        "expected CoreError::Sftp, got {err:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn sftp_lists_space_and_utf8_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+
+    let mut client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+
+    client
+        .exec(
+            "mkdir -p '/tmp/quick shell/快速目录' && printf 'hello' > '/tmp/quick shell/note.txt'",
+        )
+        .await
+        .expect("setup command should succeed");
+
+    let entries = client
+        .list_dir("/tmp/quick shell")
+        .await
+        .expect("list should handle spaces and UTF-8");
+
+    let dir_entry = entries
+        .iter()
+        .find(|entry| entry.name == "快速目录")
+        .expect("UTF-8 directory must be listed");
+    assert!(matches!(dir_entry.kind, RemoteEntryKind::Dir));
+
+    let file_entry = entries
+        .iter()
+        .find(|entry| entry.name == "note.txt")
+        .expect("file must be listed");
+    assert!(matches!(file_entry.kind, RemoteEntryKind::File));
+    assert_eq!(file_entry.size, 5);
+    assert_eq!(file_entry.path, "/tmp/quick shell/note.txt");
+
+    client
+        .exec("rm -rf '/tmp/quick shell'")
+        .await
+        .expect("cleanup should succeed");
 }

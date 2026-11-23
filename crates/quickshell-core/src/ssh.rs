@@ -95,6 +95,12 @@ impl SshClient {
         Ok(Self { handle })
     }
 
+    pub(crate) async fn open_session(
+        &self,
+    ) -> Result<russh::Channel<russh::client::Msg>, CoreError> {
+        Ok(self.handle.channel_open_session().await?)
+    }
+
     pub async fn exec(&mut self, command: &str) -> Result<ExecOutput, CoreError> {
         let mut channel = self.handle.channel_open_session().await?;
         channel.exec(true, command).await?;

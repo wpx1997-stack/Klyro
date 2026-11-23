@@ -1,0 +1,11 @@
+[package]
+name = "ssh-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+quickshell-core = { path = "../../crates/quickshell-core" }
+secrecy = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

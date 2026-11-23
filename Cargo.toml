@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["src-tauri", "crates/quickshell-core"]
+members = ["src-tauri", "crates/quickshell-core", "tools/ssh-probe"]
 
 # Keep the Tauri template's release profile at workspace root.
 # A profile in a non-root member is ignored by Cargo.

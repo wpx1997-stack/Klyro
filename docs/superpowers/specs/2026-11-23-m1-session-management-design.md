@@ -54,6 +54,8 @@ M1 验收的最终标准：新建密码会话和公钥会话，重启后仍存�
 ## 3. 约束
 
 - 前端：TypeScript + Vite，无 React；复用原型 CSS 设计变量和组件观感。
+- **样式单一入口**：所有样式从 `src/styles/index.css` 进入，使用 CSS `@layer` 固定层级；组件样式只消费语义变量，不在组件里硬编码颜色/主题分支。
+- **主题统一管理**：深色/浅色、强调色、密度只通过 `<html>` 上的 `data-theme` / `data-accent` / `data-density` 切换；只有 `theme.ts` 允许修改这些属性。
 - 后端：Tauri 2 命令做薄适配；SSH 继续使用 `quickshell-core`。
 - 存储：`rusqlite` bundled；数据库和 known_hosts 放 Tauri app data 目录。
 - 凭据：`keyring`，service 固定为 `quickshell`。
@@ -80,7 +82,14 @@ Frontend (TypeScript, no framework)
   src/views/                  session-manager / session-editor / quick-connect / settings / host-key
   src/components/             dialog、toast、menu、field、empty-state、session-card
   src/lib/                    dom、format、validate、quick-connect 解析
-  src/styles/                 tokens + base + sessions + dialogs + settings
+  src/styles/
+    index.css                 唯一样式入口 + @layer 顺序
+    tokens.css                颜色原语、间距、字体、圆角、阴影、动效
+    themes.css                深/浅主题 + 强调色 + 密度的语义变量
+    base.css                  reset、全局排版、焦点环、滚动条
+    layout.css                App 外壳、顶部栏、侧栏、主内容
+    components/               button / field / dialog / menu / toast / card / tree / tabs
+    views/                    session-manager / session-editor / settings / quick-connect
 
 Tauri (Rust)
   src-tauri/src/commands/     folders / sessions / settings / connection
@@ -347,6 +356,62 @@ known_hosts 写入是全局串行化的：`AppState` 持有 `tokio::sync::Mutex<
 - 按钮：取消 / 信任并重试。
 - 指纹不匹配时不显示“信任”按钮，只显示硬失败和“取消”。
 
+### 9.7 样式与主题架构
+
+目标：深色/浅色、强调色、密度全局一致；样式只有一个来源，组件里不出现“东一块西一块”的颜色和主题判断。
+
+**分层**
+
+`src/styles/index.css` 是唯一样式入口，按固定顺序声明 CSS Cascade Layers：
+
+```css
+@layer reset, tokens, theme, base, components, views, utilities;
+```
+
+1. `tokens.css`：原语（primitive）。原始色板、间距刻度、字号、行高、圆角、阴影、层级、动效时长。只允许这里出现十六进制/`rgb()` 颜色字面量。
+2. `themes.css`：语义层（semantic）。把原语映射为组件真正使用的变量，例如：
+   - `--qs-color-bg`、`--qs-color-surface`、`--qs-color-surface-muted`
+   - `--qs-color-text`、`--qs-color-text-muted`、`--qs-color-text-faint`
+   - `--qs-color-border`、`--qs-color-border-strong`
+   - `--qs-color-accent`、`--qs-color-accent-soft`、`--qs-color-accent-border`
+   - `--qs-color-danger`、`--qs-color-success`、`--qs-color-warning`
+   - `--qs-control-height`、`--qs-space-1..8`、`--qs-radius-sm/md/lg`、`--qs-shadow-1/2`
+3. `base.css`：reset、全局排版、selection、scrollbar、`:focus-visible` 焦点环、`prefers-reduced-motion`。
+4. `components/`：button、input、select、checkbox、dialog、menu、toast、badge、card、tree、tabs 等，只消费语义变量。
+5. `views/`：会话管理、编辑器、设置、快速连接等布局组合；只通过根类名限定作用域（如 `.qs-view-settings`），不写全局标签选择器。
+6. `utilities.css`：少量布局工具类；不提供颜色类，避免绕过主题。
+
+**主题、强调色、密度**
+
+- 主题只由 `<html data-theme="dark|light">` 决定；`themes.css` 同时定义两份完整语义变量。组件文件中**禁止**出现 `[data-theme=...]` 分支或深/浅色两套样式。
+- 强调色由 `<html data-accent="blue|cyan|purple|green|amber">` 决定，只覆盖 accent 系列变量；柔和色/边框色用 `color-mix()` 从 accent 派生。
+- 密度由 `<html data-density="compact|comfortable">` 决定，只覆盖控制高度、间距、行距相关变量。
+- 组件只使用 `--qs-*` 语义变量；动态值（例如未来文件树宽度）允许 JS 设置 CSS 变量，但不允许 JS 直接写颜色/背景。
+- 如果某个组件确实需要主题特例，只能写在 `themes.css` 并注明原因，不能散落在组件文件。
+
+**主题切换模式**
+
+新增唯一主题模块 `src/lib/theme.ts`：
+
+- `resolveTheme(setting, prefersDark): "dark" | "light"`：纯函数，处理 `system`。
+- `applyAppearance(settings)`：唯一允许写 `document.documentElement.dataset` 的地方。
+- `watchSystemTheme()`：只有当前设置为 `system` 时监听 `matchMedia` 变化。
+- 设置弹框预览用 `applyAppearance(draft)`；取消时用已保存设置重新 apply；保存成功后持久化。
+- 启动时先应用已保存设置，再渲染主界面；`index.html` 初始为深色背景和启动占位，避免白屏闪烁。
+
+**命名与约束**
+
+- 类名使用 `qs-` 前缀 + BEM 近似写法：`qs-session-card`、`qs-session-card__title`、`qs-dialog__footer`。
+- 状态用 `.is-active` / `.is-open` / `[aria-selected="true"]`；变体优先用 `data-*` 属性。
+- 图标统一用 SVG sprite + `currentColor`，不写死颜色。
+- 深/浅主题都满足可读对比度；focus ring、危险色、禁用态在两套主题下都要检查。
+- 新增 `npm run check:styles`：扫描 `src/styles` 和 `src/**/*.ts`，阻止以下回归：
+  - 除 `tokens.css` 外出现十六进制/`rgb()/hsl()` 颜色字面量；
+  - `themes.css` 之外出现 `[data-theme=` 选择器；
+  - TS 里直接给 `style.color/background/borderColor` 赋色值。
+  该检查并入 `npm run build` 或验收命令。
+
+
 ## 10. 安全与隐私
 
 - 秘密只在内存和 OS 凭据库中；SQLite schema 无秘密列，前端不持久化秘密。
@@ -381,6 +446,8 @@ known_hosts 写入是全局串行化的：`AppState` 持有 `tokio::sync::Mutex<
 
 - 新增 vitest：`npm test`。
 - 纯函数测试：`user@host:port` 解析（含 IPv6、非法输入）、表单校验、设置归一化、筛选/最近/收藏逻辑。
+- 主题：`resolveTheme()` 的 dark/light/system 分支；`applyAppearance()` 写入正确 `data-*`；设置预览/取消恢复。
+- 样式约束：`npm run check:styles` 通过（无散落颜色、无组件主题分支、无 JS 直接写颜色）。
 - 设置弹框：预览/取消恢复/保存成功/保存失败回滚（用 mock IPC）。
 - 快速连接秘密传递：只进入编辑器内存状态，取消不落库。
 - `tsc`（含在 `npm run build`）保证 IPC 类型对齐。
@@ -388,7 +455,7 @@ known_hosts 写入是全局串行化的：`AppState` 持有 `tokio::sync::Mutex<
 
 ### 全局检查
 
-`cargo fmt --check`、`cargo clippy --workspace --all-targets -D warnings`、`cargo test --workspace`、`npm test`、`npm run build`、`cargo check --manifest-path src-tauri/Cargo.toml`、debug App smoke。
+`cargo fmt --check`、`cargo clippy --workspace --all-targets -D warnings`、`cargo test --workspace`、`npm run check:styles`、`npm test`、`npm run build`、`cargo check --manifest-path src-tauri/Cargo.toml`、debug App smoke。
 
 ## 12. 实施任务轮廓（供计划展开）
 
@@ -396,7 +463,7 @@ known_hosts 写入是全局串行化的：`AppState` 持有 `tokio::sync::Mutex<
 2. 凭据层：`CredentialStore`、keyring 实现、内存实现、秘密合并纯函数 + 测试。
 3. Tauri 状态与命令：`AppState`、DTO、`CommandError`、CRUD/设置命令 + 测试。
 4. 连接测试命令：known_hosts、未知指纹、unsupported、超时/错误映射。
-5. 前端基础：IPC 类型/包装、AppStore、DOM 工具、设计 tokens/CSS、外壳和设置应用。
+5. 前端基础：IPC 类型/包装、AppStore、DOM 工具、CSS Layers + tokens + 主题模块、外壳和设置应用。
 6. 会话管理首屏：分组树、最近/收藏/全部、卡片/列表、搜索、收藏、拖拽。
 7. 会话编辑器：四标签、凭据语义、校验、保存/复制/删除。
 8. 快速连接 + 测试连接 + 指纹弹框。
@@ -414,13 +481,16 @@ known_hosts 写入是全局串行化的：`AppState` 持有 `tokio::sync::Mutex<
 - [ ] 测试连接成功、密码错误、未知主机指纹确认、主机密钥变化、超时五种路径正确。
 - [ ] 快速连接解析、测试、保存为会话可用；秘密只在内存中传入编辑器。
 - [ ] 搜索、分组筛选、收藏、最近连接、网格/列表、拖拽移动可用。
+- [ ] 深色/浅色主题覆盖首页、编辑器、设置、快速连接、指纹弹框和 toast，无遗漏、无不可读文字。
+- [ ] 强调色和密度切换只改全局语义变量，所有界面同步变化。
+- [ ] `npm run check:styles` 通过，组件中没有散落颜色或主题分支。
 - [ ] 设置弹框预览可取消恢复；保存后主题/强调色/密度即时生效并在重启后保留；终端设置持久化。
 - [ ] 没有假终端、假 SFTP、假连接状态；M1 界面不出现“已连接”的长期会话。
 - [ ] 所有全局检查通过；debug App 在 Windows 上可启动。
 
 ## 14. 留给实施者的空间
 
-- 原型 CSS 的具体拆分、类名和动画细节；整体观感必须与截图一致。
+- 原型 CSS 的具体组件类名、间距、动画时长等微观取值；§9.7 的分层、tokens 约束和主题机制不可变。
 - 图标选择、空状态文案、toast 文案、键盘可达性细节。
 - 编辑器/设置弹框内部的栅格与响应式细节（1000×700 下不溢出）。
 - SQLite 查询的具体写法、索引微调。
@@ -444,6 +514,7 @@ known_hosts 写入是全局串行化的：`AppState` 持有 `tokio::sync::Mutex<
 3. **公钥口令与超时**：公钥口令可缺省（空字符串 = None）；测试连接新增 `timeoutSeconds`（1–120），命令层用 `tokio::time::timeout` 包装，超时错误码 `timeout`；关闭弹框不取消后端请求。
 4. **快速连接秘密传递**：密码/口令在内存中带入编辑器，作为未保存的新值；保存时写入凭据库，取消即丢弃，不持久化。
 5. **设置保存方式**：草稿 + 实时预览 + 一次保存；取消恢复已保存设置，保存失败回滚。
+6. **样式与主题统一（用户明确要求）**：§9.7 的 CSS Layers + 三层 tokens + 全局面板；组件不写死颜色、不写主题分支；深/浅主题完整覆盖；`check:styles` 自动检查回归。
 
 同时明确：复制会话命名 `"<原名> 副本"`（冲突时加序号）、副本最近连接置空；私钥路径原样保存、使用时展开 `~`；跳板机为 `user@host[:port]` 字符串；known_hosts 测试连接全局串行；启动数据库失败用原生错误弹框后退出。
 

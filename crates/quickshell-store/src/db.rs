@@ -82,8 +82,11 @@ impl Store {
 }
 
 /// The current UTC time as an RFC3339 string, used for all timestamps.
+///
+/// Fixed-width millisecond precision (`...Z`) keeps TEXT timestamp ordering
+/// stable.
 pub(crate) fn now_rfc3339() -> String {
-    chrono::Utc::now().to_rfc3339()
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 #[cfg(test)]

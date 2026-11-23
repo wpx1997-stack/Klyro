@@ -161,7 +161,18 @@ pub fn update(
         clear_password,
         clear_passphrase,
     )?;
-    apply_secret_changes(vault, &changes)?;
+    if let Err(error) = apply_secret_changes(vault, &changes) {
+        // `apply_secret_changes` deletes-then-sets, so it may have removed an
+        // old credential before failing on the new one. Roll the snapshot back
+        // before reporting the failure; if the rollback itself fails, report
+        // `internal` (without any secret value).
+        return match restore_secrets(vault, id, &snapshot) {
+            Ok(()) => Err(error.into()),
+            Err(_) => Err(CommandError::internal(
+                "凭据更新失败且回滚失败，凭据可能未完全同步",
+            )),
+        };
+    }
 
     match store.update_session(id, &input) {
         Ok(updated) => {
@@ -298,8 +309,9 @@ fn unique_duplicate_name(store: &dyn SessionRepository, base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::{MemoryCredentialStore, password_account};
+    use crate::vault::{MemoryCredentialStore, passphrase_account, password_account};
     use secrecy::ExposeSecret;
+    use std::sync::Arc;
 
     /// Returns a [`SessionFormDto`] mirroring the store tests' sample input,
     /// with a fixed password of `qs-test-password`.
@@ -335,12 +347,19 @@ mod tests {
     }
 
     /// A [`CredentialStore`] whose `set` / `get` / `delete` operations can be
-    /// forced to fail independently.
+    /// forced to fail independently, optionally delegating to an in-memory
+    /// backing store.
     #[derive(Default)]
     struct FailingVault {
         fail_set: bool,
         fail_get: bool,
         fail_delete: bool,
+        /// When set, `set` fails only for this exact account (used to simulate
+        /// a partial apply: deletes succeed, but writing the new secret fails).
+        fail_set_account: Option<String>,
+        /// When set, `get` / `set` / `delete` delegate here instead of doing
+        /// nothing.
+        inner: Option<Arc<MemoryCredentialStore>>,
     }
 
     impl FailingVault {
@@ -364,26 +383,44 @@ mod tests {
                 ..Default::default()
             }
         }
+
+        /// Delegates reads and deletes to `inner` but fails `set` for `account`.
+        fn fail_set_for(account: String, inner: Arc<MemoryCredentialStore>) -> Self {
+            FailingVault {
+                fail_set_account: Some(account),
+                inner: Some(inner),
+                ..Default::default()
+            }
+        }
     }
 
     impl CredentialStore for FailingVault {
-        fn get(&self, _account: &str) -> Result<Option<SecretString>, VaultError> {
+        fn get(&self, account: &str) -> Result<Option<SecretString>, VaultError> {
             if self.fail_get {
                 return Err(VaultError::Unavailable("forced".into()));
+            }
+            if let Some(inner) = &self.inner {
+                return inner.get(account);
             }
             Ok(None)
         }
 
-        fn set(&self, _account: &str, _secret: &SecretString) -> Result<(), VaultError> {
-            if self.fail_set {
+        fn set(&self, account: &str, secret: &SecretString) -> Result<(), VaultError> {
+            if self.fail_set || self.fail_set_account.as_deref() == Some(account) {
                 return Err(VaultError::Unavailable("forced".into()));
+            }
+            if let Some(inner) = &self.inner {
+                return inner.set(account, secret);
             }
             Ok(())
         }
 
-        fn delete(&self, _account: &str) -> Result<(), VaultError> {
+        fn delete(&self, account: &str) -> Result<(), VaultError> {
             if self.fail_delete {
                 return Err(VaultError::Unavailable("forced".into()));
+            }
+            if let Some(inner) = &self.inner {
+                return inner.delete(account);
             }
             Ok(())
         }
@@ -527,6 +564,56 @@ mod tests {
                 .unwrap()
                 .expose_secret(),
             "qs-test-password"
+        );
+    }
+
+    #[test]
+    fn update_restores_passphrase_when_apply_fails_partway() {
+        let mut store = Store::open_in_memory().unwrap();
+        let vault = Arc::new(MemoryCredentialStore::default());
+
+        // Create a key-auth session with a saved passphrase.
+        let mut form = sample_form();
+        form.auth_type = AuthType::Key;
+        form.key_path = Some("C:/keys/id_ed25519".into());
+        form.password = None;
+        form.passphrase = Some("qs-test-passphrase".into());
+        let created = create(&mut store, vault.as_ref(), form).unwrap();
+        assert_eq!(
+            vault
+                .get(&passphrase_account(&created.id))
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "qs-test-passphrase"
+        );
+
+        // A key→password switch deletes the passphrase first, then sets the
+        // password. Fail only the password write to exercise the partial-apply
+        // rollback path.
+        let failing = FailingVault::fail_set_for(password_account(&created.id), Arc::clone(&vault));
+
+        let mut form = sample_form();
+        form.auth_type = AuthType::Password;
+        form.password = Some("new-password".into());
+        form.passphrase = None;
+        let err = update(&mut store, &failing, &created.id, form).unwrap_err();
+        assert_eq!(err.code, "credential");
+
+        // The database row still has the old auth type.
+        assert_eq!(
+            store.get_session(&created.id).unwrap().auth_type,
+            AuthType::Key
+        );
+
+        // The old passphrase was restored.
+        assert_eq!(
+            vault
+                .get(&passphrase_account(&created.id))
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "qs-test-passphrase"
         );
     }
 

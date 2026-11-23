@@ -1,0 +1,111 @@
+/*
+ * QuickShell — design tokens (primitives).
+ *
+ * This is the ONLY file allowed to contain color literals (`#hex`, `rgb()`,
+ * `hsl()`, `rgba()`, `hsla()`). Everything else maps these primitives into
+ * `--qs-*` semantic variables (see themes.css) or consumes them directly.
+ */
+
+@layer tokens {
+  :root {
+    /* ---- Typography ---- */
+    --qs-font-ui: "Segoe UI Variable", "Segoe UI", "MiSans", "HarmonyOS Sans SC",
+      "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    --qs-font-mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas,
+      "Liberation Mono", monospace;
+
+    --qs-fs-xs: 9px;
+    --qs-fs-sm: 10px;
+    --qs-fs-md: 11.5px;
+    --qs-fs-base: 13px;
+    --qs-fs-lg: 14px;
+    --qs-fs-xl: 22px;
+
+    /* ---- Spacing scale ---- */
+    --qs-space-1: 4px;
+    --qs-space-2: 8px;
+    --qs-space-3: 12px;
+    --qs-space-4: 16px;
+    --qs-space-5: 20px;
+    --qs-space-6: 24px;
+    --qs-space-7: 32px;
+    --qs-space-8: 40px;
+
+    /* ---- Radii ---- */
+    --qs-radius-xs: 5px;
+    --qs-radius-sm: 7px;
+    --qs-radius-md: 10px;
+    --qs-radius-lg: 14px;
+
+    /* ---- Motion ---- */
+    --qs-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --qs-t-fast: 140ms;
+    --qs-t-med: 200ms;
+
+    /* ---- Elevation ---- */
+    --qs-z-topbar: 20;
+    --qs-z-dialog: 200;
+    --qs-z-toast: 500;
+    --qs-z-tooltip: 600;
+
+    /* ---- Color primitives: accents ---- */
+    --qs-blue: #4f8cff;
+    --qs-cyan: #22c3dd;
+    --qs-purple: #a78bfa;
+    --qs-green: #3fb950;
+    --qs-amber: #d29922;
+
+    /* ---- Color primitives: status ---- */
+    --qs-red: #f85149;
+    --qs-sky: #58a6ff;
+    --qs-gray: #8b98a9;
+
+    /* ---- Color primitives: neutrals ---- */
+    --qs-white: #ffffff;
+    --qs-black: #000000;
+
+    /* Dark theme neutrals */
+    --qs-d-bg: #0b0f14;
+    --qs-d-bg-elevated: #0e141b;
+    --qs-d-surface: #111821;
+    --qs-d-surface-2: #161f2a;
+    --qs-d-surface-3: #1c2633;
+    --qs-d-surface-hover: #1a2330;
+    --qs-d-text: #e6edf3;
+    --qs-d-text-2: #a7b4c4;
+    --qs-d-text-3: #6e7d90;
+    --qs-d-text-inverse: #0b0f14;
+    --qs-d-border: rgba(255, 255, 255, 0.08);
+    --qs-d-border-strong: rgba(255, 255, 255, 0.15);
+    --qs-d-hover: rgba(255, 255, 255, 0.045);
+    --qs-d-active: rgba(255, 255, 255, 0.075);
+    --qs-d-backdrop: rgba(3, 6, 10, 0.66);
+
+    /* Dark theme elevation tints */
+    --qs-d-shadow-1: rgba(0, 0, 0, 0.28);
+    --qs-d-shadow-2: rgba(0, 0, 0, 0.4);
+    --qs-d-shadow-3: rgba(0, 0, 0, 0.55);
+
+    /* Light theme neutrals */
+    --qs-l-bg: #f3f5f9;
+    --qs-l-bg-elevated: #eef1f6;
+    --qs-l-surface: #ffffff;
+    --qs-l-surface-2: #f6f8fb;
+    --qs-l-surface-3: #edf1f6;
+    --qs-l-surface-hover: #eef2f7;
+    --qs-l-text: #0f172a;
+    --qs-l-text-2: #475467;
+    --qs-l-text-3: #8492a6;
+    --qs-l-text-inverse: #ffffff;
+    --qs-l-border: rgba(15, 23, 42, 0.09);
+    --qs-l-border-strong: rgba(15, 23, 42, 0.17);
+    --qs-l-hover: rgba(15, 23, 42, 0.04);
+    --qs-l-active: rgba(15, 23, 42, 0.07);
+    --qs-l-backdrop: rgba(15, 23, 42, 0.36);
+
+    /* Light theme elevation tints */
+    --qs-l-shadow-1: rgba(15, 23, 42, 0.08);
+    --qs-l-shadow-2: rgba(15, 23, 42, 0.16);
+    --qs-l-shadow-3: rgba(15, 23, 42, 0.22);
+  }
+}

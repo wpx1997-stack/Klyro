@@ -1,0 +1,126 @@
+/*
+ * QuickShell — button component.
+ */
+
+@layer components {
+  .qs-btn {
+    height: var(--qs-control-height);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background var(--qs-t-fast), border-color var(--qs-t-fast),
+      color var(--qs-t-fast), box-shadow var(--qs-t-fast), transform var(--qs-t-fast);
+  }
+  .qs-btn:active {
+    transform: translateY(0.5px);
+  }
+  .qs-btn .qs-icon {
+    width: 15px;
+    height: 15px;
+  }
+  .qs-btn[disabled] {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+
+  .qs-btn-primary {
+    background: var(--qs-color-accent);
+    border-color: var(--qs-color-accent);
+    color: var(--qs-color-on-accent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--qs-color-on-accent) 18%, transparent),
+      0 2px 10px color-mix(in srgb, var(--qs-color-accent) 24%, transparent);
+  }
+  .qs-btn-primary:hover {
+    background: var(--qs-color-accent-hover);
+    border-color: var(--qs-color-accent-hover);
+  }
+
+  .qs-btn-secondary {
+    background: var(--qs-color-surface-2);
+    border-color: var(--qs-color-border);
+    color: var(--qs-color-text-muted);
+  }
+  .qs-btn-secondary:hover {
+    background: var(--qs-color-surface-3);
+    border-color: var(--qs-color-border-strong);
+    color: var(--qs-color-text);
+  }
+
+  .qs-btn-ghost {
+    background: transparent;
+    color: var(--qs-color-text-muted);
+    border-color: transparent;
+  }
+  .qs-btn-ghost:hover {
+    background: var(--qs-color-hover);
+    color: var(--qs-color-text);
+  }
+
+  .qs-btn-danger {
+    background: var(--qs-color-danger);
+    border-color: var(--qs-color-danger);
+    color: var(--qs-color-on-accent);
+  }
+  .qs-btn-danger:hover {
+    background: var(--qs-color-danger-hover);
+    border-color: var(--qs-color-danger-hover);
+  }
+
+  .qs-btn-sm {
+    height: var(--qs-control-height-sm);
+    padding: 0 8px;
+    font-size: 11px;
+    border-radius: 7px;
+  }
+  .qs-btn-sm .qs-icon {
+    width: 13px;
+    height: 13px;
+  }
+  .qs-btn-xs {
+    height: var(--qs-control-height-xs);
+    padding: 0 7px;
+    font-size: 10px;
+    border-radius: 6px;
+    gap: 4px;
+  }
+  .qs-btn-xs .qs-icon {
+    width: 12px;
+    height: 12px;
+  }
+
+  /* Icon button */
+  .qs-icon-btn {
+    width: var(--qs-control-height);
+    height: var(--qs-control-height);
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--qs-color-text-faint);
+    transition: background var(--qs-t-fast), color var(--qs-t-fast);
+    flex: none;
+  }
+  .qs-icon-btn:hover {
+    background: var(--qs-color-hover);
+    color: var(--qs-color-text);
+  }
+  .qs-icon-btn.is-active {
+    background: var(--qs-color-accent-soft);
+    color: var(--qs-color-accent);
+  }
+  .qs-icon-btn[disabled] {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+  .qs-icon-btn.sm {
+    width: var(--qs-control-height-sm);
+    height: var(--qs-control-height-sm);
+  }
+}

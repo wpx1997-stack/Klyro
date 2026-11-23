@@ -1,0 +1,22 @@
+/*
+ * QuickShell — single stylesheet entry point.
+ *
+ * Cascade layer order is fixed here and must not change:
+ *   reset < tokens < theme < base < components < views < utilities
+ *
+ * Only `tokens.css` may contain color literals (`#hex` / `rgb()` / `hsl()`).
+ * Only `themes.css` may use `[data-theme=...]` selectors. Components and views
+ * consume `--qs-*` semantic variables exclusively.
+ */
+
+@layer reset, tokens, theme, base, components, views, utilities;
+
+@import "./tokens.css" layer(tokens);
+@import "./themes.css" layer(theme);
+@import "./base.css" layer(base);
+@import "./layout.css" layer(base);
+@import "./components/button.css" layer(components);
+@import "./components/field.css" layer(components);
+@import "./components/dialog.css" layer(components);
+@import "./components/toast.css" layer(components);
+@import "./views/session-manager.css" layer(views);

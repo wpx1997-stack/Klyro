@@ -1,0 +1,134 @@
+/*
+ * QuickShell — semantic theme layer.
+ *
+ * Maps primitive tokens into `--qs-*` semantic variables. This is the ONLY
+ * file allowed to use `[data-theme=...]` selectors, and it defines complete
+ * dark / light palettes plus the 5 accent variants and 2 density variants.
+ */
+
+@layer theme {
+  /*
+   * Theme-independent semantic variables. Accent derivatives use color-mix()
+   * against `--qs-color-accent`, so they follow whichever accent variant is
+   * active on `<html>`.
+   */
+  :root {
+    /* Accent (default: blue) and its derived shades */
+    --qs-color-accent: var(--qs-blue);
+    --qs-color-accent-soft: color-mix(in srgb, var(--qs-color-accent) 13%, transparent);
+    --qs-color-accent-softer: color-mix(in srgb, var(--qs-color-accent) 7%, transparent);
+    --qs-color-accent-border: color-mix(in srgb, var(--qs-color-accent) 32%, transparent);
+    --qs-color-accent-hover: color-mix(in srgb, var(--qs-color-accent) 86%, var(--qs-white));
+    --qs-color-accent-strong: color-mix(in srgb, var(--qs-color-accent) 84%, var(--qs-black));
+    --qs-color-on-accent: var(--qs-white);
+
+    /* Status */
+    --qs-color-danger: var(--qs-red);
+    --qs-color-danger-soft: color-mix(in srgb, var(--qs-color-danger) 13%, transparent);
+    --qs-color-danger-hover: color-mix(in srgb, var(--qs-color-danger) 86%, var(--qs-black));
+    --qs-color-success: var(--qs-green);
+    --qs-color-success-soft: color-mix(in srgb, var(--qs-color-success) 13%, transparent);
+    --qs-color-warning: var(--qs-amber);
+    --qs-color-warning-soft: color-mix(in srgb, var(--qs-color-warning) 13%, transparent);
+    --qs-color-info: var(--qs-sky);
+    --qs-color-info-soft: color-mix(in srgb, var(--qs-color-info) 13%, transparent);
+
+    /* Session icon tints (theme-independent) */
+    --qs-color-tint-blue: var(--qs-blue);
+    --qs-color-tint-purple: var(--qs-purple);
+    --qs-color-tint-green: var(--qs-green);
+    --qs-color-tint-amber: var(--qs-amber);
+    --qs-color-tint-cyan: var(--qs-cyan);
+    --qs-color-tint-gray: var(--qs-gray);
+  }
+
+  /* ---- Dark (default) ---- */
+  :root,
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --qs-color-bg: var(--qs-d-bg);
+    --qs-color-bg-elevated: var(--qs-d-bg-elevated);
+    --qs-color-surface: var(--qs-d-surface);
+    --qs-color-surface-2: var(--qs-d-surface-2);
+    --qs-color-surface-3: var(--qs-d-surface-3);
+    --qs-color-surface-hover: var(--qs-d-surface-hover);
+    --qs-color-surface-muted: var(--qs-d-surface-2);
+
+    --qs-color-text: var(--qs-d-text);
+    --qs-color-text-muted: var(--qs-d-text-2);
+    --qs-color-text-faint: var(--qs-d-text-3);
+    --qs-color-text-inverse: var(--qs-d-text-inverse);
+
+    --qs-color-border: var(--qs-d-border);
+    --qs-color-border-strong: var(--qs-d-border-strong);
+    --qs-color-hover: var(--qs-d-hover);
+    --qs-color-active: var(--qs-d-active);
+    --qs-color-backdrop: var(--qs-d-backdrop);
+
+    --qs-shadow-1: 0 1px 2px var(--qs-d-shadow-1);
+    --qs-shadow-2: 0 14px 40px var(--qs-d-shadow-2);
+    --qs-shadow-3: 0 28px 90px var(--qs-d-shadow-3);
+  }
+
+  /* ---- Light ---- */
+  :root[data-theme="light"] {
+    color-scheme: light;
+
+    --qs-color-bg: var(--qs-l-bg);
+    --qs-color-bg-elevated: var(--qs-l-bg-elevated);
+    --qs-color-surface: var(--qs-l-surface);
+    --qs-color-surface-2: var(--qs-l-surface-2);
+    --qs-color-surface-3: var(--qs-l-surface-3);
+    --qs-color-surface-hover: var(--qs-l-surface-hover);
+    --qs-color-surface-muted: var(--qs-l-surface-2);
+
+    --qs-color-text: var(--qs-l-text);
+    --qs-color-text-muted: var(--qs-l-text-2);
+    --qs-color-text-faint: var(--qs-l-text-3);
+    --qs-color-text-inverse: var(--qs-l-text-inverse);
+
+    --qs-color-border: var(--qs-l-border);
+    --qs-color-border-strong: var(--qs-l-border-strong);
+    --qs-color-hover: var(--qs-l-hover);
+    --qs-color-active: var(--qs-l-active);
+    --qs-color-backdrop: var(--qs-l-backdrop);
+
+    --qs-shadow-1: 0 1px 2px var(--qs-l-shadow-1);
+    --qs-shadow-2: 0 14px 40px var(--qs-l-shadow-2);
+    --qs-shadow-3: 0 28px 90px var(--qs-l-shadow-3);
+  }
+
+  /* ---- Accent variants ---- */
+  :root[data-accent="blue"] {
+    --qs-color-accent: var(--qs-blue);
+  }
+  :root[data-accent="cyan"] {
+    --qs-color-accent: var(--qs-cyan);
+  }
+  :root[data-accent="purple"] {
+    --qs-color-accent: var(--qs-purple);
+  }
+  :root[data-accent="green"] {
+    --qs-color-accent: var(--qs-green);
+  }
+  :root[data-accent="amber"] {
+    --qs-color-accent: var(--qs-amber);
+  }
+
+  /* ---- Density variants (compact is the default) ---- */
+  :root {
+    --qs-control-height: 30px;
+    --qs-control-height-sm: 26px;
+    --qs-control-height-xs: 22px;
+    --qs-field-height: 31px;
+    --qs-sidebar-item-height: 32px;
+  }
+  :root[data-density="comfortable"] {
+    --qs-control-height: 32px;
+    --qs-control-height-sm: 28px;
+    --qs-control-height-xs: 24px;
+    --qs-field-height: 34px;
+    --qs-sidebar-item-height: 35px;
+  }
+}

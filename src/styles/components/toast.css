@@ -1,0 +1,87 @@
+/*
+ * QuickShell — toast component.
+ */
+
+@layer components {
+  .qs-toast-root {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: var(--qs-z-toast);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    pointer-events: none;
+  }
+  .qs-toast {
+    width: 338px;
+    max-width: calc(100vw - 32px);
+    display: flex;
+    gap: 9px;
+    padding: 10px 11px;
+    background: var(--qs-color-surface);
+    border: 1px solid var(--qs-color-border-strong);
+    border-radius: 9px;
+    box-shadow: var(--qs-shadow-2);
+    pointer-events: auto;
+    animation: qs-toast-in 0.2s var(--qs-ease);
+  }
+  .qs-toast-icon {
+    width: 27px;
+    height: 27px;
+    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .qs-toast-icon .qs-icon {
+    width: 14px;
+    height: 14px;
+  }
+  .qs-toast.is-info .qs-toast-icon {
+    background: var(--qs-color-accent-soft);
+    color: var(--qs-color-accent);
+  }
+  .qs-toast.is-success .qs-toast-icon {
+    background: var(--qs-color-success-soft);
+    color: var(--qs-color-success);
+  }
+  .qs-toast.is-warning .qs-toast-icon {
+    background: var(--qs-color-warning-soft);
+    color: var(--qs-color-warning);
+  }
+  .qs-toast.is-error .qs-toast-icon {
+    background: var(--qs-color-danger-soft);
+    color: var(--qs-color-danger);
+  }
+  .qs-toast-main {
+    flex: 1;
+    min-width: 0;
+  }
+  .qs-toast-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--qs-color-text);
+    line-height: 1.35;
+  }
+  .qs-toast-desc {
+    font-size: 9.5px;
+    color: var(--qs-color-text-faint);
+    margin-top: 2px;
+    line-height: 1.5;
+  }
+}
+
+@layer components {
+  @keyframes qs-toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+}

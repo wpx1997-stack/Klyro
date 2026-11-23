@@ -1,0 +1,165 @@
+/*
+ * QuickShell — session manager view (initial shell: tree, empty state, toggles).
+ */
+
+@layer views {
+  /* ---- Sidebar tree ---- */
+  .qs-tree-item {
+    height: var(--qs-sidebar-item-height);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px;
+    border-radius: 7px;
+    color: var(--qs-color-text-muted);
+    font-size: 11.5px;
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+    transition: background var(--qs-t-fast), color var(--qs-t-fast);
+  }
+  .qs-tree-item:hover {
+    background: var(--qs-color-hover);
+    color: var(--qs-color-text);
+  }
+  .qs-tree-item.is-active {
+    background: var(--qs-color-accent-soft);
+    color: var(--qs-color-text);
+  }
+  .qs-tree-item.is-active .qs-tree-item-icon {
+    color: var(--qs-color-accent);
+  }
+  .qs-tree-item-icon {
+    width: 15px;
+    height: 15px;
+    color: var(--qs-color-text-faint);
+    flex: none;
+  }
+  .qs-tree-item-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qs-tree-item-count {
+    height: 17px;
+    min-width: 17px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text-faint);
+    font-size: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .qs-tree-item.is-active .qs-tree-item-count {
+    background: color-mix(in srgb, var(--qs-color-accent) 20%, transparent);
+    color: var(--qs-color-accent);
+  }
+
+  /* ---- View toggle (grid / list) ---- */
+  .qs-view-toggle {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    background: var(--qs-color-surface);
+    border: 1px solid var(--qs-color-border);
+    border-radius: 8px;
+    height: var(--qs-control-height);
+  }
+  .qs-view-toggle .qs-icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+  .qs-view-toggle .qs-icon-btn.is-active {
+    background: var(--qs-color-surface-3);
+    color: var(--qs-color-text);
+  }
+
+  /* ---- Empty state ---- */
+  .qs-empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 52px 20px;
+    min-height: 300px;
+  }
+  .qs-empty-art {
+    width: 64px;
+    height: 64px;
+    border-radius: 18px;
+    background: var(--qs-color-accent-soft);
+    border: 1px solid var(--qs-color-accent-border);
+    color: var(--qs-color-accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 18px;
+  }
+  .qs-empty-art .qs-icon {
+    width: 30px;
+    height: 30px;
+  }
+  .qs-empty-title {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .qs-empty-desc {
+    font-size: 11.5px;
+    color: var(--qs-color-text-faint);
+    margin-top: 6px;
+    max-width: 360px;
+    line-height: 1.6;
+  }
+  .qs-empty-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+  }
+
+  /* ---- Boot error ---- */
+  .qs-boot-error {
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 24px;
+    background: var(--qs-color-bg);
+    color: var(--qs-color-text);
+  }
+  .qs-boot-error-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 13px;
+    background: var(--qs-color-danger-soft);
+    color: var(--qs-color-danger);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 14px;
+  }
+  .qs-boot-error-icon .qs-icon {
+    width: 24px;
+    height: 24px;
+  }
+  .qs-boot-error-title {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .qs-boot-error-message {
+    font-size: 11.5px;
+    color: var(--qs-color-text-faint);
+    margin-top: 6px;
+    max-width: 420px;
+    line-height: 1.6;
+  }
+}

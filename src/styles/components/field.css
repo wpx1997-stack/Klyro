@@ -1,0 +1,123 @@
+/*
+ * QuickShell — form field component (input, textarea, select, search).
+ */
+
+@layer components {
+  .qs-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+  .qs-field-label {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--qs-color-text-muted);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .qs-field-hint {
+    font-size: 9.5px;
+    color: var(--qs-color-text-faint);
+    line-height: 1.5;
+  }
+  .qs-field-error {
+    font-size: 9.5px;
+    color: var(--qs-color-danger);
+    display: none;
+  }
+  .qs-field.is-invalid .qs-field-error {
+    display: block;
+  }
+  .qs-field.is-invalid .qs-input,
+  .qs-field.is-invalid .qs-select {
+    border-color: var(--qs-color-danger);
+  }
+
+  .qs-input,
+  .qs-select,
+  .qs-textarea {
+    width: 100%;
+    background: var(--qs-color-bg);
+    border: 1px solid var(--qs-color-border);
+    border-radius: 7px;
+    color: var(--qs-color-text);
+    font-size: 11.5px;
+    transition: border-color var(--qs-t-fast), box-shadow var(--qs-t-fast),
+      background var(--qs-t-fast);
+    outline: none;
+  }
+  .qs-input,
+  .qs-select {
+    height: var(--qs-field-height);
+    padding: 0 9px;
+  }
+  .qs-textarea {
+    min-height: 76px;
+    padding: 7px 9px;
+    resize: vertical;
+    line-height: 1.55;
+  }
+  .qs-input::placeholder,
+  .qs-textarea::placeholder {
+    color: var(--qs-color-text-faint);
+  }
+  .qs-input:hover,
+  .qs-select:hover,
+  .qs-textarea:hover {
+    border-color: var(--qs-color-border-strong);
+  }
+  .qs-input:focus,
+  .qs-select:focus,
+  .qs-textarea:focus {
+    border-color: var(--qs-color-accent);
+    box-shadow: 0 0 0 3px var(--qs-color-accent-soft);
+    background: var(--qs-color-surface);
+  }
+  .qs-input:disabled,
+  .qs-select:disabled {
+    opacity: 0.55;
+  }
+
+  /* Search field */
+  .qs-search-field {
+    height: var(--qs-control-height);
+    width: 232px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 8px 0 9px;
+    background: var(--qs-color-surface);
+    border: 1px solid var(--qs-color-border);
+    border-radius: 8px;
+    transition: border-color var(--qs-t-fast), box-shadow var(--qs-t-fast),
+      background var(--qs-t-fast);
+  }
+  .qs-search-field:hover {
+    border-color: var(--qs-color-border-strong);
+  }
+  .qs-search-field:focus-within {
+    border-color: var(--qs-color-accent);
+    box-shadow: 0 0 0 3px var(--qs-color-accent-soft);
+  }
+  .qs-search-field .qs-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--qs-color-text-faint);
+    flex: none;
+  }
+  .qs-search-field input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: none;
+    outline: none;
+    background: transparent;
+    font-size: 11.5px;
+    color: var(--qs-color-text);
+  }
+  .qs-search-field input::placeholder {
+    color: var(--qs-color-text-faint);
+  }
+}

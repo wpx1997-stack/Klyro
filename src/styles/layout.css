@@ -1,0 +1,367 @@
+/*
+ * QuickShell — app shell layout: topbar, tabbar, 260px sidebar, main area.
+ */
+
+@layer base {
+  .qs-app {
+    --qs-topbar-h: 48px;
+    --qs-tabbar-h: 42px;
+    --qs-sidebar-w: 260px;
+
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--qs-color-bg);
+    color: var(--qs-color-text);
+  }
+
+  /* ---- Topbar ---- */
+  .qs-topbar {
+    flex: none;
+    height: var(--qs-topbar-h);
+    background: var(--qs-color-bg-elevated);
+    border-bottom: 1px solid var(--qs-color-border);
+    position: relative;
+    z-index: var(--qs-z-topbar);
+  }
+  .qs-topbar-inner {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 12px 0 14px;
+  }
+  .qs-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex: none;
+    min-width: 0;
+  }
+  .qs-brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, var(--qs-color-accent), var(--qs-color-accent-strong));
+    color: var(--qs-color-on-accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--qs-font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: -0.06em;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--qs-color-on-accent) 28%, transparent),
+      0 2px 8px var(--qs-color-accent-soft);
+    user-select: none;
+  }
+  .qs-brand-name {
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .qs-brand-badge {
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--qs-color-accent-soft);
+    border: 1px solid var(--qs-color-accent-border);
+    color: var(--qs-color-accent);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    display: inline-flex;
+    align-items: center;
+  }
+  .qs-command-trigger {
+    flex: 0 1 380px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px 0 10px;
+    margin-left: 4px;
+    background: var(--qs-color-surface);
+    border: 1px solid var(--qs-color-border);
+    border-radius: 8px;
+    color: var(--qs-color-text-faint);
+    transition: border-color var(--qs-t-fast), background var(--qs-t-fast),
+      color var(--qs-t-fast), box-shadow var(--qs-t-fast);
+    min-width: 150px;
+  }
+  .qs-command-trigger:hover {
+    border-color: var(--qs-color-border-strong);
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text-muted);
+  }
+  .qs-command-trigger .qs-command-label {
+    flex: 1;
+    text-align: left;
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .qs-command-trigger .qs-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--qs-color-text-faint);
+    flex: none;
+  }
+  .qs-kbd {
+    height: 18px;
+    min-width: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 5px;
+    border-radius: 5px;
+    border: 1px solid var(--qs-color-border);
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text-faint);
+    font-family: var(--qs-font-mono);
+    font-size: 9.5px;
+    line-height: 1;
+    white-space: nowrap;
+    flex: none;
+  }
+  .qs-topbar-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+  .qs-topbar-divider {
+    width: 1px;
+    height: 18px;
+    background: var(--qs-color-border);
+    margin: 0 5px;
+  }
+
+  /* ---- Tabbar (single fixed "会话管理" tab in M1) ---- */
+  .qs-tabbar {
+    flex: none;
+    height: var(--qs-tabbar-h);
+    background: var(--qs-color-bg-elevated);
+    border-bottom: 1px solid var(--qs-color-border);
+    position: relative;
+    z-index: 19;
+  }
+  .qs-tabbar-inner {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 10px;
+    min-width: 0;
+  }
+  .qs-tab {
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 9px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    color: var(--qs-color-text-faint);
+    font-size: 11.5px;
+    white-space: nowrap;
+    transition: background var(--qs-t-fast), color var(--qs-t-fast), border-color var(--qs-t-fast);
+    flex: none;
+  }
+  .qs-tab:hover {
+    background: var(--qs-color-hover);
+    color: var(--qs-color-text-muted);
+  }
+  .qs-tab.is-active {
+    background: var(--qs-color-surface);
+    border-color: var(--qs-color-border);
+    color: var(--qs-color-text);
+    box-shadow: var(--qs-shadow-1);
+  }
+  .qs-tab-home {
+    font-weight: 500;
+  }
+  .qs-tab-home .qs-icon {
+    color: var(--qs-color-text-faint);
+  }
+  .qs-tab-home.is-active .qs-icon {
+    color: var(--qs-color-accent);
+  }
+  .qs-tabbar-spacer {
+    flex: 1;
+  }
+
+  /* ---- Body: sidebar + main ---- */
+  .qs-home {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: var(--qs-sidebar-w) minmax(0, 1fr);
+    position: relative;
+    overflow: hidden;
+  }
+  .qs-home::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(
+        620px 260px at 82% -8%,
+        var(--qs-color-accent-softer),
+        transparent 72%
+      ),
+      radial-gradient(480px 220px at 8% 108%, color-mix(in srgb, var(--qs-color-accent) 4%, transparent), transparent 72%);
+    z-index: 0;
+  }
+
+  .qs-sidebar {
+    position: relative;
+    z-index: 1;
+    background: var(--qs-color-bg-elevated);
+    border-right: 1px solid var(--qs-color-border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .qs-sidebar-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 15px 13px 9px 15px;
+  }
+  .qs-sidebar-title {
+    flex: 1;
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--qs-color-text-faint);
+  }
+  .qs-sidebar-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px 8px 14px;
+  }
+  .qs-tree-divider {
+    height: 1px;
+    background: var(--qs-color-border);
+    margin: 9px 8px;
+  }
+  .qs-sidebar-footer {
+    flex: none;
+    padding: 10px 10px 12px;
+  }
+  .qs-local-note {
+    border: 1px solid var(--qs-color-border);
+    background: var(--qs-color-surface);
+    border-radius: 9px;
+    padding: 9px 10px;
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .qs-local-note .qs-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--qs-color-text-faint);
+    margin-top: 1px;
+  }
+  .qs-local-note-title {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--qs-color-text-muted);
+  }
+  .qs-local-note-sub {
+    font-size: 9.5px;
+    color: var(--qs-color-text-faint);
+    margin-top: 2px;
+    line-height: 1.4;
+  }
+
+  /* ---- Main ---- */
+  .qs-main {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .qs-main-header {
+    flex: none;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 22px 26px 15px;
+  }
+  .qs-main-heading {
+    min-width: 0;
+  }
+  .qs-main-title {
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+  }
+  .qs-main-subtitle {
+    margin-top: 5px;
+    font-size: 11.5px;
+    color: var(--qs-color-text-faint);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .qs-main-actions {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: none;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .qs-main-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 26px 46px;
+  }
+
+  /* ---- Window min-size adaptation (min 1000x700) ---- */
+  @media (max-width: 1120px) {
+    .qs-app {
+      --qs-sidebar-w: 220px;
+    }
+    .qs-command-trigger {
+      flex-basis: 220px;
+    }
+    .qs-brand-name {
+      font-size: 13px;
+    }
+    .qs-main-header {
+      flex-wrap: wrap;
+    }
+  }
+  @media (max-width: 1040px) {
+    .qs-app {
+      --qs-sidebar-w: 200px;
+    }
+    .qs-main-header {
+      padding: 20px 22px 14px;
+    }
+    .qs-main-scroll {
+      padding-left: 22px;
+      padding-right: 22px;
+    }
+  }
+}

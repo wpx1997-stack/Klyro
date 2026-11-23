@@ -94,4 +94,50 @@ mod tests {
         store.set_setting_raw_for_test("app", json).unwrap();
         assert_eq!(store.get_settings().unwrap().accent, Accent::Blue);
     }
+
+    #[test]
+    fn unknown_accent_preserves_other_fields() {
+        let store = Store::open_in_memory().unwrap();
+        let json = serde_json::json!({
+            "theme": "light",
+            "accent": "neon",
+            "density": "comfortable",
+            "terminalFont": "monospace",
+            "terminalFontSize": 16,
+            "terminalLineHeight": 1.5,
+            "terminalCursor": "bar",
+            "terminalCursorBlink": false,
+            "scrollback": 20000,
+            "confirmClose": false,
+        })
+        .to_string();
+        store.set_setting_raw_for_test("app", &json).unwrap();
+        let settings = store.get_settings().unwrap();
+        assert_eq!(settings.theme, ThemeSetting::Light);
+        assert_eq!(settings.accent, Accent::Blue);
+        assert_eq!(settings.terminal_font_size, 16);
+        assert_eq!(settings.terminal_font, "monospace");
+    }
+
+    #[test]
+    fn unknown_theme_resets_only_theme() {
+        let store = Store::open_in_memory().unwrap();
+        let json = serde_json::json!({
+            "theme": "neon",
+            "accent": "purple",
+            "density": "compact",
+            "terminalFont": "monospace",
+            "terminalFontSize": 14,
+            "terminalLineHeight": 1.4,
+            "terminalCursor": "block",
+            "terminalCursorBlink": true,
+            "scrollback": 10000,
+            "confirmClose": true,
+        })
+        .to_string();
+        store.set_setting_raw_for_test("app", &json).unwrap();
+        let settings = store.get_settings().unwrap();
+        assert_eq!(settings.theme, ThemeSetting::Dark);
+        assert_eq!(settings.accent, Accent::Purple);
+    }
 }

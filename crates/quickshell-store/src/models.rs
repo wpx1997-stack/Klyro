@@ -220,9 +220,45 @@ impl<'de> Deserialize<'de> for ThemeSetting {
     }
 }
 
-/// Accent colour options. Unknown values in stored JSON fail deserialization
-/// and fall back to the default (blue) when read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// Implements a per-field tolerant `Deserialize` for a closed enum: a known
+/// lowercase string maps to its variant, while any unknown value maps to the
+/// enum's default variant without failing the enclosing document.
+macro_rules! impl_tolerant_deserialize {
+    ($ty:ident, $default:ident, [ $(($s:literal, $variant:ident)),+ $(,)? ]) => {
+        impl<'de> Deserialize<'de> for $ty {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                struct Visitor;
+
+                impl<'de> serde::de::Visitor<'de> for Visitor {
+                    type Value = $ty;
+
+                    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                        formatter.write_str("a lowercase setting name")
+                    }
+
+                    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+                    where
+                        E: serde::de::Error,
+                    {
+                        Ok(match value {
+                            $($s => $ty::$variant,)+
+                            _ => $ty::$default,
+                        })
+                    }
+                }
+
+                deserializer.deserialize_str(Visitor)
+            }
+        }
+    };
+}
+
+/// Accent colour options. Unknown values fall back to the blue default without
+/// failing the whole settings document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
     #[default]
@@ -233,8 +269,8 @@ pub enum Accent {
     Amber,
 }
 
-/// Layout density options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// Layout density options. Unknown values fall back to the compact default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Density {
     #[default]
@@ -242,8 +278,8 @@ pub enum Density {
     Comfortable,
 }
 
-/// Terminal cursor style options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// Terminal cursor style options. Unknown values fall back to the block default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum CursorStyle {
     #[default]
@@ -251,6 +287,28 @@ pub enum CursorStyle {
     Bar,
     Underline,
 }
+
+impl_tolerant_deserialize!(
+    Accent,
+    Blue,
+    [
+        ("blue", Blue),
+        ("cyan", Cyan),
+        ("purple", Purple),
+        ("green", Green),
+        ("amber", Amber),
+    ]
+);
+impl_tolerant_deserialize!(
+    Density,
+    Compact,
+    [("compact", Compact), ("comfortable", Comfortable)]
+);
+impl_tolerant_deserialize!(
+    CursorStyle,
+    Block,
+    [("block", Block), ("bar", Bar), ("underline", Underline)]
+);
 
 /// Global application settings, serialized as a single JSON document under the
 /// `app` key in the `settings` table.

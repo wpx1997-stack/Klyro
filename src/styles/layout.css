@@ -339,9 +339,6 @@
 
   /* ---- Window min-size adaptation (min 1000x700) ---- */
   @media (max-width: 1120px) {
-    .qs-app {
-      --qs-sidebar-w: 220px;
-    }
     .qs-command-trigger {
       flex-basis: 220px;
     }
@@ -353,9 +350,6 @@
     }
   }
   @media (max-width: 1040px) {
-    .qs-app {
-      --qs-sidebar-w: 200px;
-    }
     .qs-main-header {
       padding: 20px 22px 14px;
     }

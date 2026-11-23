@@ -22,3 +22,6 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+keyring = "4"
+secrecy = "0.10"
+quickshell-store = { path = "../crates/quickshell-store" }

@@ -280,15 +280,20 @@ describe("workspace view", () => {
     expect(onCloseTab).toHaveBeenLastCalledWith("t1");
   });
 
-  it("shows only close and duplicate actions on a terminal tab context menu", () => {
+  it("offers close, bulk close, and duplicate actions on a tab menu", () => {
     const onCloseTab = vi.fn();
+    const onCloseTabs = vi.fn();
     const onDuplicateTab = vi.fn();
     const { root, workspaceStore } = mount({
       onCloseTab,
+      onCloseTabs,
       onDuplicateTab,
     });
     workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
-    const tabNode = root.querySelector<HTMLElement>(".qs-tab-terminal")!;
+    workspaceStore.addTab(tab({ id: "t2", sessionId: "s2" }));
+    workspaceStore.addTab(tab({ id: "t3", sessionId: "s3" }));
+    workspaceStore.focusTab("t2");
+    const tabNode = root.querySelectorAll<HTMLElement>(".qs-tab-terminal")[1];
 
     const openMenu = (): HTMLButtonElement[] => {
       const event = new MouseEvent("contextmenu", {
@@ -305,15 +310,30 @@ describe("workspace view", () => {
     let items = openMenu();
     expect(items.map((item) => item.textContent)).toEqual([
       "关闭",
+      "关闭左侧全部",
+      "关闭右侧全部",
+      "关闭其他选项卡",
       "复制新会话",
     ]);
 
     items[0].click();
-    expect(onCloseTab).toHaveBeenCalledWith("t1");
+    expect(onCloseTab).toHaveBeenCalledWith("t2");
 
     items = openMenu();
     items[1].click();
-    expect(onDuplicateTab).toHaveBeenCalledWith("t1");
+    expect(onCloseTabs).toHaveBeenLastCalledWith(["t1"]);
+
+    items = openMenu();
+    items[2].click();
+    expect(onCloseTabs).toHaveBeenLastCalledWith(["t3"]);
+
+    items = openMenu();
+    items[3].click();
+    expect(onCloseTabs).toHaveBeenLastCalledWith(["t1", "t3"]);
+
+    items = openMenu();
+    items[4].click();
+    expect(onDuplicateTab).toHaveBeenCalledWith("t2");
   });
 
   it("does not hijack keyboard activation of a tab's close button", () => {

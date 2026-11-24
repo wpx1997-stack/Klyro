@@ -355,6 +355,41 @@ describe("TerminalController.openSession", () => {
     expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-2");
   });
 
+  it("closes several tabs after one bulk confirmation", async () => {
+    const confirmBulkClose = vi.fn(async () => true);
+    const { controller, workspaceStore, api } = setup({ confirmBulkClose });
+    const first = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await first;
+    const second = controller.openSession(session());
+    api.calls[1].resolve(result("term-2"));
+    await second;
+
+    await controller.closeTabs(["tab-term-1", "tab-term-2"]);
+
+    expect(confirmBulkClose).toHaveBeenCalledTimes(1);
+    expect(workspaceStore.snapshot().tabs).toHaveLength(0);
+    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-1");
+    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-2");
+  });
+
+  it("keeps tabs when a bulk close is cancelled", async () => {
+    const confirmBulkClose = vi.fn(async () => false);
+    const { controller, workspaceStore, api } = setup({ confirmBulkClose });
+    const first = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await first;
+    const second = controller.openSession(session());
+    api.calls[1].resolve(result("term-2"));
+    await second;
+
+    await controller.closeTabs(["tab-term-1", "tab-term-2"]);
+
+    expect(confirmBulkClose).toHaveBeenCalledTimes(1);
+    expect(workspaceStore.snapshot().tabs).toHaveLength(2);
+    expect(api.api.disconnectTerminal).not.toHaveBeenCalled();
+  });
+
   it("sends startup commands after the first output only once", async () => {    const { controller, api } = setup();
     const current = session({ defaultPath: "/srv/app", startCommand: "tmux" });
 

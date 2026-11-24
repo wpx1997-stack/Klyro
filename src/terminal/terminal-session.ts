@@ -84,6 +84,8 @@ export interface TerminalControllerOptions {
   createView: (container: HTMLElement, settings: AppSettings) => TerminalViewLike;
   /** Defaults to the shared `confirmDialog`. */
   confirmClose?: (tab: WorkspaceTab) => Promise<boolean>;
+  /** One confirmation for closing several tabs at once. */
+  confirmBulkClose?: (tabs: WorkspaceTab[]) => Promise<boolean>;
   /** Defaults to `confirmUnknownHostKey` (the shared fingerprint dialog). */
   confirmHostKey?: (info: HostKeyInfo) => Promise<boolean>;
   notify?: (kind: ToastKind, title: string, detail?: string) => void;
@@ -192,6 +194,7 @@ export class TerminalController {
     settings: AppSettings,
   ) => TerminalViewLike;
   private readonly confirmClose: (tab: WorkspaceTab) => Promise<boolean>;
+  private readonly confirmBulkClose: (tabs: WorkspaceTab[]) => Promise<boolean>;
   private readonly confirmHostKey: (info: HostKeyInfo) => Promise<boolean>;
   private readonly notify: (
     kind: ToastKind,
@@ -228,6 +231,9 @@ export class TerminalController {
     this.createView = options.createView;
     this.confirmClose =
       options.confirmClose ?? ((tab) => this.defaultConfirmClose(tab));
+    this.confirmBulkClose =
+      options.confirmBulkClose ??
+      ((tabs) => this.defaultConfirmBulkClose(tabs));
     this.confirmHostKey =
       options.confirmHostKey ?? ((info) => confirmUnknownHostKey(info));
     this.notify = options.notify ?? showToast;
@@ -496,6 +502,37 @@ export class TerminalController {
     } finally {
       bridge?.host.remove();
       this.workspaceStore.removeTab(tabId);
+    }
+  }
+
+  /**
+   * Closes several tabs after one confirmation (when `confirmClose` is on and
+   * at least one of them is connected). Unknown or already-closed ids are
+   * ignored.
+   */
+  async closeTabs(tabIds: readonly string[]): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    const tabs = [...new Set(tabIds)]
+      .map((tabId) => this.workspaceStore.tabForId(tabId))
+      .filter((tab): tab is WorkspaceTab => tab !== undefined);
+    if (tabs.length === 0) {
+      return;
+    }
+
+    if (
+      this.settings().confirmClose &&
+      tabs.some((tab) => tab.status === "connected")
+    ) {
+      const confirmed = await this.confirmBulkClose(tabs);
+      if (!confirmed) {
+        return;
+      }
+    }
+
+    for (const tab of tabs) {
+      await this.closeTab(tab.id, { confirm: false });
     }
   }
 
@@ -1150,6 +1187,17 @@ export class TerminalController {
     return confirmDialog({
       title: "关闭终端",
       message: `关闭「${tab.title}」的终端标签？`,
+      detail: "正在运行的命令会被终止，终端输出不会保留。",
+      confirmLabel: "关闭终端",
+      danger: true,
+      iconId: "i-terminal",
+    });
+  }
+
+  private defaultConfirmBulkClose(tabs: WorkspaceTab[]): Promise<boolean> {
+    return confirmDialog({
+      title: "关闭多个终端",
+      message: `关闭 ${tabs.length} 个终端标签？`,
       detail: "正在运行的命令会被终止，终端输出不会保留。",
       confirmLabel: "关闭终端",
       danger: true,

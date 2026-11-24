@@ -62,6 +62,9 @@ async function boot(): Promise<void> {
       onCloseTab: (tabId) => {
         void controller?.closeTab(tabId);
       },
+      onCloseTabs: (tabIds) => {
+        void controller?.closeTabs(tabIds);
+      },
       onReconnectTab: (tabId) => {
         void controller?.reconnect(tabId);
       },

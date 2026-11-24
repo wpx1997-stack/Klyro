@@ -31,6 +31,8 @@ export interface WorkspaceViewOptions {
    * is required in the app shell; tests and isolated views may omit it.
    */
   onCloseTab?: (tabId: string) => void;
+  /** Closes a group of tabs after the controller's single confirmation. */
+  onCloseTabs?: (tabIds: string[]) => void;
   /** Manual reconnect from a disconnect/exited/error banner. */
   onReconnectTab?: (tabId: string) => void;
   /** Opens another terminal tab for the same saved connection profile. */
@@ -242,6 +244,11 @@ export class WorkspaceView {
     node.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       event.stopPropagation();
+      const tabs = this.workspaceStore.snapshot().tabs;
+      const index = tabs.findIndex((item) => item.id === tab.id);
+      const left = tabs.slice(0, index).map((item) => item.id);
+      const right = tabs.slice(index + 1).map((item) => item.id);
+      const others = [...left, ...right];
       openMenu({
         entries: [
           {
@@ -249,8 +256,31 @@ export class WorkspaceView {
             iconId: "i-x",
             onSelect: () => this.requestClose(tab.id),
           },
+          ...(this.options.onCloseTabs
+            ? [
+                {
+                  label: "关闭左侧全部",
+                  iconId: "i-chevron-left",
+                  disabled: left.length === 0,
+                  onSelect: () => this.options.onCloseTabs?.(left),
+                },
+                {
+                  label: "关闭右侧全部",
+                  iconId: "i-chevron-right",
+                  disabled: right.length === 0,
+                  onSelect: () => this.options.onCloseTabs?.(right),
+                },
+                {
+                  label: "关闭其他选项卡",
+                  iconId: "i-x",
+                  disabled: others.length === 0,
+                  onSelect: () => this.options.onCloseTabs?.(others),
+                },
+              ]
+            : []),
           ...(this.options.onDuplicateTab
             ? [
+                { separator: true as const },
                 {
                   label: "复制新会话",
                   iconId: "i-copy",

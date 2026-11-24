@@ -490,7 +490,7 @@ Expected: FAIL。
 
 - [ ] **Step 4: 实现 TerminalController**
 
-- `openSession`: 若已有 tab → focus；否则 `beginConnect`，调用 connectSession；成功后创建 xterm view/tab/terminalId，激活；失败结束 connecting、toast/错误。
+- `openSession`: 若已有 tab → focus；否则 `beginConnect`。**在调用 `connect_session` 之前**创建 xterm view/隐藏容器和两个 Channel，确保首批 `Data` 不会因等待命令返回而丢失；数据先写入 xterm 缓冲。连接成功后创建标签、挂载 view、激活；失败则 dispose view、结束 connecting、toast/错误。
 - 未知主机：打开现有 `openHostKeyDialog`，确认后带 `trustNewHost=true` 重试；拒绝则结束。
 - 数据 channel：`onData` → `term.write(new Uint8Array(buffer))`；首次数据后发送 startup commands。
 - 事件：Connected → status connected；Closed → 分类；Error → status error。

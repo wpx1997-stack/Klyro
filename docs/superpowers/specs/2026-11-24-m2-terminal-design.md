@@ -223,6 +223,7 @@ connect_session({
 9. 返回 `{ terminalId, sessionId, title, cols, rows }`。
 10. 连接成功后立即发 `Connected`（在 terminal 开始读之前或之后都行，前端以首个 Data 为准）。
 11. **标签创建时机**：前端首次打开会话时只置“连接中”状态，不创建工作区标签；`connect_session` 成功后才创建并激活标签。失败/取消指纹时不留下空标签，卡片按钮恢复可重试。重连发生在已有标签内。
+12. **首批数据不能丢**：前端在调用 `connect_session` 之前创建 xterm view（隐藏容器）和两个 Channel；`Connected`/首批 `Data` 先写入 xterm 缓冲，连接成功后挂载标签，失败则 dispose。不要等命令返回后才创建 xterm。
 
 ### 7.3 输出批处理
 

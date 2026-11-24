@@ -1,6 +1,6 @@
 # QuickShell M1 设计：会话存储与会话管理
 
-- 状态：已批准（2026-11-24）
+- 状态：已实现（2026-11-24）
 - 日期：2026-11-23
 - 关联：`docs/SPEC.md`、`docs/ARCHITECTURE.md`、`docs/ROADMAP.md`、`prototype/`
 - 前置：M0 已完成（Tauri 2 壳、`quickshell-core` SSH/SFTP、`ssh-probe`）

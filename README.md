@@ -6,7 +6,10 @@
 
 - M0 已完成（2026-11-23）：Rust/MSVC 工具链、Tauri 2 桌面壳、`quickshell-core`
   （密码/公钥认证、known_hosts、命令执行、SFTP 目录读取）和 `ssh-probe` CLI。
-- 下一步进入 M1：SQLite 会话存储 + 会话管理 UI。
+- M1 已完成（2026-11-24）：SQLite 会话/分组/设置存储、Windows Credential Manager
+  凭据、会话管理首屏与分组树、会话编辑器、快速连接、真实连接测试与主机指纹确认、
+  主题/密度/强调色设置，以及空状态、错误态和 toast。
+- 下一步进入 M2：xterm.js 真实 SSH 终端。
 - UI/UX 高保真原型已完成并归档到 [`prototype/`](prototype/)，仅作设计参考。
 
 ## 文档
@@ -15,6 +18,9 @@
 - [架构设计](docs/ARCHITECTURE.md)
 - [实施路线](docs/ROADMAP.md)
 - [M0 实施计划](docs/superpowers/plans/2026-11-23-quickshell-ssh-core.md)
+- [M1 设计](docs/superpowers/specs/2026-11-23-m1-session-management-design.md)
+- [M1 实施计划](docs/superpowers/plans/2026-11-24-m1-session-management.md)
+- [性能记录](docs/PERF_NOTES.md)
 
 ## 目录结构
 
@@ -52,11 +58,11 @@ node serve.js
 
 Windows 10/11 优先，核心从一开始保持 macOS-ready；不会硬编码 Windows 路径/API。
 
-## 下一步（M1）
+## 下一步（M2）
 
-1. 设计 SQLite schema（文件夹 / 会话 / 设置）
-2. 用 Windows Credential Manager 保存密码和私钥口令
-3. 实现 Tauri commands：会话与分组 CRUD、设置
-4. 用正式前端替换 hello 页面，完成会话管理、会话编辑器弹框和快速连接
+1. 接入 xterm.js（WebGL / Fit / Search / Unicode11）
+2. 用 Tauri Channel 传输 SSH 字节流，处理 UTF-8 跨 chunk 与 resize
+3. 多标签、断线重连和工作区状态栏
+4. 记录终端性能基线（10 MB/s 合成输出）
 
 完整阶段见 [实施路线](docs/ROADMAP.md)。

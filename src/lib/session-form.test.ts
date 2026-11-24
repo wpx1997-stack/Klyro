@@ -5,7 +5,9 @@ import {
   formStateFromSession,
   toForwardDto,
   toSessionFormDto,
+  toTestConnectionRequest,
   validateSessionForm,
+  validateTestConnection,
   type ForwardFormState,
   type SessionFormState,
 } from "./session-form";
@@ -304,6 +306,101 @@ describe("toSessionFormDto", () => {
     expect(dto.note).toBe("生产 Web");
     expect(dto.color).toBe("green");
     expect(dto.favorite).toBe(true);
+  });
+});
+
+describe("connection test request", () => {
+  it("builds the request from connection fields without save-only requirements", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      name: "",
+      password: "",
+      proxyType: "http",
+      proxyHost: "",
+      proxyPort: "",
+      jumpHost: "jump@gateway:22",
+      timeout: 15,
+    };
+    expect(toTestConnectionRequest(form, "s-1")).toEqual({
+      sessionId: "s-1",
+      host: "10.0.0.5",
+      port: 22,
+      user: "deploy",
+      authType: "password",
+      trustNewHost: false,
+      timeoutSeconds: 15,
+      proxyType: "http",
+      jumpHost: "jump@gateway:22",
+    });
+  });
+
+  it("includes typed secrets and the key path for key auth", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      authType: "key",
+      keyPath: " C:/keys/id_ed25519 ",
+      password: "ignored",
+      passphrase: "phrase",
+    };
+    const request = toTestConnectionRequest(form);
+    expect(request.authType).toBe("key");
+    expect(request.keyPath).toBe("C:/keys/id_ed25519");
+    expect(request.passphrase).toBe("phrase");
+    expect(request.password).toBeUndefined();
+    expect(request.sessionId).toBeUndefined();
+  });
+
+  it("does not require save-only fields but still requires connection fields", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      name: "",
+      host: "",
+      port: "0",
+      user: "",
+      password: "",
+    };
+    expect(validateTestConnection(form, "create")).toEqual({
+      host: "请输入主机地址",
+      port: "端口必须在 1–65535 之间",
+      user: "请输入用户名",
+      password: "请输入密码",
+    });
+  });
+
+  it("allows a blank password for an edited session with a stored credential", () => {
+    const form: SessionFormState = { ...validForm(), password: "", credentialState: "present" };
+    expect(validateTestConnection(form, "update").password).toBeUndefined();
+  });
+
+  it("requires a new password when the edited credential is missing", () => {
+    const form: SessionFormState = { ...validForm(), password: "", credentialState: "missing" };
+    expect(validateTestConnection(form, "update").password).toBe("请输入密码");
+  });
+
+  it("requires a key path but not a passphrase for key auth", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      authType: "key",
+      keyPath: "",
+      passphrase: "",
+    };
+    const errors = validateTestConnection(form, "create");
+    expect(errors.keyPath).toBe("请选择或输入私钥路径");
+    expect("passphrase" in errors).toBe(false);
+  });
+
+  it("flags an invalid timeout but leaves unsupported proxy settings to the backend", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      timeout: 0,
+      proxyType: "http",
+      proxyHost: "",
+      proxyPort: "",
+    };
+    const errors = validateTestConnection(form, "create");
+    expect(errors.timeout).toBe("超时必须在 1–120 秒之间");
+    expect(errors.proxyHost).toBeUndefined();
+    expect(errors.proxyPort).toBeUndefined();
   });
 });
 

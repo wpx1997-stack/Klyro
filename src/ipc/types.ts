@@ -147,6 +147,13 @@ export interface TestConnectionResult {
   port: number;
 }
 
+/** `details` payload attached to an `unknown_host_key` error. */
+export interface UnknownHostKeyDetails {
+  host: string;
+  port: number;
+  fingerprint: string;
+}
+
 /** The `{ code, message, details }` error shape serialized by the Rust layer. */
 export interface CommandError {
   code: string;

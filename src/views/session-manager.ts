@@ -19,11 +19,15 @@ import {
   readDraggedSessionId,
   type SessionCardActions,
 } from "../components/session-card";
+import { api } from "../ipc/commands";
 import { toIpcError, type IpcError } from "../ipc/errors";
 import type { Folder, Session } from "../ipc/types";
+import { runConnectionTest, testRequestFromSession } from "../lib/connection-flow";
 import { el, icon, showToast } from "../lib/dom";
 import { favoriteSessions, folderCounts, recentSessions, visibleSessions } from "../lib/selectors";
 import type { AppState, AppStore, ViewMode } from "../store/app-store";
+import { confirmUnknownHostKey } from "./host-key-dialog";
+import { openQuickConnect } from "./quick-connect";
 import { bindSessionEditorStore, openSessionEditor } from "./session-editor";
 
 const FILTER_ALL = "all";
@@ -106,6 +110,7 @@ export function renderSessionManager(store: AppStore): HTMLElement {
     onToggleFavorite: (session) => void toggleFavorite(store, session),
     onRequestMove: (session, anchor) => openMoveMenu(store, session, anchor),
     onDelete: (session) => void confirmDeleteSession(store, session),
+    onTest: (session) => testSession(store, session),
     onMoveToFolder: (sessionId, folderId) => void moveToFolder(store, sessionId, folderId),
   };
 
@@ -323,6 +328,7 @@ function renderContent(
     return [
       createEmptyState({
         onNewSession: (trigger) => openCreate(state, trigger),
+        onQuickConnect: () => openQuickConnect(),
       }),
     ];
   }
@@ -381,6 +387,7 @@ function renderContent(
           title: "这个分组还没有会话",
           desc: "把会话拖到左侧分组，或直接在这里新建一个会话。",
           onNewSession: (trigger) => openCreate(state, trigger),
+          onQuickConnect: () => openQuickConnect(),
         }),
       ];
     }
@@ -697,6 +704,33 @@ async function moveToFolder(
     showToast("success", "会话已移动", folder ? folder.name : "未分组");
   } catch (error) {
     showToast("error", "移动会话失败", toIpcError(error).message);
+  }
+}
+
+/**
+ * Runs a real connection test for a saved session. Stored credentials are read
+ * by the backend via `sessionId`; only the fingerprint confirmation is local.
+ */
+async function testSession(store: AppStore, session: Session): Promise<void> {
+  try {
+    const result = await runConnectionTest(testRequestFromSession(session), {
+      test: (request) => api.testConnection(request),
+      // The card's own test button is disabled while testing; return focus to
+      // the card root (resolved after any store re-render) instead.
+      confirmHostKey: (info) =>
+        confirmUnknownHostKey(info, () =>
+          document.querySelector<HTMLElement>(`[data-session-id="${session.id}"]`),
+        ),
+    });
+    showToast(
+      "success",
+      `测试连接成功（${result.latencyMs} ms）`,
+      "终端将在后续版本提供",
+    );
+    // The backend updated last_connected_at; refresh cards without a spinner.
+    await store.refreshSessions().catch(() => undefined);
+  } catch (error) {
+    showToast("error", "测试连接失败", toIpcError(error).message);
   }
 }
 

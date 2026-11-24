@@ -11,16 +11,20 @@
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { openDialog } from "../components/dialog";
 import { createField, type FieldHandle } from "../components/field";
-import { el, icon, showToast } from "../lib/dom";
+import { api } from "../ipc/commands";
 import { toIpcError } from "../ipc/errors";
 import type { ForwardType, ProxyType, Session } from "../ipc/types";
+import { runConnectionTest } from "../lib/connection-flow";
+import { el, icon, showToast } from "../lib/dom";
 import { resolveTabNavigation } from "../lib/tab-navigation";
 import {
   createFormDefaults,
   formStateFromSession,
   toSessionFormDto,
+  toTestConnectionRequest,
   validateForwardRow,
   validateSessionForm,
+  validateTestConnection,
   type FormErrors,
   type ForwardFormState,
   type ForwardRowErrors,
@@ -29,6 +33,7 @@ import {
   type SessionFormTab,
 } from "../lib/session-form";
 import type { AppStore } from "../store/app-store";
+import { confirmUnknownHostKey } from "./host-key-dialog";
 
 export type OpenSessionEditorOptions =
   | {
@@ -992,8 +997,6 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     "测试连接",
   ]);
   testButton.type = "button";
-  testButton.disabled = true;
-  testButton.title = "测试连接将在后续任务接入";
 
   const cancelButton = el("button", "qs-btn qs-btn-secondary", ["取消"]);
   cancelButton.type = "button";
@@ -1012,6 +1015,8 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
 
   let isOpen = true;
   let saving = false;
+  let testing = false;
+  let testRun = 0;
   let createdSessionId: string | null = null;
 
   // Resolved after the dialog is removed so it picks up cards re-rendered by
@@ -1044,6 +1049,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     returnFocus,
     onClose: () => {
       isOpen = false;
+      testRun += 1;
       // Drop secrets from memory as soon as the editor is gone.
       state.password = "";
       state.passphrase = "";
@@ -1114,9 +1120,10 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     return button;
   }
 
-  function setStatus(message?: string): void {
+  function setStatus(message?: string, kind: "error" | "success" = "error"): void {
     status.hidden = !message;
     status.textContent = message ?? "";
+    status.classList.toggle("is-success", Boolean(message) && kind === "success");
   }
 
   function clearFieldErrors(): void {
@@ -1156,8 +1163,65 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     control?.focus();
   }
 
+  function setTesting(busy: boolean): void {
+    testing = busy;
+    testButton.disabled = busy || saving;
+    testButton.replaceChildren(
+      icon(busy ? "i-refresh" : "i-activity"),
+      busy ? "测试中…" : "测试连接",
+    );
+  }
+
+  async function testConnection(): Promise<void> {
+    if (testing || saving) {
+      return;
+    }
+    setStatus(undefined);
+    const errors = validateTestConnection(state, formMode);
+    if (Object.keys(errors).length > 0) {
+      showFieldErrors(errors);
+      return;
+    }
+
+    const currentRun = ++testRun;
+    setTesting(true);
+    try {
+      const result = await runConnectionTest(
+        toTestConnectionRequest(state, editing?.id),
+        {
+          test: (request) => api.testConnection(request),
+          confirmHostKey: (info) => confirmUnknownHostKey(info, saveButton),
+        },
+      );
+      if (!isOpen || currentRun !== testRun) {
+        return;
+      }
+      setStatus(
+        `测试连接成功（${result.latencyMs} ms），终端将在后续版本提供。`,
+        "success",
+      );
+      showToast(
+        "success",
+        `测试连接成功（${result.latencyMs} ms）`,
+        "终端将在后续版本提供",
+      );
+      if (editing) {
+        void appStore.refreshSessions().catch(() => undefined);
+      }
+    } catch (error) {
+      if (!isOpen || currentRun !== testRun) {
+        return;
+      }
+      setStatus(toIpcError(error).message);
+    } finally {
+      if (isOpen && currentRun === testRun) {
+        setTesting(false);
+      }
+    }
+  }
+
   async function save(): Promise<void> {
-    if (saving) {
+    if (saving || testing) {
       return;
     }
     setStatus(undefined);
@@ -1170,6 +1234,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     saving = true;
     saveButton.disabled = true;
     cancelButton.disabled = true;
+    testButton.disabled = true;
     saveLabel.textContent = "保存中…";
     dialog.setBeforeClose(() => false);
 
@@ -1195,11 +1260,16 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
       if (isOpen) {
         saveButton.disabled = false;
         cancelButton.disabled = false;
+        testButton.disabled = testing;
         saveLabel.textContent = "保存";
         dialog.setBeforeClose(null);
       }
     }
   }
+
+  testButton.addEventListener("click", () => {
+    void testConnection();
+  });
 
   saveButton.addEventListener("click", () => {
     void save();

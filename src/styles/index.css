@@ -22,3 +22,4 @@
 @import "./components/toast.css" layer(components);
 @import "./views/session-manager.css" layer(views);
 @import "./views/session-editor.css" layer(views);
+@import "./views/quick-connect.css" layer(views);

@@ -16,7 +16,7 @@ use secrecy::SecretString;
 use crate::dto::{TestConnectionRequest, TestConnectionResult};
 use crate::error::CommandError;
 use crate::state::AppPaths;
-use crate::vault::{CredentialStore, password_account};
+use crate::vault::{CredentialStore, passphrase_account, password_account};
 
 /// Tests an SSH connection and reports its latency.
 ///
@@ -108,7 +108,16 @@ fn resolve_auth(
                 .as_deref()
                 .filter(|path| !path.trim().is_empty())
                 .ok_or_else(|| CommandError::new("invalid_input", "公钥认证需要提供私钥路径"))?;
-            let passphrase = request.normalized_passphrase().map(SecretString::from);
+            // A typed passphrase wins; otherwise an edited session falls back
+            // to the credential stored for its id. A blank passphrase is a
+            // valid "no passphrase" value for a new quick-connect request.
+            let passphrase = match request.normalized_passphrase() {
+                Some(passphrase) => Some(SecretString::from(passphrase)),
+                None => match &request.session_id {
+                    Some(session_id) => vault.get(&passphrase_account(session_id))?,
+                    None => None,
+                },
+            };
             Ok(AuthMethod::PublicKey {
                 key_path: expand_key_path(key_path),
                 passphrase,
@@ -164,13 +173,14 @@ pub fn expand_key_path(path: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{expand_key_path, test};
+    use super::{expand_key_path, resolve_auth, test};
     use crate::dto::TestConnectionRequest;
     use crate::error::CommandError;
     use crate::state::AppPaths;
-    use crate::vault::{CredentialStore, MemoryCredentialStore};
-    use quickshell_core::CoreError;
+    use crate::vault::{CredentialStore, MemoryCredentialStore, passphrase_account};
+    use quickshell_core::{AuthMethod, CoreError};
     use quickshell_store::{AuthType, ProxyType, Store};
+    use secrecy::{ExposeSecret, SecretString};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, OnceLock};
     use tempfile::TempDir;
@@ -258,6 +268,56 @@ mod tests {
         });
         assert_eq!(err.code, "unknown_host_key");
         assert_eq!(err.details.unwrap()["fingerprint"], "SHA256:abc");
+    }
+
+    #[test]
+    fn key_auth_falls_back_to_the_stored_passphrase() {
+        let vault = MemoryCredentialStore::default();
+        vault
+            .set(
+                &passphrase_account("s-1"),
+                &SecretString::from("stored-passphrase".to_owned()),
+            )
+            .unwrap();
+
+        let mut req = sample_request();
+        req.auth_type = AuthType::Key;
+        req.key_path = Some("C:/keys/id_ed25519".into());
+        req.passphrase = None;
+        req.session_id = Some("s-1".into());
+
+        match resolve_auth(&req, &vault).unwrap() {
+            AuthMethod::PublicKey {
+                passphrase: Some(passphrase),
+                ..
+            } => assert_eq!(passphrase.expose_secret(), "stored-passphrase"),
+            _ => panic!("expected stored passphrase"),
+        }
+    }
+
+    #[test]
+    fn typed_passphrase_wins_over_the_stored_one() {
+        let vault = MemoryCredentialStore::default();
+        vault
+            .set(
+                &passphrase_account("s-1"),
+                &SecretString::from("stored-passphrase".to_owned()),
+            )
+            .unwrap();
+
+        let mut req = sample_request();
+        req.auth_type = AuthType::Key;
+        req.key_path = Some("C:/keys/id_ed25519".into());
+        req.passphrase = Some("new-passphrase".into());
+        req.session_id = Some("s-1".into());
+
+        match resolve_auth(&req, &vault).unwrap() {
+            AuthMethod::PublicKey {
+                passphrase: Some(passphrase),
+                ..
+            } => assert_eq!(passphrase.expose_secret(), "new-passphrase"),
+            _ => panic!("expected typed passphrase"),
+        }
     }
 
     #[test]

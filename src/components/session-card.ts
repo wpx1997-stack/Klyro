@@ -4,8 +4,8 @@
  * Double-clicking a card/row or pressing Enter (while it is focused) opens the
  * editor. The more menu exposes edit / duplicate / favorite / move / delete.
  * Cards are HTML5 drag sources and drop targets: dropping a session onto a card
- * moves it into that card's folder. The test-connection button stays disabled
- * until the connection task wires it up.
+ * moves it into that card's folder. The test-connection button delegates to the
+ * caller and shows a local busy state while the real test runs.
  */
 
 import { el, icon } from "../lib/dom";
@@ -93,14 +93,6 @@ function favoriteStar(favorite: boolean): HTMLElement {
   return el("span", favorite ? "qs-fav is-fav" : "qs-fav", [icon("i-star")]);
 }
 
-function disabledIconButton(iconId: string, label: string): HTMLButtonElement {
-  const button = el("button", "qs-icon-btn sm", [icon(iconId)]);
-  button.type = "button";
-  button.disabled = true;
-  button.setAttribute("aria-label", label);
-  return button;
-}
-
 export interface SessionCardActions {
   /**
    * Opens the editor. The second argument is the card/row that triggered the
@@ -112,8 +104,52 @@ export interface SessionCardActions {
   /** Opens the caller-owned folder picker anchored to the more button. */
   onRequestMove?: (session: Session, anchor: HTMLElement) => void;
   onDelete?: (session: Session) => void;
+  /** Runs the real connection test; the card shows a busy state meanwhile. */
+  onTest?: (session: Session) => Promise<void> | void;
   /** Moves a session dropped on this card into the card's folder. */
   onMoveToFolder?: (sessionId: string, folderId: string | null) => void;
+}
+
+/**
+ * Wires the test-connection button. The busy label is local to the button and
+ * is restored only if the button is still mounted (a store refresh may replace
+ * the whole card after a successful test).
+ */
+function attachTestAction(
+  button: HTMLButtonElement,
+  session: Session,
+  actions: SessionCardActions,
+): void {
+  const onTest = actions.onTest;
+  if (!onTest) {
+    button.disabled = true;
+    return;
+  }
+  const hasLabel = button.childNodes.length > 1;
+  button.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    if (button.disabled) {
+      return;
+    }
+    button.disabled = true;
+    button.replaceChildren(icon("i-refresh"), ...(hasLabel ? ["测试中…"] : []));
+    if (!hasLabel) {
+      button.setAttribute("aria-label", "测试中…");
+    }
+    try {
+      await onTest(session);
+    } catch {
+      // The caller surfaces failures; the button must still become reusable.
+    } finally {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.replaceChildren(icon("i-zap"), ...(hasLabel ? ["测试连接"] : []));
+        if (!hasLabel) {
+          button.setAttribute("aria-label", "测试连接");
+        }
+      }
+    }
+  });
 }
 
 function hasMenuActions(actions: SessionCardActions): boolean {
@@ -347,7 +383,7 @@ export function createSessionCard(
 
   const test = el("button", "qs-btn qs-btn-secondary qs-btn-sm", [icon("i-zap"), "测试连接"]);
   test.type = "button";
-  test.disabled = true;
+  attachTestAction(test, session, actions);
 
   card.append(header, meta, el("div", "qs-session-card__footer", [test]));
   attachDragInteractions(card, session, actions);
@@ -364,6 +400,10 @@ export function createSessionRow(
   row.dataset.color = tintColor(session.color);
   row.dataset.sessionId = session.id;
   const more = moreButton();
+  const test = el("button", "qs-icon-btn sm", [icon("i-zap")]);
+  test.type = "button";
+  test.setAttribute("aria-label", "测试连接");
+  attachTestAction(test, session, actions);
 
   row.append(
     el("div", "qs-session-row__icon", [icon("i-server")]),
@@ -373,7 +413,7 @@ export function createSessionRow(
     tagChips(session.tags),
     el("span", "qs-session-row__time", [formatRecentTime(session.lastConnectedAt)]),
     favoriteStar(session.favorite),
-    disabledIconButton("i-zap", "测试连接"),
+    test,
     more,
   );
   attachDragInteractions(row, session, actions);

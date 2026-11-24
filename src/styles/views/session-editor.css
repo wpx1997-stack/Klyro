@@ -383,6 +383,9 @@
     text-align: left;
     overflow-wrap: anywhere;
   }
+  .qs-editor-status.is-success {
+    color: var(--qs-color-success);
+  }
   .qs-editor-status[hidden] {
     display: none;
   }

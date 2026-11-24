@@ -7,18 +7,7 @@
  */
 
 import { el, icon, showToast } from "./lib/dom";
-
-/** Creates a button that reports "将在下一步接入" (wired up in a later task). */
-function pendingButton(
-  label: string,
-  iconId: string,
-  variant: "primary" | "secondary" | "ghost" = "secondary",
-): HTMLButtonElement {
-  const button = el("button", `qs-btn qs-btn-${variant}`, [icon(iconId, "qs-icon"), label]);
-  button.type = "button";
-  button.addEventListener("click", () => showToast("info", label, "将在下一步接入"));
-  return button;
-}
+import { openQuickConnect } from "./views/quick-connect";
 
 /** Creates an icon-only button that reports "将在下一步接入". */
 function pendingIconButton(iconId: string, label: string): HTMLButtonElement {
@@ -44,8 +33,17 @@ function buildTopbar(): HTMLElement {
   commandTrigger.type = "button";
   commandTrigger.addEventListener("click", () => showToast("info", "命令面板", "将在下一步接入"));
 
+  const quickConnectButton = el("button", "qs-btn qs-btn-secondary", [
+    icon("i-zap"),
+    "快速连接",
+  ]);
+  quickConnectButton.type = "button";
+  quickConnectButton.addEventListener("click", () =>
+    openQuickConnect({ returnFocus: quickConnectButton }),
+  );
+
   const actions = el("div", "qs-topbar-actions", [
-    pendingButton("快速连接", "i-zap"),
+    quickConnectButton,
     el("div", "qs-topbar-divider"),
     pendingIconButton("i-settings", "设置"),
   ]);

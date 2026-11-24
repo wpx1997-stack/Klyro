@@ -76,6 +76,20 @@ export class AppStore {
     }
   }
 
+  /**
+   * Reloads only the session list. Used after a successful connection test so
+   * the backend-updated `lastConnectedAt` reaches the cards without a full
+   * loading state.
+   */
+  async refreshSessions(): Promise<void> {
+    try {
+      const sessions = await this.api.listSessions();
+      this.setSessions(sessions);
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
   /** Returns a read-only snapshot of the current state. */
   snapshot(): Readonly<AppState> {
     return this.state;

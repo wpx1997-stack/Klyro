@@ -16,6 +16,7 @@ import type {
   ProxyType,
   Session,
   SessionForm,
+  TestConnectionRequest,
 } from "../ipc/types";
 
 export type SessionFormMode = "create" | "update";
@@ -322,6 +323,80 @@ export function validateSessionForm(
   Object.assign(errors, validateNetwork(state), validateForwards(state));
 
   return errors;
+}
+
+/**
+ * Validates only the fields needed by a connection test. Save-only requirements
+ * (session name, forwarding rules) are intentionally skipped, while unsupported
+ * proxy/jump-host settings are left for the backend to reject explicitly.
+ */
+export function validateTestConnection(
+  state: SessionFormState,
+  mode: SessionFormMode,
+): FormErrors {
+  const errors: FormErrors = {};
+
+  if (!state.host.trim()) {
+    errors.host = "请输入主机地址";
+  }
+  if (parsePort(state.port) === null) {
+    errors.port = PORT_ERROR;
+  }
+  if (!state.user.trim()) {
+    errors.user = "请输入用户名";
+  }
+  if (requiresPassword(state, mode) && state.password === "") {
+    errors.password = "请输入密码";
+  }
+  if (state.authType === "key" && !state.keyPath.trim()) {
+    errors.keyPath = "请选择或输入私钥路径";
+  }
+  if (!Number.isInteger(state.timeout) || state.timeout < 1 || state.timeout > 120) {
+    errors.timeout = TIMEOUT_ERROR;
+  }
+
+  return errors;
+}
+
+/**
+ * Builds a `test_connection` request from the editor form. Blank secrets are
+ * omitted so an edited session falls back to its stored credential; `sessionId`
+ * is present only in edit mode. `trustNewHost` always starts false.
+ */
+export function toTestConnectionRequest(
+  state: SessionFormState,
+  sessionId?: string,
+): TestConnectionRequest {
+  const request: TestConnectionRequest = {
+    host: state.host.trim(),
+    port: parsePort(state.port) ?? Number(state.port),
+    user: state.user.trim(),
+    authType: state.authType,
+    trustNewHost: false,
+    timeoutSeconds: state.timeout,
+    proxyType: state.proxyType,
+  };
+
+  if (sessionId) {
+    request.sessionId = sessionId;
+  }
+  if (state.authType === "key") {
+    const keyPath = optionalText(state.keyPath);
+    if (keyPath) {
+      request.keyPath = keyPath;
+    }
+    if (state.passphrase !== "") {
+      request.passphrase = state.passphrase;
+    }
+  } else if (state.password !== "") {
+    request.password = state.password;
+  }
+  const jumpHost = optionalText(state.jumpHost);
+  if (jumpHost) {
+    request.jumpHost = jumpHost;
+  }
+
+  return request;
 }
 
 function optionalText(value: string): string | null {

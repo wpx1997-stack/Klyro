@@ -1,5 +1,6 @@
 use quickshell_core::{
-    AuthMethod, ConnectConfig, CoreError, KnownHosts, RemoteEntryKind, SshClient,
+    AuthMethod, ConnectConfig, CoreError, KnownHosts, RemoteEntryKind, SshClient, TerminalOutput,
+    TerminalReader,
 };
 use secrecy::SecretString;
 use std::path::PathBuf;
@@ -30,6 +31,37 @@ fn known_hosts(dir: &TempDir) -> KnownHosts {
     KnownHosts {
         path: dir.path().join("known_hosts"),
         trust_new: true,
+    }
+}
+
+async fn read_terminal_until(reader: &mut TerminalReader, needle: &[u8]) -> Vec<u8> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut collected = Vec::new();
+
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let next = tokio::time::timeout(remaining, reader.next_output())
+            .await
+            .expect("terminal output should arrive before the timeout")
+            .expect("terminal read should succeed");
+
+        match next {
+            Some(TerminalOutput::Data(data)) => {
+                collected.extend_from_slice(&data);
+                if collected
+                    .windows(needle.len())
+                    .any(|window| window == needle)
+                {
+                    return collected;
+                }
+            }
+            Some(TerminalOutput::ExitStatus(_)) => {}
+            None => panic!(
+                "terminal closed before {:?} arrived; collected {:?}",
+                String::from_utf8_lossy(needle),
+                String::from_utf8_lossy(&collected)
+            ),
+        }
     }
 }
 
@@ -202,4 +234,74 @@ async fn sftp_lists_space_and_utf8_paths() {
         .exec("rm -rf '/tmp/quick shell'")
         .await
         .expect("cleanup should succeed");
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn terminal_streams_and_resizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+
+    // The client stays alive for the whole test: the terminal only owns
+    // channel halves, so dropping the client would close the terminal.
+    let client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+    let session = client
+        .open_terminal(80, 24)
+        .await
+        .expect("terminal should open");
+    let (mut reader, writer) = session.split();
+
+    // The echoed command contains `terminal-%s`, so only printf's output can
+    // satisfy the `terminal-ok` needle.
+    writer
+        .write(b"printf 'terminal-%s\\n' ok\r".to_vec())
+        .await
+        .expect("terminal write should succeed");
+    let output = read_terminal_until(&mut reader, b"terminal-ok").await;
+    assert!(
+        output
+            .windows(b"terminal-ok".len())
+            .any(|w| w == b"terminal-ok"),
+        "unexpected terminal output: {:?}",
+        String::from_utf8_lossy(&output)
+    );
+
+    writer
+        .resize(100, 40)
+        .await
+        .expect("terminal resize should succeed");
+    writer
+        .write(b"stty size\r".to_vec())
+        .await
+        .expect("terminal write should succeed");
+    let output = read_terminal_until(&mut reader, b"40 100").await;
+    assert!(
+        output.windows(b"40 100".len()).any(|w| w == b"40 100"),
+        "resize was not applied: {:?}",
+        String::from_utf8_lossy(&output)
+    );
+
+    writer.close().await.expect("terminal close should succeed");
+    writer
+        .close()
+        .await
+        .expect("repeated terminal close should be a no-op");
+
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let next = reader
+                .next_output()
+                .await
+                .expect("terminal read should succeed");
+            if next.is_none() {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "terminal should end after close");
+
+    drop(client);
 }

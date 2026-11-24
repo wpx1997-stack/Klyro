@@ -72,6 +72,8 @@ async function boot(): Promise<void> {
       workspaceStore,
       workspaceView,
       getSettings: () => store.snapshot().settings,
+      getSession: (sessionId) =>
+        store.snapshot().sessions.find((session) => session.id === sessionId),
       createView: createTerminalView,
     });
 
@@ -100,6 +102,8 @@ async function boot(): Promise<void> {
     const home = renderSessionManager(store, {
       open: (session) => controller!.openSession(session),
       isOpen: (sessionId) => controller!.isSessionOpen(sessionId),
+      isConnecting: (sessionId) =>
+        workspaceStore.connectingSessions.has(sessionId),
       close: (sessionId) => controller!.closeSession(sessionId),
       subscribe: (listener) => workspaceStore.subscribe(listener),
     });

@@ -70,7 +70,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
   二进制 `Channel<InvokeResponseBody::Raw>` 输出、8 ms / 16 KB 批处理、
   输入 / resize / 幂等断开、关闭原因分类（user / remote_exit / network / unknown）
 - 前端 xterm.js 6：WebGL（失败回退 canvas）、Fit、Search、Unicode11；
-  深/浅语义主题、强调色只影响光标/选区/链接、字体/字号/行高/滚动缓冲实时同步
+  深/浅语义主题、强调色只影响光标/选区/链接、字体/字号/行高/滚动缓冲保存后即时同步
 - 工作区：固定“会话管理”+ 多终端标签、状态栏、切换不重建 xterm、
   关闭标签确认、关闭窗口确认（仅在仍有活动终端时）
 - 打开流程：仅连接成功后创建标签；首批输出不丢；未知主机指纹确认后重试；
@@ -100,7 +100,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 **验收：** 真实 WSL sshd 上，密码（keyring）与公钥会话均打开真实 PTY；
 连续命令、`vim`、`tail -f` + Ctrl+C、resize/stty、多标签、搜索/复制粘贴、
 未知主机确认、主机密钥变更硬失败、断线横幅/手动重连、自动重连 3 次上限、
-正常 `exit` 不重连、`defaultPath`/`startCommand`、主题/字体实时更新、
+正常 `exit` 不重连、`defaultPath`/`startCommand`、主题预览/字体保存后更新、
 删除带打开标签的会话、关闭终端/窗口确认均通过；10 MB/s 合成输出不冻结 UI。
 
 ---

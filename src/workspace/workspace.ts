@@ -236,6 +236,10 @@ export class WorkspaceView {
       }
     });
     node.addEventListener("keydown", (event) => {
+      // Let the nested close button handle its own Enter/Space activation.
+      if (event.target !== node) {
+        return;
+      }
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         this.showTab(tab.id);
@@ -340,7 +344,13 @@ export class WorkspaceView {
     if (session) {
       groups.push(
         statusGroup([icon("i-user", "qs-icon qs-statusbar-icon"), `${session.user}@${session.host}:${session.port}`]),
-        statusGroup([icon("i-key", "qs-icon qs-statusbar-icon"), AUTH_LABELS[session.authType]]),
+        statusGroup([
+          icon(
+            session.authType === "password" ? "i-lock" : "i-key",
+            "qs-icon qs-statusbar-icon",
+          ),
+          AUTH_LABELS[session.authType],
+        ]),
       );
     }
 

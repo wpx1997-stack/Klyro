@@ -28,7 +28,9 @@ function buildTopbar(store: AppStore): HTMLElement {
     el("span", "qs-kbd", ["Ctrl K"]),
   ]);
   commandTrigger.type = "button";
-  commandTrigger.addEventListener("click", () => showToast("info", "命令面板", "将在下一步接入"));
+  commandTrigger.addEventListener("click", () =>
+    showToast("info", "命令面板", "将在 M4 接入"),
+  );
 
   const quickConnectButton = el("button", "qs-btn qs-btn-secondary", [
     icon("i-zap"),

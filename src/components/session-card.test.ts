@@ -67,6 +67,23 @@ describe("session card terminal entry", () => {
     expect(card.textContent).not.toContain("打开终端");
   });
 
+  it("disables the primary button while the session is connecting", () => {
+    const onOpen = vi.fn();
+    const card = createSessionCard(session(), {
+      onOpen,
+      isSessionConnecting: () => true,
+    });
+    document.body.append(card);
+
+    const open = Array.from(card.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("连接中"),
+    );
+    expect(open).toBeDefined();
+    expect(open?.disabled).toBe(true);
+    open!.click();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it("offers 打开终端 at the top of the more menu", () => {
     const onOpen = vi.fn();
     const card = createSessionCard(session(), {

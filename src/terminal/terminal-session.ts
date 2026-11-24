@@ -78,6 +78,8 @@ export interface TerminalControllerOptions {
   workspaceView: WorkspacePaneSource;
   /** Falls back to the backend defaults when settings are not loaded yet. */
   getSettings?: () => AppSettings | null | undefined;
+  /** Looks up the current saved session so reconnect uses fresh settings. */
+  getSession?: (sessionId: string) => Session | undefined;
   /** Injected so unit tests can use a fake instead of real xterm/WebGL. */
   createView: (container: HTMLElement, settings: AppSettings) => TerminalViewLike;
   /** Defaults to the shared `confirmDialog`. */
@@ -89,6 +91,28 @@ export interface TerminalControllerOptions {
   cancel?: (timerId: TimerId) => void;
   /** Override for deterministic tab ids in tests. */
   createTabId?: (result: ConnectSessionResult) => string;
+}
+
+/** Backend PTY limits (`normalize_terminal_size` in quickshell-core). */
+const MIN_TERMINAL_SIZE = 2;
+const MAX_TERMINAL_SIZE = 500;
+
+/**
+ * Clamps a requested terminal size to the PTY range, falling back to 80×24
+ * when xterm has no meaningful value yet (hidden/zero-sized host).
+ */
+export function normalizeTerminalSize(
+  cols: number,
+  rows: number,
+): { cols: number; rows: number } {
+  const clamp = (value: number, fallback: number): number => {
+    const integer = Math.trunc(value);
+    if (!Number.isFinite(integer) || integer <= 0) {
+      return fallback;
+    }
+    return Math.min(MAX_TERMINAL_SIZE, Math.max(MIN_TERMINAL_SIZE, integer));
+  };
+  return { cols: clamp(cols, 80), rows: clamp(rows, 24) };
 }
 
 /** Maps a backend close cause to the tab status shown in the UI. */
@@ -162,6 +186,7 @@ export class TerminalController {
   private readonly workspaceStore: WorkspaceStore;
   private readonly workspaceView: WorkspacePaneSource;
   private readonly getSettings: () => AppSettings | null | undefined;
+  private readonly getSession: (sessionId: string) => Session | undefined;
   private readonly createView: (
     container: HTMLElement,
     settings: AppSettings,
@@ -199,6 +224,7 @@ export class TerminalController {
     this.workspaceStore = options.workspaceStore;
     this.workspaceView = options.workspaceView;
     this.getSettings = options.getSettings ?? (() => DEFAULT_SETTINGS);
+    this.getSession = options.getSession ?? (() => undefined);
     this.createView = options.createView;
     this.confirmClose =
       options.confirmClose ?? ((tab) => this.defaultConfirmClose(tab));
@@ -296,7 +322,11 @@ export class TerminalController {
 
     this.clearReconnectTimer(tabId);
     const generation = this.bumpGeneration(tabId);
-    const session = previous.session;
+    // Re-read the saved session so edits made while the tab is open (startup
+    // commands, auto-reconnect, display name) take effect on reconnect.
+    const session = this.getSession(previous.session.id) ?? previous.session;
+    this.workspaceStore.setTitle(tabId, session.name);
+    this.workspaceStore.setAutoReconnect(tabId, session.autoReconnect);
 
     previous.input?.dispose();
     previous.input = null;
@@ -366,10 +396,11 @@ export class TerminalController {
       this.fitAndResize(tabId, bridge);
       // A hidden tab may have been fitted while reconnecting; the new PTY must
       // receive the current size even when xterm emitted no fresh onResize.
-      const viewSize = bridge.view.terminal;
-      if (viewSize.cols >= 2 && viewSize.rows >= 2) {
-        this.sendResize(bridge, viewSize.cols, viewSize.rows);
-      }
+      const viewSize = normalizeTerminalSize(
+        bridge.view.terminal.cols,
+        bridge.view.terminal.rows,
+      );
+      this.sendResize(bridge, viewSize.cols, viewSize.rows);
       previous.view.focus();
       // The first output may have arrived while terminalId was still unknown.
       this.sendStartup(bridge);
@@ -534,7 +565,8 @@ export class TerminalController {
     if (!bridge || !tab) {
       return;
     }
-    this.workspaceStore.setSize(tabId, cols, rows);
+    const size = normalizeTerminalSize(cols, rows);
+    this.workspaceStore.setSize(tabId, size.cols, size.rows);
     if (
       tab.status !== "connected" ||
       tab.terminalId === null ||
@@ -542,7 +574,7 @@ export class TerminalController {
     ) {
       return;
     }
-    this.sendResize(bridge, cols, rows);
+    this.sendResize(bridge, size.cols, size.rows);
   }
 
   /**
@@ -687,10 +719,14 @@ export class TerminalController {
     bridge: ConnectBridge,
     allowTrust: boolean,
   ): Promise<ConnectSessionResult> {
+    const size = normalizeTerminalSize(
+      bridge.view.terminal.cols,
+      bridge.view.terminal.rows,
+    );
     const request: ConnectSessionRequest = {
       sessionId: session.id,
-      cols: Math.max(2, Math.trunc(bridge.view.terminal.cols) || 80),
-      rows: Math.max(2, Math.trunc(bridge.view.terminal.rows) || 24),
+      cols: size.cols,
+      rows: size.rows,
       trustNewHost: false,
     };
 
@@ -950,12 +986,13 @@ export class TerminalController {
     if (cols < 2 || rows < 2) {
       return;
     }
-    this.workspaceStore.setSize(bridge.tabId, cols, rows);
+    const size = normalizeTerminalSize(cols, rows);
+    this.workspaceStore.setSize(bridge.tabId, size.cols, size.rows);
     const tab = this.workspaceStore.tabForId(bridge.tabId);
     if (!tab || tab.status !== "connected" || tab.terminalId === null) {
       return;
     }
-    this.sendResize(bridge, cols, rows);
+    this.sendResize(bridge, size.cols, size.rows);
   }
 
   /** Measures the mounted view; the resulting `onResize` updates the PTY. */
@@ -963,7 +1000,8 @@ export class TerminalController {
     bridge.view.fit();
     const { cols, rows } = bridge.view.terminal;
     if (cols >= 2 && rows >= 2) {
-      this.workspaceStore.setSize(tabId, cols, rows);
+      const size = normalizeTerminalSize(cols, rows);
+      this.workspaceStore.setSize(tabId, size.cols, size.rows);
     }
   }
 

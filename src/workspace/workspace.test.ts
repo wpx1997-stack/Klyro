@@ -66,17 +66,16 @@ function source(sessions: Session[]): WorkspaceSessionSource {
   };
 }
 
-function mount(options: WorkspaceViewOptions = {}) {
+function mount(
+  options: WorkspaceViewOptions = {},
+  sessions: Session[] = [session({ id: "s1" })],
+) {
   const root = el("div", "qs-app");
   document.body.append(root);
   const appStore = new AppStore();
   const workspaceStore = new WorkspaceStore();
   const home = el("div", "qs-home");
-  const view = createWorkspaceView(
-    workspaceStore,
-    source([session({ id: "s1" })]),
-    options,
-  );
+  const view = createWorkspaceView(workspaceStore, source(sessions), options);
   renderShell(root, home, view, appStore, workspaceStore);
   return { root, home, view, workspaceStore };
 }
@@ -131,6 +130,19 @@ describe("workspace view", () => {
     expect(home.hidden).toBe(false);
     expect(view.element.classList.contains("is-home")).toBe(true);
     expect(root.querySelector(".qs-home")).toBe(home);
+  });
+
+  it("uses a lock icon for password auth in the status bar", () => {
+    const { view, workspaceStore } = mount({}, [
+      session({ id: "s1", authType: "password" }),
+    ]);
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    expect(view.statusbar.textContent).toContain("密码认证");
+    expect(
+      view.statusbar.querySelector('use[href="#i-lock"]'),
+    ).not.toBeNull();
+    expect(view.statusbar.querySelector('use[href="#i-key"]')).toBeNull();
   });
 
   it("closes a tab from its close button and falls back to home", () => {
@@ -266,6 +278,23 @@ describe("workspace view", () => {
     tabNode.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
     expect(onCloseTab).toHaveBeenCalledTimes(2);
     expect(onCloseTab).toHaveBeenLastCalledWith("t1");
+  });
+
+  it("does not hijack keyboard activation of a tab's close button", () => {
+    const { root, workspaceStore } = mount();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    const close = root.querySelector<HTMLButtonElement>(
+      ".qs-tab-terminal .qs-tab-close",
+    )!;
+
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    close.dispatchEvent(enter);
+
+    expect(enter.defaultPrevented).toBe(false);
   });
 
   it("exposes the stable pane created for each tab", () => {

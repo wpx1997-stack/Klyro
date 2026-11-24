@@ -159,6 +159,10 @@ export class WorkspaceStore {
     this.updateTab(tabId, { terminalId });
   }
 
+  setTitle(tabId: string, title: string): void {
+    this.updateTab(tabId, { title });
+  }
+
   setSize(tabId: string, cols: number, rows: number): void {
     this.updateTab(tabId, { cols, rows });
   }

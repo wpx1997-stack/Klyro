@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS } from "../lib/settings-draft";
 import { WorkspaceStore } from "../workspace/store";
 import {
   TerminalController,
+  normalizeTerminalSize,
   statusForCloseCause,
   type TerminalControllerOptions,
   type TerminalViewLike,
@@ -241,6 +242,15 @@ async function flush(times = 6): Promise<void> {
     await Promise.resolve();
   }
 }
+
+describe("normalizeTerminalSize", () => {
+  it("clamps to the backend PTY range and falls back for missing values", () => {
+    expect(normalizeTerminalSize(0, 0)).toEqual({ cols: 80, rows: 24 });
+    expect(normalizeTerminalSize(1, 1)).toEqual({ cols: 2, rows: 2 });
+    expect(normalizeTerminalSize(999, 999)).toEqual({ cols: 500, rows: 500 });
+    expect(normalizeTerminalSize(120, 32)).toEqual({ cols: 120, rows: 32 });
+  });
+});
 
 describe("statusForCloseCause", () => {
   it("maps exit and disconnect causes", () => {
@@ -737,6 +747,37 @@ describe("TerminalController.reconnect", () => {
       Array.from(new TextEncoder().encode("id\r")),
     );
     expect(views[0].disposed).toBe(false);
+  });
+
+  it("uses the latest saved session settings and title on reconnect", async () => {
+    let latest = session({ name: "旧名称", defaultPath: "/old", startCommand: "tmux" });
+    const { controller, workspaceStore, api } = setup({ getSession: () => latest });
+    const opening = controller.openSession(latest);
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+    api.api.terminalWrite.mockClear();
+
+    latest = session({
+      name: "新名称",
+      defaultPath: "/new",
+      startCommand: "htop",
+      autoReconnect: true,
+    });
+    const reconnecting = controller.reconnect(tabId);
+    await flush();
+    api.calls[1].onData(buffer("fresh output"));
+    api.calls[1].resolve(result("term-2"));
+    await reconnecting;
+
+    expect(workspaceStore.tabForId(tabId)).toMatchObject({
+      title: "新名称",
+      autoReconnect: true,
+      status: "connected",
+    });
+    expect(api.api.terminalWrite.mock.calls).toEqual([
+      ["term-2", Array.from(new TextEncoder().encode("cd -- '/new'\r"))],
+    ]);
   });
 
   it("auto-reconnects network closes with 1s/2s/4s backoff", async () => {

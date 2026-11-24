@@ -37,6 +37,8 @@ const FILTER_UNGROUPED = "ungrouped";
 export interface SessionTerminalActions {
   open(session: Session): void | Promise<void>;
   isOpen(sessionId: string): boolean;
+  /** True while a first connect for this session is still in flight. */
+  isConnecting?(sessionId: string): boolean;
   /** Closes a session's tab (without a second close prompt) before deletion. */
   close?(sessionId: string): Promise<void>;
   /** Fires when tabs open/close so the primary button says 切换. */
@@ -118,6 +120,9 @@ export function renderSessionManager(
   const cardActions: SessionCardActions = {
     onOpen: terminal ? (session) => void terminal.open(session) : undefined,
     isSessionOpen: terminal ? (sessionId) => terminal.isOpen(sessionId) : undefined,
+    isSessionConnecting: terminal?.isConnecting
+      ? (sessionId) => terminal.isConnecting!(sessionId)
+      : undefined,
     onEdit: openEdit,
     onDuplicate: (session) => void duplicateSession(store, session),
     onToggleFavorite: (session) => void toggleFavorite(store, session),
@@ -128,17 +133,21 @@ export function renderSessionManager(
 
   let openTabsKey = "";
 
-  /** Session ids with an open terminal tab; drives the 切换 label. */
+  /** Open/connecting ids; drives the 切换 / 连接中 label. */
   function openTabsKeyFor(): string {
     if (!terminal) {
       return "";
     }
-    return store
-      .snapshot()
-      .sessions.filter((session) => terminal.isOpen(session.id))
-      .map((session) => session.id)
-      .sort()
-      .join("\u0000");
+    const state = store.snapshot();
+    const open = state.sessions
+      .filter((session) => terminal.isOpen(session.id))
+      .map((session) => `open:${session.id}`);
+    const connecting = terminal.isConnecting
+      ? state.sessions
+          .filter((session) => terminal.isConnecting!(session.id))
+          .map((session) => `connecting:${session.id}`)
+      : [];
+    return [...open, ...connecting].sort().join("\u0000");
   }
 
   function update(): void {

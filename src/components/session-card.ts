@@ -98,6 +98,8 @@ export interface SessionCardActions {
   onOpen?: (session: Session, trigger?: HTMLElement) => void;
   /** Drives the primary button label: 打开终端 vs 切换. */
   isSessionOpen?: (sessionId: string) => boolean;
+  /** True while the first connect is in flight; disables the primary button. */
+  isSessionConnecting?: (sessionId: string) => boolean;
   /**
    * Opens the editor. The second argument is the card/row that triggered the
    * action, captured before any menu is removed so focus can be restored.
@@ -113,6 +115,9 @@ export interface SessionCardActions {
 }
 
 function openLabel(session: Session, actions: SessionCardActions): string {
+  if (actions.isSessionConnecting?.(session.id)) {
+    return "连接中…";
+  }
   return actions.isSessionOpen?.(session.id) ? "切换" : "打开终端";
 }
 
@@ -123,7 +128,7 @@ function attachOpenAction(
   actions: SessionCardActions,
   root: HTMLElement,
 ): void {
-  if (!actions.onOpen) {
+  if (!actions.onOpen || actions.isSessionConnecting?.(session.id)) {
     button.disabled = true;
     return;
   }

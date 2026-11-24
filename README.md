@@ -8,7 +8,7 @@
   （密码/公钥认证、known_hosts、命令执行、SFTP 目录读取）和 `ssh-probe` CLI。
 - M1 已完成（2026-11-24）：SQLite 会话/分组/设置存储、Windows Credential Manager
   凭据、会话管理首屏与分组树、会话编辑器、快速连接、真实连接测试与主机指纹确认、
-  主题/密度/强调色设置，以及空状态、错误态和 toast。
+  转发规则配置保存（实际转发执行在 M5）、主题/密度/强调色设置，以及空状态、错误态和 toast。
 - 下一步进入 M2：xterm.js 真实 SSH 终端。
 - UI/UX 高保真原型已完成并归档到 [`prototype/`](prototype/)，仅作设计参考。
 
@@ -28,7 +28,7 @@
 QuickShell/
 ├─ prototype/    纯前端原型（不参与正式构建）
 ├─ docs/         规格、架构、路线、实施计划
-├─ crates/       Rust 核心（quickshell-core）
+├─ crates/       Rust 库（quickshell-core + quickshell-store）
 ├─ tools/        ssh-probe 等开发工具
 ├─ src/          正式前端（TypeScript / Vite）
 └─ src-tauri/    Tauri 2 桌面壳

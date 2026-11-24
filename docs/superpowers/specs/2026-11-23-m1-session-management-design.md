@@ -472,21 +472,26 @@ known_hosts 写入是全局串行化的：`AppState` 持有 `tokio::sync::Mutex<
 
 ## 13. 验收清单
 
-- [ ] 新建/重命名/删除分组；删除分组后会话回到未分组。
-- [ ] 新建/编辑/复制/删除密码会话和公钥会话；重启 App 后仍在。
-- [ ] 复制会话生成 `"<原名> 副本"`，凭据一并复制，最近连接为空。
-- [ ] 密码/口令只出现在 Credential Manager；SQLite 字节扫描和日志中无秘密。
-- [ ] 编辑会话留空秘密时保留原值；“清除密码”后必须输入新密码；切换到公钥后旧密码凭据被删除。
-- [ ] 凭据库不可用时会话列表仍能加载，并显示一次警告；需要秘密的操作返回 `credential`。
-- [ ] 测试连接成功、密码错误、未知主机指纹确认、主机密钥变化、超时五种路径正确。
-- [ ] 快速连接解析、测试、保存为会话可用；秘密只在内存中传入编辑器。
-- [ ] 搜索、分组筛选、收藏、最近连接、网格/列表、拖拽移动可用。
-- [ ] 深色/浅色主题覆盖首页、编辑器、设置、快速连接、指纹弹框和 toast，无遗漏、无不可读文字。
-- [ ] 强调色和密度切换只改全局语义变量，所有界面同步变化。
-- [ ] `npm run check:styles` 通过，组件中没有散落颜色或主题分支。
-- [ ] 设置弹框预览可取消恢复；保存后主题/强调色/密度即时生效并在重启后保留；终端设置持久化。
-- [ ] 没有假终端、假 SFTP、假连接状态；M1 界面不出现“已连接”的长期会话。
-- [ ] 所有全局检查通过；debug App 在 Windows 上可启动。
+验收状态：2026-11-24。图例：**live** = 在 debug App 中用真实 SQLite / 凭据库 / SSH
+一次性服务器操作；**unit** = Rust 或前端单元测试覆盖；**inspect** = 代码、DOM 或截图
+检查；**deferred** = 按设计留到后续里程碑。M1 没有文件日志（仅致命启动错误写 stderr
+和错误弹框，内容为通用错误信息，不含秘密）。
+
+- [x] 新建/重命名/删除分组；删除分组后会话回到未分组。— live（T14 新建/删除；T10 重命名和删除分组回未分组）+ unit（`delete_folder_sets_session_folder_to_null`）。
+- [x] 新建/编辑/复制/删除密码会话和公钥会话；重启 App 后仍在。— live（T14 两种认证、编辑/复制/删除、进程重启后仍存在）。
+- [x] 复制会话生成 `"<原名> 副本"`，凭据一并复制，最近连接为空。— live 名称/凭据（T14）；unit（`duplicate_copies_config_and_secret_with_new_name` 覆盖副本 `last_connected_at = None`）。
+- [x] 密码/口令只出现在 Credential Manager；SQLite 字节扫描和日志中无秘密。— live：app-data（db / wal / shm / known_hosts）按字节扫描 clean，`cmdkey` 仅见会话凭据；M1 尚无文件日志（见上方说明）。
+- [x] 编辑会话留空秘密时保留原值；“清除密码”后必须输入新密码；切换到公钥后旧密码凭据被删除。— live 留空保存和切换公钥删除旧密码（T14）；unit（`update_blank_password_keeps_secret`、`clearing_password_while_staying_password_is_rejected`、`switching_password_to_key_deletes_password`）。
+- [x] 凭据库不可用时会话列表仍能加载，并显示一次警告；需要秘密的操作返回 `credential`。— unit（`list_marks_unavailable_vault_without_failing` + 错误映射测试）+ inspect（列表警告与错误文案）；未在本机注入真实凭据库故障。
+- [x] 测试连接成功、密码错误、未知主机指纹确认、主机密钥变化、超时五种路径正确。— live 前四项（T14，含信任后重试和再次测试无提示）；超时由 unit（`unreachable_sshd_times_out`）覆盖。
+- [x] 快速连接解析、测试、保存为会话可用；秘密只在内存中传入编辑器。— live 解析/测试（T14）与保存为会话（T12）；秘密清理为 inspect + 单测覆盖。
+- [x] 搜索、分组筛选、收藏、最近连接、网格/列表、拖拽移动可用。— live 分组筛选/收藏/网格/拖拽（T14）；搜索/最近/列表选择器由 T8 unit 覆盖并做界面 inspect。
+- [x] 深色/浅色主题覆盖首页、编辑器、设置、快速连接、指纹弹框和 toast，无遗漏、无不可读文字。— live 深色覆盖六类界面；浅色 live 覆盖首页、编辑器、设置、快速连接和 toast；指纹弹框浅色未单独截图，使用同一套语义 token（样式检查通过）。
+- [x] 强调色和密度切换只改全局语义变量，所有界面同步变化。— live 5 种强调色 + 2 档密度，`--qs-color-accent` / `--qs-control-height` 等变量随之切换。
+- [x] `npm run check:styles` 通过，组件中没有散落颜色或主题分支。— live/静态检查：`style check: ok`；TypeScript 中无颜色字面量；仅 `theme.ts` 写 `data-*` 外观属性。
+- [x] 设置弹框预览可取消恢复；保存后主题/强调色/密度即时生效并在重启后保留；终端设置持久化。— live 预览取消（T13）、保存即时生效（T14）、终端设置重启后保留（T13）。
+- [x] 没有假终端、假 SFTP、假连接状态；M1 界面不出现“已连接”的长期会话。— inspect：没有终端/SFTP 实现；测试连接只返回一次性结果，界面不显示长期“已连接”状态。
+- [x] 所有全局检查通过；debug App 在 Windows 上可启动。— live/CI：fmt、clippy、workspace tests、`check:styles`、前端测试、build、cargo check 全部通过；debug App 启动并完成 CDP 验收。
 
 ## 14. 留给实施者的空间
 

@@ -239,6 +239,7 @@
     gap: 12px;
   }
   .qs-session-card {
+    position: relative;
     background: var(--qs-color-surface);
     border: 1px solid var(--qs-color-border);
     border-radius: var(--qs-radius-md);
@@ -317,6 +318,7 @@
     gap: 6px;
   }
   .qs-session-row {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -400,6 +402,45 @@
   .qs-session-row[data-color="gray"] .qs-session-row__icon {
     color: var(--qs-color-tint-gray);
     background: color-mix(in srgb, var(--qs-color-tint-gray) 14%, transparent);
+  }
+
+  /* ---- Card more menu ---- */
+  .qs-card-menu {
+    position: absolute;
+    right: 8px;
+    top: 46px;
+    z-index: var(--qs-z-tooltip);
+    min-width: 132px;
+    padding: 4px;
+    background: var(--qs-color-surface-2);
+    border: 1px solid var(--qs-color-border-strong);
+    border-radius: 8px;
+    box-shadow: var(--qs-shadow-2);
+  }
+  .qs-session-row .qs-card-menu {
+    top: 36px;
+  }
+  .qs-card-menu__item {
+    width: 100%;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--qs-color-text-muted);
+    font-size: 11px;
+    text-align: left;
+    transition: background var(--qs-t-fast), color var(--qs-t-fast);
+  }
+  .qs-card-menu__item:hover {
+    background: var(--qs-color-hover);
+    color: var(--qs-color-text);
+  }
+  .qs-card-menu__item .qs-icon {
+    width: 13px;
+    height: 13px;
+    color: var(--qs-color-text-faint);
   }
 
   /* ---- Loading state ---- */

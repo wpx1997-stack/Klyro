@@ -45,6 +45,25 @@
     gap: 11px;
     padding: 17px 18px 8px 20px;
   }
+  .qs-dialog-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--qs-color-accent-soft);
+    color: var(--qs-color-accent);
+    flex: none;
+  }
+  .qs-dialog-icon .qs-icon {
+    width: 17px;
+    height: 17px;
+  }
+  .qs-dialog-head-main {
+    flex: 1;
+    min-width: 0;
+  }
   .qs-dialog-title {
     font-size: 14.5px;
     font-weight: 600;

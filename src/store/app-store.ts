@@ -8,7 +8,7 @@
 
 import { api as defaultApi, type AppApi } from "../ipc/commands";
 import { toIpcError, type IpcError } from "../ipc/errors";
-import type { AppSettings, Folder, Session } from "../ipc/types";
+import type { AppSettings, Folder, Session, SessionForm } from "../ipc/types";
 
 /** Reserved filter values; any other string is treated as a folder id. */
 export type ViewFilter = "all" | "recent" | "favorites" | string;
@@ -95,6 +95,42 @@ export class AppStore {
 
   setViewMode(viewMode: ViewMode): void {
     this.patch({ viewMode });
+  }
+
+  /**
+   * Creates a session and adds it to the in-memory list. Rejects with an
+   * `IpcError` so the editor can show the message and stay open.
+   */
+  async createSession(form: SessionForm): Promise<Session> {
+    try {
+      const session = await this.api.createSession(form);
+      this.setSessions([...this.state.sessions, session]);
+      return session;
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
+  /** Updates a session and replaces it in the in-memory list. */
+  async updateSession(id: string, form: SessionForm): Promise<Session> {
+    try {
+      const session = await this.api.updateSession(id, form);
+      const exists = this.state.sessions.some((item) => item.id === id);
+      const sessions = exists
+        ? this.state.sessions.map((item) => (item.id === id ? session : item))
+        : [...this.state.sessions, session];
+      this.setSessions(sessions);
+      return session;
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
+  private setSessions(sessions: Session[]): void {
+    this.patch({
+      sessions,
+      credentialWarning: sessions.some((session) => session.credentialState === "unavailable"),
+    });
   }
 
   private patch(partial: Partial<AppState>): void {

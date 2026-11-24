@@ -158,4 +158,42 @@ describe("AppStore", () => {
     await store.loadAll();
     expect(store.snapshot().credentialWarning).toBe(false);
   });
+
+  it("creates a session and adds it to the in-memory list", async () => {
+    const created = makeSession({ id: "s-new", name: "new" });
+    const api = makeApi({ createSession: vi.fn(async () => created) });
+    const store = new AppStore(api);
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    const form = { ...created, clearPassword: false, clearPassphrase: false };
+    await expect(store.createSession(form)).resolves.toBe(created);
+    expect(store.snapshot().sessions).toEqual([created]);
+    expect(listener).toHaveBeenCalled();
+  });
+
+  it("updates a session in place and rethrows IpcError on failure", async () => {
+    const existing = makeSession({ id: "s-1", name: "old" });
+    const updated = makeSession({ id: "s-1", name: "new" });
+    const api = makeApi({
+      listSessions: vi.fn(async () => [existing]),
+      updateSession: vi.fn(async () => updated),
+    });
+    const store = new AppStore(api);
+    await store.loadAll();
+
+    const form = { ...updated, clearPassword: false, clearPassphrase: false };
+    await store.updateSession("s-1", form);
+    expect(store.snapshot().sessions[0].name).toBe("new");
+
+    const failingApi = makeApi({
+      updateSession: vi.fn(async () => {
+        throw { code: "validation", message: "名称已存在" };
+      }),
+    });
+    const failing = new AppStore(failingApi);
+    await expect(
+      failing.updateSession("s-1", form),
+    ).rejects.toMatchObject({ code: "validation", message: "名称已存在" });
+  });
 });

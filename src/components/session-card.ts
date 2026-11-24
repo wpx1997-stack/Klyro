@@ -1,6 +1,9 @@
 /**
- * Session card (grid) and session row (list) components. Display-only: the
- * test-connection and more-menu controls are disabled until later tasks.
+ * Session card (grid) and session row (list) components.
+ *
+ * Double-clicking a card/row or pressing Enter (while it is focused) opens the
+ * editor; the more menu currently exposes only "编辑". Test-connection and the
+ * remaining menu actions stay disabled until later tasks.
  */
 
 import { el, icon } from "../lib/dom";
@@ -62,7 +65,7 @@ function authBadge(session: Session): HTMLElement {
 
 function tagChips(tags: string[]): HTMLElement {
   const container = el("div", "qs-tags");
-  for (const tag of tags.slice(0, 3)) {
+  for (const tag of tags.slice(0, 2)) {
     container.append(el("span", "qs-tag", [tag]));
   }
   return container;
@@ -80,10 +83,110 @@ function disabledIconButton(iconId: string, label: string): HTMLButtonElement {
   return button;
 }
 
+export interface SessionCardActions {
+  /** Opens the editor; when omitted the edit affordances stay disabled. */
+  onEdit?: (session: Session) => void;
+}
+
+function attachEditInteractions(
+  root: HTMLElement,
+  session: Session,
+  actions: SessionCardActions,
+  moreButton: HTMLButtonElement,
+): void {
+  const onEdit = actions.onEdit;
+  root.tabIndex = 0;
+  root.title = onEdit ? "双击打开编辑器" : "";
+  root.addEventListener("dblclick", (event) => {
+    if (!onEdit) {
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("button")) {
+      return;
+    }
+    onEdit(session);
+  });
+  root.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target === root && onEdit) {
+      event.preventDefault();
+      onEdit(session);
+    }
+  });
+
+  if (!onEdit) {
+    moreButton.disabled = true;
+    return;
+  }
+
+  let menu: HTMLElement | null = null;
+  let closeMenu: (() => void) | null = null;
+
+  moreButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (menu) {
+      closeMenu?.();
+      return;
+    }
+
+    menu = el("div", "qs-card-menu");
+    menu.setAttribute("role", "menu");
+    const editItem = el("button", "qs-card-menu__item", [icon("i-pencil"), "编辑"]);
+    editItem.type = "button";
+    editItem.setAttribute("role", "menuitem");
+    editItem.addEventListener("click", (event) => {
+      event.stopPropagation();
+      closeMenu?.();
+      onEdit(session);
+    });
+    menu.append(editItem);
+    root.append(menu);
+
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node | null;
+      if (target && (menu?.contains(target) || moreButton.contains(target))) {
+        return;
+      }
+      closeMenu?.();
+    };
+    const onKeydown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        closeMenu?.();
+      }
+    };
+
+    closeMenu = (): void => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeydown);
+      menu?.remove();
+      menu = null;
+      closeMenu = null;
+      moreButton.setAttribute("aria-expanded", "false");
+    };
+
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeydown);
+    moreButton.setAttribute("aria-expanded", "true");
+  });
+}
+
+function moreButton(): HTMLButtonElement {
+  const button = el("button", "qs-icon-btn sm", [icon("i-more")]);
+  button.type = "button";
+  button.setAttribute("aria-label", "更多操作");
+  button.setAttribute("aria-haspopup", "menu");
+  button.setAttribute("aria-expanded", "false");
+  return button;
+}
+
 /** A grid card for a single session. */
-export function createSessionCard(session: Session): HTMLElement {
+export function createSessionCard(
+  session: Session,
+  actions: SessionCardActions = {},
+): HTMLElement {
   const card = el("article", "qs-session-card");
   card.dataset.color = tintColor(session.color);
+  const more = moreButton();
 
   const header = el("div", "qs-session-card__header", [
     el("div", "qs-session-card__icon", [icon("i-server")]),
@@ -92,7 +195,7 @@ export function createSessionCard(session: Session): HTMLElement {
       el("div", "qs-session-card__host", [endpoint(session)]),
     ]),
     favoriteStar(session.favorite),
-    disabledIconButton("i-more", "更多操作"),
+    more,
   ]);
 
   const meta = el("div", "qs-session-card__meta", [
@@ -106,13 +209,22 @@ export function createSessionCard(session: Session): HTMLElement {
   test.disabled = true;
 
   card.append(header, meta, el("div", "qs-session-card__footer", [test]));
+  attachEditInteractions(card, session, actions, more);
   return card;
 }
 
 /** A compact list row for a single session. */
-export function createSessionRow(session: Session): HTMLElement {
+export function createSessionRow(
+  session: Session,
+  actions: SessionCardActions = {},
+): HTMLElement {
   const row = el("article", "qs-session-row");
   row.dataset.color = tintColor(session.color);
+  const more = moreButton();
+
+  if (!actions.onEdit) {
+    more.disabled = true;
+  }
 
   row.append(
     el("div", "qs-session-row__icon", [icon("i-server")]),
@@ -123,7 +235,8 @@ export function createSessionRow(session: Session): HTMLElement {
     el("span", "qs-session-row__time", [formatRecentTime(session.lastConnectedAt)]),
     favoriteStar(session.favorite),
     disabledIconButton("i-zap", "测试连接"),
-    disabledIconButton("i-more", "更多操作"),
+    more,
   );
+  attachEditInteractions(row, session, actions, more);
   return row;
 }

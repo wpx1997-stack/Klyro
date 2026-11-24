@@ -14,6 +14,7 @@ import type { Session } from "../ipc/types";
 import { favoriteSessions, folderCounts, recentSessions, visibleSessions } from "../lib/selectors";
 import { createEmptyState } from "../components/empty-state";
 import { createSessionCard, createSessionRow } from "../components/session-card";
+import { bindSessionEditorStore, openSessionEditor } from "./session-editor";
 
 const FILTER_ALL = "all";
 const FILTER_RECENT = "recent";
@@ -21,6 +22,7 @@ const FILTER_FAVORITES = "favorites";
 
 /** Renders the `.qs-home` shell (sidebar + main) wired to the store. */
 export function renderSessionManager(store: AppStore): HTMLElement {
+  bindSessionEditorStore(store);
   const home = el("div", "qs-home");
 
   // ---- Sidebar ----
@@ -67,7 +69,7 @@ export function renderSessionManager(store: AppStore): HTMLElement {
 
   const newSessionButton = el("button", "qs-btn qs-btn-primary", [icon("i-plus"), "新建会话"]);
   newSessionButton.type = "button";
-  newSessionButton.addEventListener("click", () => showToast("info", "新建会话", "将在下一步接入"));
+  newSessionButton.addEventListener("click", () => openCreate(store.snapshot()));
 
   const header = el("div", "qs-main-header", [
     heading,
@@ -176,6 +178,22 @@ function updateContent(
   content.replaceChildren(...renderContent(state, store));
 }
 
+/** Opens create mode, prefilled with the currently selected folder if any. */
+function openCreate(state: Readonly<AppState>): void {
+  const inFolder =
+    state.filter !== FILTER_ALL &&
+    state.filter !== FILTER_RECENT &&
+    state.filter !== FILTER_FAVORITES;
+  openSessionEditor({
+    mode: "create",
+    prefill: { folderId: inFolder ? state.filter : null },
+  });
+}
+
+function openEdit(session: Session): void {
+  openSessionEditor({ mode: "edit", session });
+}
+
 function renderContent(state: Readonly<AppState>, store: AppStore): Node[] {
   if (state.loading) {
     return [
@@ -189,7 +207,7 @@ function renderContent(state: Readonly<AppState>, store: AppStore): Node[] {
     return [errorState(state.error, store)];
   }
   if (state.sessions.length === 0) {
-    return [createEmptyState()];
+    return [createEmptyState({ onNewSession: () => openCreate(state) })];
   }
 
   const searching = state.search.trim() !== "";
@@ -255,8 +273,11 @@ function section(title: string, sessions: Session[], viewMode: ViewMode): HTMLEl
 
 function renderSessions(sessions: Session[], viewMode: ViewMode): HTMLElement {
   const container = el("div", viewMode === "grid" ? "qs-session-grid" : "qs-session-list");
+  const actions = { onEdit: openEdit };
   for (const session of sessions) {
-    container.append(viewMode === "grid" ? createSessionCard(session) : createSessionRow(session));
+    container.append(
+      viewMode === "grid" ? createSessionCard(session, actions) : createSessionRow(session, actions),
+    );
   }
   return container;
 }

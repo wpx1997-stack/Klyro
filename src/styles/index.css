@@ -20,3 +20,4 @@
 @import "./components/dialog.css" layer(components);
 @import "./components/toast.css" layer(components);
 @import "./views/session-manager.css" layer(views);
+@import "./views/session-editor.css" layer(views);

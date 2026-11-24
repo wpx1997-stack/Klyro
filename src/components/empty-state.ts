@@ -1,6 +1,6 @@
 /**
  * Empty-state component for the session-manager screen. Shows onboarding
- * guidance; actions report "将在下一步接入" until the editor lands.
+ * guidance; actions fall back to "将在下一步接入" notifications until wired.
  */
 
 import { el, icon, showToast } from "../lib/dom";
@@ -9,6 +9,8 @@ export interface EmptyStateOptions {
   title?: string;
   desc?: string;
   showActions?: boolean;
+  onNewSession?: () => void;
+  onQuickConnect?: () => void;
 }
 
 export function createEmptyState(options: EmptyStateOptions = {}): HTMLElement {
@@ -25,11 +27,23 @@ export function createEmptyState(options: EmptyStateOptions = {}): HTMLElement {
   if (showActions) {
     const newButton = el("button", "qs-btn qs-btn-primary", [icon("i-plus"), "新建会话"]);
     newButton.type = "button";
-    newButton.addEventListener("click", () => showToast("info", "新建会话", "将在下一步接入"));
+    newButton.addEventListener("click", () => {
+      if (options.onNewSession) {
+        options.onNewSession();
+      } else {
+        showToast("info", "新建会话", "将在下一步接入");
+      }
+    });
 
     const quickButton = el("button", "qs-btn qs-btn-secondary", [icon("i-zap"), "快速连接"]);
     quickButton.type = "button";
-    quickButton.addEventListener("click", () => showToast("info", "快速连接", "将在下一步接入"));
+    quickButton.addEventListener("click", () => {
+      if (options.onQuickConnect) {
+        options.onQuickConnect();
+      } else {
+        showToast("info", "快速连接", "将在下一步接入");
+      }
+    });
 
     nodes.push(el("div", "qs-empty-actions", [newButton, quickButton]));
   }

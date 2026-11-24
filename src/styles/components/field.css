@@ -17,6 +17,12 @@
     align-items: center;
     gap: 4px;
   }
+  .qs-field-required {
+    color: var(--qs-color-danger);
+  }
+  .qs-field--full {
+    grid-column: 1 / -1;
+  }
   .qs-field-hint {
     font-size: 9.5px;
     color: var(--qs-color-text-faint);

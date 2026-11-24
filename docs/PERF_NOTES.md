@@ -44,3 +44,47 @@ WebView2 子进程合计增加约 25–30 MB，量级仍由 WebView2 多进程�
 启动时间通过 CDP 远程调试端口轮询页面就绪获取，附加的调试通道本身可能带来少量开销；
 数据来自未优化的 debug 构建，只用于记录量级和后续 M2 终端阶段的对比基线，不作为
 安装包指标。
+
+## M2 · 真实 SSH 终端（2026-11-24）
+
+**环境：** 同一台 Windows 11 / WSL2 开发机，debug 构建
+（`npm run tauri build -- --debug --no-bundle`），Tauri 2 + WebView2；
+一次性 WSL OpenSSH `127.0.0.1:2222`（用户 `qs`，公钥认证）。
+测量窗口 1200 × 800，单个终端标签，PTY 约 145 × 29；App 为新启动、仅打开一个会话。
+内存按 `msedgewebview2.exe` 命令行中的
+`--user-data-dir=...\com.quickshell.desktop\EBWebView` 过滤，排除系统里其他
+WebView2 应用（如 SearchHost）的进程；QuickShell 的 WebView2 共 6 个进程。
+
+### 输出链路
+
+- Rust reader 每 8 ms 或累计 16 KB flush 一批；通过
+  `Channel<InvokeResponseBody>::Raw` 发送原始字节，前端直接写入 xterm。
+- 不使用 `Channel<Vec<u8>>` / JSON 数字数组；UTF-8 字节跨 chunk 保持原样。
+
+### 10 MB/s 合成输出
+
+在终端执行：
+
+```bash
+dd if=/dev/zero bs=1M count=10 | base64
+```
+
+base64 后实际终端输出约 13.7 MiB（14,351,216 字节，含命令回显与提示符）。
+
+| 指标 | 结果 |
+| --- | --- |
+| 终端字节送达 / xterm 处理 | 14,351,216 / 14,351,216 字节，无丢包、无断线 |
+| 首字节到达 | 约 93 ms |
+| 最后一批处理完成 | 约 1.5 s（命令开始后） |
+| 端到端（含最终稳定等待） | 约 3.3 s |
+| 流式期间 CDP 往返延迟 | 中位 2 ms，最大 93 ms（8 次采样） |
+| 流式期间输入 | 在约 0.8 s 注入 `touch /tmp/...`，命令正常执行，shell 未冻结 |
+| 流式期间滚动 | 滚轮可移动 xterm 自定义滚动条（底部 y=716 → 顶部 y=98）；输出早期自动滚动可能抢占滚轮，但 UI 不冻结 |
+| QuickShell 主进程工作集 | 37.6–46.2 MB |
+| QuickShell WebView2 子进程合计（6 个） | 约 419.7–522.3 MB，均值约 501 MB |
+| 空闲 / 输出峰值增量 | 空闲约 428 MB，峰值增加约 80–100 MB |
+
+**说明：** 这是 debug 构建 + 一次性 WSL 环境的数据，包含 WebView2 多进程与
+开发期未优化开销，不代表 M6 安装包目标。13.7 MiB 在约 1.5 s 内送达并处理，
+对应约 9 MB/s 的端到端 UI 处理速度，达到“10 MB/s 量级输出时 UI 仍可操作”的
+M2 验收目标；不宣称稳定达到 10 MB/s 的持续吞吐上限。

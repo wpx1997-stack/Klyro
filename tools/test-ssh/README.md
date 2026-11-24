@@ -87,3 +87,37 @@ $env:QS_TEST_SSH_KEY_PATH="$PWD\.tmp\qs_test_key"
 
 cargo test -p quickshell-core --test live_ssh -- --ignored --test-threads=1
 ```
+
+终端相关的 live 测试可单独跑：
+
+```powershell
+cargo test -p quickshell-core --test live_ssh terminal_ -- --ignored --test-threads=1
+```
+
+## 6. 终端手工验收（M2）
+
+构建并启动 debug App：
+
+```powershell
+npm run tauri build -- --debug --no-bundle
+```
+
+在 App 中新建/打开密码或公钥会话后，可在真实 PTY 中执行：
+
+```bash
+id; ls -la; pwd
+vim /tmp/qs-accept.txt          # i 输入，Esc，:wq
+tail -f /tmp/qs-accept-tail.log # Ctrl+C 中断
+stty size                       # 与状态栏 cols × rows 一致
+dd if=/dev/zero bs=1M count=10 | base64
+```
+
+断线/重连：在 WSL 中 `sudo pkill -f sshd-session` 可断开现有终端；
+需要测试自动重连失败时，先 `sudo pkill -x sshd` 再断开，然后重新启动：
+
+```bash
+sudo mkdir -p /run/sshd
+sudo /usr/sbin/sshd
+```
+
+正常退出用 `exit`；应显示“已退出 / 重新打开”，不会自动重连。

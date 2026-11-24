@@ -1,7 +1,7 @@
 # QuickShell 实施路线
 
 > 规格：`docs/SPEC.md`；架构：`docs/ARCHITECTURE.md`。
-> 计划按“可独立验证的竖切”拆分；M0 / M1 计划已写出，后续计划在上一阶段验收后补。
+> 计划按“可独立验证的竖切”拆分；M0 / M1 / M2 计划已写出，后续计划在上一阶段验收后补。
 
 ## M0 · 工具链 + Tauri 骨架 + SSH 核心 CLI
 
@@ -59,25 +59,55 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 ## M2 · 真实终端
 
-**状态：** 下一阶段（M1 已完成）。
+**状态：** 已完成（2026-11-24）。
 
 **目标：** 打开会话就是可用的真实 SSH 终端。
 
-**范围：**
-- xterm.js + WebGL / Fit / Search / Unicode11
-- Tauri Channel 字节流（批处理、UTF-8 跨 chunk 安全）
-- 输入、resize、Ctrl+C、断线重连
-- 已知主机确认 / 变更拒绝
-- 多标签、基础工作区状态栏
-- 终端性能 spike 数据记录
+**交付：**
+- `quickshell-core` PTY：`TerminalSession`、reader/writer、`TerminalOutput`、
+  resize/close、远端退出码与 EOF 宽限；真实 sshd 的 ignored live 测试
+- Tauri `TerminalManager`：按 `terminalId` 持有 `SshClient`（M3 可复用）、
+  二进制 `Channel<InvokeResponseBody::Raw>` 输出、8 ms / 16 KB 批处理、
+  输入 / resize / 幂等断开、关闭原因分类（user / remote_exit / network / unknown）
+- 前端 xterm.js 6：WebGL（失败回退 canvas）、Fit、Search、Unicode11；
+  深/浅语义主题、强调色只影响光标/选区/链接、字体/字号/行高/滚动缓冲实时同步
+- 工作区：固定“会话管理”+ 多终端标签、状态栏、切换不重建 xterm、
+  关闭标签确认、关闭窗口确认（仅在仍有活动终端时）
+- 打开流程：仅连接成功后创建标签；首批输出不丢；未知主机指纹确认后重试；
+  主机密钥变更硬失败且不创建标签
+- 重连：断线横幅 + 手动重连；`autoReconnect` 仅对 network/unknown 最多 3 次
+  （1/2/4 s 退避）；正常 `exit` 显示“已退出/重新打开”且不自动重连
+- 会话设置：`defaultPath` 每次连接/重连生效；`startCommand` 仅每个标签
+  首次成功连接执行一次
+- 终端搜索（Ctrl+F）、复制/粘贴（Ctrl+Shift+C/V，Ctrl+C 仍是 SIGINT）、
+  resize 后远端 `stty size` 一致
+- 性能：10 MB/s 合成输出（约 13.7 MiB）完整送达 xterm，流式期间可输入/滚动；
+  详见 `docs/PERF_NOTES.md`
 
-**验收：** 在真实服务器上连续执行命令、`tail -f`、`vim`、resize、断开重连；10MB/s 合成输出不冻结 UI。
+**未做 / 已知限制（按设计留给后续）：**
+- SFTP 文件树、上传下载、cwd 跟随（M3）
+- 分屏、命令面板、快捷命令、日志导出（M4）
+- 代理 / 跳板机 / 端口转发的实际连接、keepalive 应用（M5）
+- SSH Agent、2FA、键盘交互认证
+- 搜索不显示 N/M 计数（避免为 xterm decorations 写死颜色，遵守语义 token）
+- 尚无“仅 EOF、不发送 close”的假 SSH 服务器集成测试；当前以 EOF 宽限状态机
+  单测 + 真实 sshd live 测试覆盖
+- macOS / WKWebView 未实测；Vite 仍有 xterm 依赖导致的 >500 kB chunk 警告
+- 性能数据来自 debug 构建与一次性 WSL 环境，不代表安装包指标
+
+**计划：** `docs/superpowers/plans/2026-11-24-m2-real-terminal.md`
+
+**验收：** 真实 WSL sshd 上，密码（keyring）与公钥会话均打开真实 PTY；
+连续命令、`vim`、`tail -f` + Ctrl+C、resize/stty、多标签、搜索/复制粘贴、
+未知主机确认、主机密钥变更硬失败、断线横幅/手动重连、自动重连 3 次上限、
+正常 `exit` 不重连、`defaultPath`/`startCommand`、主题/字体实时更新、
+删除带打开标签的会话、关闭终端/窗口确认均通过；10 MB/s 合成输出不冻结 UI。
 
 ---
 
 ## M3 · SFTP 文件树
 
-**状态：** 计划中（M2 完成后启动）。
+**状态：** 下一阶段（M2 已完成）。
 
 **目标：** 工作区左侧 1/4 远端文件树可用。
 

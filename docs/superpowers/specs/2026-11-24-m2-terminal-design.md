@@ -1,6 +1,6 @@
 # QuickShell M2 设计：真实 SSH 终端与工作区
 
-- 状态：待批准
+- 状态：已实现（2026-11-24）
 - 日期：2026-11-24
 - 关联：`docs/SPEC.md`、`docs/ARCHITECTURE.md`、`docs/ROADMAP.md`、`docs/superpowers/specs/2026-11-23-m1-session-management-design.md`
 - 前置：M0 SSH/SFTP 核心、M1 SQLite 会话管理已完成；当前 `master` = `8f5f5bf`
@@ -422,17 +422,29 @@ eventChannel.onmessage = (event) => { ... };
 
 ## 13. 验收清单
 
-- [ ] 打开密码/公钥会话进入真实终端。
-- [ ] 命令输出、`vim`、`tail -f`、Ctrl+C 可用。
-- [ ] resize 后远端 PTY 尺寸正确。
-- [ ] 未知主机确认后可连接；密钥变化硬失败。
-- [ ] 断线显示横幅，手动重连成功；autoReconnect 有限次尝试；正常 `exit` 保留“已退出/重新打开”。
-- [ ] `defaultPath` 每次连接/重连生效；`startCommand` 仅首次成功连接执行一次。
-- [ ] 多标签切换不丢输出，关闭确认生效。
-- [ ] 深浅主题/强调色/字体/字号即时作用于终端。
-- [ ] 终端输出不使用 JSON 数字数组；10MB/s 合成输出 UI 可操作。
-- [ ] 无秘密/终端内容落盘；known_hosts 仍严格。
-- [ ] 所有 Rust/前端/样式/构建检查通过，debug App smoke 通过。
+- [x] 打开密码/公钥会话进入真实终端。
+- [x] 命令输出、`vim`、`tail -f`、Ctrl+C 可用。
+- [x] resize 后远端 PTY 尺寸正确。
+- [x] 未知主机确认后可连接；密钥变化硬失败。
+- [x] 断线显示横幅，手动重连成功；autoReconnect 有限次尝试；正常 `exit` 保留“已退出/重新打开”。
+- [x] `defaultPath` 每次连接/重连生效；`startCommand` 仅首次成功连接执行一次。
+- [x] 多标签切换不丢输出，关闭确认生效。
+- [x] 深浅主题/强调色/字体/字号即时作用于终端。
+- [x] 终端输出不使用 JSON 数字数组；10MB/s 合成输出 UI 可操作。
+- [x] 无秘密/终端内容落盘；known_hosts 仍严格。
+- [x] 所有 Rust/前端/样式/构建检查通过，debug App smoke 通过。
+
+**验收记录（2026-11-24）：** 在一次性 WSL OpenSSH 上实测密码（Windows
+Credential Manager）与公钥两种会话；命令、`vim`、`tail -f` + Ctrl+C、
+resize/`stty size`、多标签、搜索/复制粘贴、未知主机确认、主机密钥变更、
+断线横幅/手动重连、自动重连 3 次上限、正常 `exit`、`defaultPath`/`startCommand`、
+主题/字体实时更新、删除带打开标签的会话、关闭终端与退出窗口确认均通过。
+10 MB/s 合成输出约 13.7 MiB 在约 1.5 s 内完整送达并处理，期间输入/滚动可用；
+数据见 `docs/PERF_NOTES.md`。关闭窗口确认是 M2 收尾补充：仅在
+`confirmClose` 开启且仍有 connected/connecting 终端时拦截，确认后销毁窗口；
+M2 不恢复会话。已知未覆盖项：搜索无 N/M 计数、无“仅 EOF”假服务器集成测试、
+macOS/WKWebView 未实测。
+
 
 ## 14. 留给实施者的空间
 

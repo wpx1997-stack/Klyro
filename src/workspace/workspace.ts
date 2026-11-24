@@ -7,6 +7,7 @@
  * `renderShell` hides it while a workspace tab is active.
  */
 
+import { openMenu } from "../components/menu";
 import type { Session, TerminalCloseCause } from "../ipc/types";
 import { el, icon } from "../lib/dom";
 import { MAX_RECONNECT_ATTEMPTS } from "../terminal/reconnect";
@@ -32,6 +33,8 @@ export interface WorkspaceViewOptions {
   onCloseTab?: (tabId: string) => void;
   /** Manual reconnect from a disconnect/exited/error banner. */
   onReconnectTab?: (tabId: string) => void;
+  /** Duplicates the saved session and opens a terminal for the copy. */
+  onDuplicateSession?: (sessionId: string) => void;
 }
 
 const STATUS_LABELS: Record<TabStatus, string> = {
@@ -195,6 +198,7 @@ export class WorkspaceView {
     tab.setAttribute("aria-selected", String(active));
     tab.tabIndex = 0;
     tab.addEventListener("click", () => this.showHome());
+    tab.addEventListener("contextmenu", (event) => event.preventDefault());
     tab.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
@@ -234,6 +238,33 @@ export class WorkspaceView {
         event.preventDefault();
         this.requestClose(tab.id);
       }
+    });
+    node.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openMenu({
+        entries: [
+          {
+            label: "关闭",
+            iconId: "i-x",
+            onSelect: () => this.requestClose(tab.id),
+          },
+          ...(this.options.onDuplicateSession
+            ? [
+                {
+                  label: "复制新会话",
+                  iconId: "i-copy",
+                  onSelect: () =>
+                    this.options.onDuplicateSession?.(tab.sessionId),
+                },
+              ]
+            : []),
+        ],
+        x: event.clientX,
+        y: event.clientY,
+        ariaLabel: "终端标签操作",
+        returnFocus: () => (node.isConnected ? node : null),
+      });
     });
     node.addEventListener("keydown", (event) => {
       // Let the nested close button handle its own Enter/Space activation.

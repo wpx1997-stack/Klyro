@@ -280,6 +280,42 @@ describe("workspace view", () => {
     expect(onCloseTab).toHaveBeenLastCalledWith("t1");
   });
 
+  it("shows only close and duplicate actions on a terminal tab context menu", () => {
+    const onCloseTab = vi.fn();
+    const onDuplicateSession = vi.fn();
+    const { root, workspaceStore } = mount({
+      onCloseTab,
+      onDuplicateSession,
+    });
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    const tabNode = root.querySelector<HTMLElement>(".qs-tab-terminal")!;
+
+    const openMenu = (): HTMLButtonElement[] => {
+      const event = new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 40,
+        clientY: 60,
+      });
+      tabNode.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      return Array.from(document.querySelectorAll(".qs-menu__item"));
+    };
+
+    let items = openMenu();
+    expect(items.map((item) => item.textContent)).toEqual([
+      "关闭",
+      "复制新会话",
+    ]);
+
+    items[0].click();
+    expect(onCloseTab).toHaveBeenCalledWith("t1");
+
+    items = openMenu();
+    items[1].click();
+    expect(onDuplicateSession).toHaveBeenCalledWith("s1");
+  });
+
   it("does not hijack keyboard activation of a tab's close button", () => {
     const { root, workspaceStore } = mount();
     workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));

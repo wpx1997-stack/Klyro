@@ -65,6 +65,16 @@ async function boot(): Promise<void> {
       onReconnectTab: (tabId) => {
         void controller?.reconnect(tabId);
       },
+      onDuplicateSession: (sessionId) => {
+        void (async () => {
+          try {
+            const copy = await store.duplicateSession(sessionId);
+            await controller?.openSession(copy);
+          } catch (error) {
+            showToast("error", "复制会话失败", toIpcError(error).message);
+          }
+        })();
+      },
     });
 
     controller = new TerminalController({

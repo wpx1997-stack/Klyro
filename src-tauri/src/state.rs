@@ -20,7 +20,9 @@ pub struct AppState {
     pub store: Arc<Mutex<Store>>,
     pub vault: Arc<dyn CredentialStore>,
     pub paths: AppPaths,
-    pub test_lock: tokio::sync::Mutex<()>,
+    /// Serializes known_hosts reads/writes for connection tests and terminal
+    /// connects.
+    pub known_hosts_lock: tokio::sync::Mutex<()>,
     pub terminals: TerminalManager,
 }
 
@@ -30,7 +32,7 @@ impl AppState {
             store: Arc::new(Mutex::new(store)),
             vault,
             paths,
-            test_lock: tokio::sync::Mutex::new(()),
+            known_hosts_lock: tokio::sync::Mutex::new(()),
             terminals: TerminalManager::default(),
         }
     }

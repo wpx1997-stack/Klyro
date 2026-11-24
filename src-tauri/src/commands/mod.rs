@@ -4,6 +4,7 @@ pub mod connection;
 pub mod folders;
 pub mod sessions;
 pub mod settings;
+pub mod terminal;
 
 use std::sync::Arc;
 

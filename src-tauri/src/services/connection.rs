@@ -3,14 +3,14 @@
 //! Resolves a session's secret material, performs a real SSH connection test
 //! against the target, and maps the outcome to a [`CommandError`]. The test is
 //! bounded by [`tokio::time::timeout`], and known_hosts writes are serialized
-//! behind the global test lock.
+//! behind the shared known_hosts lock.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use quickshell_core::{AuthMethod, ConnectConfig, CoreError, KnownHosts, SshClient};
-use quickshell_store::{AuthType, ProxyType, Store};
+use quickshell_store::{AuthType, ProxyType, Session, Store};
 use secrecy::SecretString;
 
 use crate::dto::{TestConnectionRequest, TestConnectionResult};
@@ -92,6 +92,47 @@ pub async fn test(
         Ok(Err(core)) => Err(CommandError::from_core(core)),
         Err(_) => Err(CommandError::new("timeout", "连接超时")),
     }
+}
+
+/// Resolves the [`AuthMethod`] for a saved session, reading its secret from the
+/// credential store.
+///
+/// Secret reads may block (OS keychain), so callers on the async runtime should
+/// use [`resolve_session_auth_off_thread`].
+pub fn resolve_session_auth(
+    session: &Session,
+    vault: &dyn CredentialStore,
+) -> Result<AuthMethod, CommandError> {
+    match session.auth_type {
+        AuthType::Password => {
+            let password = vault.get(&password_account(&session.id))?.ok_or_else(|| {
+                CommandError::new("invalid_input", "会话缺少密码，请在会话设置中重新保存")
+            })?;
+            Ok(AuthMethod::Password { password })
+        }
+        AuthType::Key => {
+            let key_path = session
+                .key_path
+                .as_deref()
+                .filter(|path| !path.trim().is_empty())
+                .ok_or_else(|| CommandError::new("invalid_input", "公钥认证需要提供私钥路径"))?;
+            let passphrase = vault.get(&passphrase_account(&session.id))?;
+            Ok(AuthMethod::PublicKey {
+                key_path: expand_key_path(key_path),
+                passphrase,
+            })
+        }
+    }
+}
+
+/// Runs [`resolve_session_auth`] on the blocking pool.
+pub async fn resolve_session_auth_off_thread(
+    session: Session,
+    vault: Arc<dyn CredentialStore>,
+) -> Result<AuthMethod, CommandError> {
+    tokio::task::spawn_blocking(move || resolve_session_auth(&session, vault.as_ref()))
+        .await
+        .map_err(|_| CommandError::internal("读取凭据失败"))?
 }
 
 /// Resolves the [`AuthMethod`] without blocking the async runtime: all
@@ -239,24 +280,93 @@ mod tests {
         }
     }
 
-    fn test_lock() -> tokio::sync::Mutex<()> {
+    fn known_hosts_lock() -> tokio::sync::Mutex<()> {
         tokio::sync::Mutex::new(())
+    }
+
+    fn saved_session(auth_type: AuthType) -> quickshell_store::Session {
+        quickshell_store::Session {
+            id: "s-1".into(),
+            name: "web".into(),
+            folder_id: None,
+            host: "127.0.0.1".into(),
+            port: 2222,
+            user: "qs".into(),
+            auth_type,
+            key_path: None,
+            proxy_type: ProxyType::None,
+            proxy_host: None,
+            proxy_port: None,
+            jump_host: None,
+            keepalive: 30,
+            timeout: 10,
+            auto_reconnect: true,
+            default_path: None,
+            start_command: None,
+            log_enabled: false,
+            tags: vec![],
+            note: None,
+            color: "blue".into(),
+            favorite: false,
+            last_connected_at: None,
+            created_at: "t".into(),
+            updated_at: "t".into(),
+            forwards: vec![],
+        }
+    }
+
+    #[test]
+    fn saved_password_session_reads_the_stored_password() {
+        let vault = MemoryCredentialStore::default();
+        vault
+            .set(
+                &crate::vault::password_account("s-1"),
+                &SecretString::from("stored-password".to_owned()),
+            )
+            .unwrap();
+
+        match super::resolve_session_auth(&saved_session(AuthType::Password), &vault).unwrap() {
+            AuthMethod::Password { password } => {
+                assert_eq!(password.expose_secret(), "stored-password")
+            }
+            _ => panic!("expected password auth"),
+        }
+    }
+
+    #[test]
+    fn saved_session_without_a_password_is_invalid_input() {
+        let vault = MemoryCredentialStore::default();
+        let err =
+            super::resolve_session_auth(&saved_session(AuthType::Password), &vault).unwrap_err();
+        assert_eq!(err.code, "invalid_input");
     }
 
     #[tokio::test]
     async fn rejects_proxy_and_jump_host_as_unsupported() {
         let mut req = sample_request();
         req.proxy_type = ProxyType::Http;
-        let err = test(store_handle(), vault_handle(), paths(), &test_lock(), req)
-            .await
-            .unwrap_err();
+        let err = test(
+            store_handle(),
+            vault_handle(),
+            paths(),
+            &known_hosts_lock(),
+            req,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.code, "unsupported");
 
         let mut req = sample_request();
         req.jump_host = Some("ops@10.0.0.5".into());
-        let err = test(store_handle(), vault_handle(), paths(), &test_lock(), req)
-            .await
-            .unwrap_err();
+        let err = test(
+            store_handle(),
+            vault_handle(),
+            paths(),
+            &known_hosts_lock(),
+            req,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.code, "unsupported");
     }
 
@@ -268,9 +378,15 @@ mod tests {
         req.host = "127.0.0.1".into();
         req.port = addr.port();
         req.timeout_seconds = 1;
-        let err = test(store_handle(), vault_handle(), paths(), &test_lock(), req)
-            .await
-            .unwrap_err();
+        let err = test(
+            store_handle(),
+            vault_handle(),
+            paths(),
+            &known_hosts_lock(),
+            req,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.code, "timeout");
     }
 

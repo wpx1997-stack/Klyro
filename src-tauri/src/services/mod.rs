@@ -2,3 +2,4 @@
 
 pub mod connection;
 pub mod sessions;
+pub mod terminal;

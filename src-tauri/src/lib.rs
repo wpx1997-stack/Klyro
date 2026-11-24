@@ -57,6 +57,10 @@ pub fn run() {
             commands::settings::update_settings,
             commands::settings::get_app_info,
             commands::connection::test_connection,
+            commands::terminal::connect_session,
+            commands::terminal::terminal_write,
+            commands::terminal::terminal_resize,
+            commands::terminal::disconnect_terminal,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

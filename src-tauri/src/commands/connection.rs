@@ -24,7 +24,7 @@ pub async fn test_connection(
         Arc::clone(&app.store),
         Arc::clone(&app.vault),
         paths,
-        &app.test_lock,
+        &app.known_hosts_lock,
         request,
     )
     .await

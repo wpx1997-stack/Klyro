@@ -294,10 +294,60 @@ pub struct TestConnectionResult {
     pub port: u16,
 }
 
+/// A request to open an interactive terminal for a saved session.
+///
+/// The request carries no secret material: credentials are resolved from the
+/// OS credential store by session id.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectSessionRequest {
+    pub session_id: String,
+    pub cols: u32,
+    pub rows: u32,
+    pub trust_new_host: bool,
+}
+
+/// A live terminal returned to the frontend after the PTY is open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectSessionResult {
+    pub terminal_id: String,
+    pub session_id: String,
+    pub title: String,
+    pub cols: u32,
+    pub rows: u32,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CredentialState, FolderDto, SessionDto, SessionFormDto};
+    use super::{
+        ConnectSessionRequest, ConnectSessionResult, CredentialState, FolderDto, SessionDto,
+        SessionFormDto,
+    };
     use quickshell_store::{AuthType, Folder, ForwardType};
+
+    #[test]
+    fn connect_session_dtos_use_camel_case_fields() {
+        let request: ConnectSessionRequest =
+            serde_json::from_str(r#"{"sessionId":"s-1","cols":120,"rows":40,"trustNewHost":true}"#)
+                .unwrap();
+        assert_eq!(request.session_id, "s-1");
+        assert_eq!(request.cols, 120);
+        assert_eq!(request.rows, 40);
+        assert!(request.trust_new_host);
+
+        let result = ConnectSessionResult {
+            terminal_id: "t-1".into(),
+            session_id: "s-1".into(),
+            title: "web".into(),
+            cols: 120,
+            rows: 40,
+        };
+        let json = serde_json::to_string(&result).unwrap();
+        assert!(json.contains("\"terminalId\":\"t-1\""));
+        assert!(json.contains("\"sessionId\":\"s-1\""));
+        assert!(!json.contains("terminal_id"));
+    }
 
     #[test]
     fn folder_dto_uses_camel_case_fields() {

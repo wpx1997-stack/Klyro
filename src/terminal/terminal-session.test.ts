@@ -391,24 +391,66 @@ describe("TerminalController input and tabs", () => {
     );
   });
 
-  it("disconnects, disposes and removes a tab after confirmation", async () => {
+  it("disconnects, disposes and removes a tab in order after confirmation", async () => {
+    const order: string[] = [];
+    const fakeView = createFakeView();
+    const originalDispose = fakeView.view.dispose;
+    fakeView.view.dispose = () => {
+      order.push("dispose");
+      originalDispose();
+    };
     const confirmClose = vi.fn(async () => true);
-    const { controller, workspaceStore, api, pane, views } = setup({
+    const { controller, workspaceStore, api, pane } = setup({
       confirmClose,
+      createView: () => fakeView.view,
+    });
+    api.api.disconnectTerminal.mockImplementation(async () => {
+      order.push("disconnect");
     });
     const opening = controller.openSession(session());
     api.calls[0].resolve(result("term-1"));
     await opening;
     const tabId = workspaceStore.tabForSession("s1")!.id;
     expect(pane.querySelector(".qs-terminal-host")).not.toBeNull();
+    const originalRemove = workspaceStore.removeTab.bind(workspaceStore);
+    vi.spyOn(workspaceStore, "removeTab").mockImplementation((id) => {
+      order.push("remove");
+      return originalRemove(id);
+    });
 
     await controller.closeTab(tabId);
 
     expect(confirmClose).toHaveBeenCalledTimes(1);
-    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-1");
-    expect(views[0].disposed).toBe(true);
+    expect(order).toEqual(["disconnect", "dispose", "remove"]);
+    expect(fakeView.disposed).toBe(true);
     expect(workspaceStore.tabForId(tabId)).toBeUndefined();
     expect(pane.querySelector(".qs-terminal-host")).toBeNull();
+  });
+
+  it("ignores a second close while confirmation is in flight", async () => {
+    let resolveConfirm!: (value: boolean) => void;
+    const confirmClose = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveConfirm = resolve;
+        }),
+    );
+    const { controller, workspaceStore, api } = setup({ confirmClose });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    const first = controller.closeTab(tabId);
+    const second = controller.closeTab(tabId);
+    await second;
+
+    expect(confirmClose).toHaveBeenCalledTimes(1);
+    resolveConfirm(true);
+    await first;
+
+    expect(workspaceStore.tabForId(tabId)).toBeUndefined();
+    expect(api.api.disconnectTerminal).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the tab when close confirmation is rejected", async () => {

@@ -171,6 +171,8 @@ export class TerminalController {
   /** Generation per session while the first tab is still being connected. */
   private readonly openGenerations = new Map<string, number>();
   private readonly timers = new Map<string, TimerId>();
+  /** Tabs currently running close teardown; second clicks are no-ops. */
+  private readonly closingTabs = new Set<string>();
   private disposed = false;
 
   constructor(options: TerminalControllerOptions) {
@@ -225,6 +227,9 @@ export class TerminalController {
       view = this.createView(host, settings);
     } catch (error) {
       this.workspaceStore.endConnect(session.id);
+      if (this.openGenerations.get(session.id) === generation) {
+        this.openGenerations.delete(session.id);
+      }
       this.notify("error", "无法创建终端", toIpcError(error).message);
       return;
     }
@@ -256,7 +261,7 @@ export class TerminalController {
    * disconnected best-effort; a late result is discarded by generation.
    */
   async reconnect(tabId: string, options: ReconnectOptions = {}): Promise<void> {
-    if (this.disposed) {
+    if (this.disposed || this.closingTabs.has(tabId)) {
       return;
     }
     const tab = this.workspaceStore.tabForId(tabId);
@@ -355,45 +360,51 @@ export class TerminalController {
   }
 
   /**
-   * Closes a tab: optional confirmation, disconnect, dispose xterm and remove
-   * the tab. All maps/timers are cleaned so no listener or retry survives.
+   * Closes a tab: confirmation, disconnect, dispose xterm, remove the tab.
+   * Teardown follows the mandated order so a throw in the view/host teardown
+   * can never leave the SSH/PTY connected. Repeat clicks are ignored.
    */
   async closeTab(tabId: string): Promise<void> {
     const tab = this.workspaceStore.tabForId(tabId);
-    if (!tab) {
+    if (!tab || this.closingTabs.has(tabId)) {
       return;
     }
-
-    if (this.settings().confirmClose && tab.status === "connected") {
-      const confirmed = await this.confirmClose(tab);
-      if (!confirmed) {
-        return;
+    this.closingTabs.add(tabId);
+    try {
+      if (this.settings().confirmClose && tab.status === "connected") {
+        const confirmed = await this.confirmClose(tab);
+        if (!confirmed) {
+          return;
+        }
+        // The tab may have closed itself while the dialog was open.
+        if (!this.workspaceStore.tabForId(tabId)) {
+          return;
+        }
       }
-      // The tab may have closed itself while the dialog was open.
-      if (!this.workspaceStore.tabForId(tabId)) {
-        return;
+
+      this.clearReconnectTimer(tabId);
+      this.bumpGeneration(tabId);
+      this.generations.delete(tabId);
+      const bridge = this.bridges.get(tabId);
+      this.bridges.delete(tabId);
+      if (bridge) {
+        bridge.disposed = true;
+        bridge.input?.dispose();
+        bridge.input = null;
       }
-    }
 
-    this.clearReconnectTimer(tabId);
-    this.bumpGeneration(tabId);
-    this.generations.delete(tabId);
-    const bridge = this.bridges.get(tabId);
-    this.bridges.delete(tabId);
-    if (bridge) {
-      bridge.disposed = true;
-      bridge.input?.dispose();
-      bridge.input = null;
+      const terminalId =
+        this.workspaceStore.tabForId(tabId)?.terminalId ?? tab.terminalId;
+      await this.safeDisconnect(terminalId);
+      try {
+        bridge?.view.dispose();
+      } finally {
+        bridge?.host.remove();
+        this.workspaceStore.removeTab(tabId);
+      }
+    } finally {
+      this.closingTabs.delete(tabId);
     }
-
-    const terminalId =
-      this.workspaceStore.tabForId(tabId)?.terminalId ?? tab.terminalId;
-    this.workspaceStore.removeTab(tabId);
-    if (bridge) {
-      bridge.view.dispose();
-      bridge.host.remove();
-    }
-    await this.safeDisconnect(terminalId);
   }
 
   /** Sends raw xterm input (already contains `\r` for Enter). */
@@ -794,7 +805,7 @@ export class TerminalController {
     tabId: string,
     cause: TerminalCloseCause,
   ): void {
-    if (this.disposed || this.timers.has(tabId)) {
+    if (this.disposed || this.closingTabs.has(tabId) || this.timers.has(tabId)) {
       return;
     }
     const tab = this.workspaceStore.tabForId(tabId);
@@ -808,6 +819,9 @@ export class TerminalController {
     const attempt = tab.reconnectAttempt;
     const timerId = this.schedule(() => {
       this.timers.delete(tabId);
+      if (this.closingTabs.has(tabId)) {
+        return;
+      }
       const current = this.workspaceStore.tabForId(tabId);
       if (!current || current.status === "connecting") {
         return;

@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { renderBootError, renderShell } from "./app";
 import { api } from "./ipc/commands";
 import { toIpcError } from "./ipc/errors";
@@ -7,6 +8,8 @@ import {
   watchSystemTheme,
   type AppearanceSettings,
 } from "./lib/theme";
+import { installWindowCloseGuard } from "./lib/window-close";
+import { showToast } from "./lib/dom";
 import { AppStore } from "./store/app-store";
 import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
 import { TerminalController } from "./terminal/terminal-session";
@@ -93,6 +96,19 @@ async function boot(): Promise<void> {
     });
 
     renderShell(root, home, workspaceView, store, workspaceStore);
+
+    // M2 keeps terminal state in memory; ask before discarding live sessions.
+    // A confirmed exit only disposes the controller and destroys the window,
+    // without waiting for backend disconnects (process teardown closes them).
+    void installWindowCloseGuard({
+      getTabs: () => workspaceStore.snapshot().tabs,
+      getSettings: () => store.snapshot().settings,
+      onCloseRequested: (handler) => getCurrentWindow().onCloseRequested(handler),
+      destroy: () => getCurrentWindow().destroy(),
+      dispose: () => controller?.dispose(),
+    }).catch((error) => {
+      showToast("error", "窗口关闭保护未启用", toIpcError(error).message);
+    });
   } catch (error) {
     renderBootError(root, toIpcError(error).message);
   }

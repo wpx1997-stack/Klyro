@@ -74,6 +74,7 @@ mod tests {
 
     #[test]
     fn close_cause_classification() {
+        assert_eq!(classify_close(true, None), TerminalCloseCause::User);
         assert_eq!(classify_close(true, Some(0)), TerminalCloseCause::User);
         assert_eq!(
             classify_close(false, Some(7)),
@@ -83,16 +84,32 @@ mod tests {
     }
 
     #[test]
-    fn closed_event_serializes_tagged_payload() {
-        let event = TerminalEvent::Closed {
-            cause: TerminalCloseCause::RemoteExit,
-            exit_status: Some(7),
-            reason: None,
-        };
-        let value = serde_json::to_value(event).unwrap();
-        assert_eq!(value["type"], "closed");
-        assert_eq!(value["payload"]["cause"], "remote_exit");
-        assert_eq!(value["payload"]["exitStatus"], 7);
-        assert!(value["payload"]["reason"].is_null());
+    fn terminal_event_variants_serialize_tagged_payloads() {
+        let connected = serde_json::to_value(TerminalEvent::Connected {
+            cols: 120,
+            rows: 40,
+        })
+        .unwrap();
+        assert_eq!(connected["type"], "connected");
+        assert_eq!(connected["payload"]["cols"], 120);
+        assert_eq!(connected["payload"]["rows"], 40);
+
+        let closed = serde_json::to_value(TerminalEvent::Closed {
+            cause: TerminalCloseCause::Network,
+            exit_status: None,
+            reason: Some("连接已断开".into()),
+        })
+        .unwrap();
+        assert_eq!(closed["type"], "closed");
+        assert_eq!(closed["payload"]["cause"], "network");
+        assert!(closed["payload"]["exitStatus"].is_null());
+        assert_eq!(closed["payload"]["reason"], "连接已断开");
+
+        let error = serde_json::to_value(TerminalEvent::Error {
+            message: "终端错误".into(),
+        })
+        .unwrap();
+        assert_eq!(error["type"], "error");
+        assert_eq!(error["payload"]["message"], "终端错误");
     }
 }

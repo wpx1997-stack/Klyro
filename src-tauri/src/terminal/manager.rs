@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use quickshell_core::SshClient;
 use tokio::sync::{Mutex, mpsc};
@@ -27,17 +28,37 @@ pub struct ManagedTerminal {
 #[derive(Debug, Clone)]
 pub struct TerminalControl {
     tx: mpsc::Sender<TerminalCommand>,
+    user_closed: Arc<AtomicBool>,
 }
 
 impl TerminalControl {
     pub fn new(tx: mpsc::Sender<TerminalCommand>) -> Self {
-        TerminalControl { tx }
+        TerminalControl {
+            tx,
+            user_closed: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     /// Creates a control handle and the receiver owned by the writer task.
     pub fn channel() -> (Self, mpsc::Receiver<TerminalCommand>) {
         let (tx, rx) = mpsc::channel(CONTROL_QUEUE_CAPACITY);
         (TerminalControl::new(tx), rx)
+    }
+
+    /// The flag the reader and writer use to tell a user close from a remote
+    /// exit or a network failure. Clone it into both tasks.
+    pub fn user_closed(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.user_closed)
+    }
+
+    /// Marks the terminal as user-closed and asks the writer to close.
+    ///
+    /// The flag is set before anything can drop the client, so the reader
+    /// classifies the end as `user` even if the close command is never
+    /// processed. Returns whether the command was queued.
+    pub(crate) fn request_close(&self) -> bool {
+        self.user_closed.store(true, Ordering::SeqCst);
+        self.tx.try_send(TerminalCommand::Close).is_ok()
     }
 
     /// Queues a command for the writer task.
@@ -50,17 +71,16 @@ impl TerminalControl {
             .await
             .map_err(|_| CommandError::new("not_found", "终端已关闭"))
     }
+}
 
-    /// Queues a command without waiting for queue capacity.
-    ///
-    /// Used on shutdown paths, where waiting for a wedged writer would block
-    /// the caller for an unbounded time.
-    pub fn try_send(&self, command: TerminalCommand) -> Result<(), CommandError> {
-        self.tx.try_send(command).map_err(|error| match error {
-            mpsc::error::TrySendError::Closed(_) => CommandError::new("not_found", "终端已关闭"),
-            mpsc::error::TrySendError::Full(_) => CommandError::new("terminal_busy", "终端繁忙"),
-        })
-    }
+/// What the manager keeps for one terminal id.
+#[derive(Debug)]
+struct Entry {
+    /// Dropping the client ends the PTY channel. `None` only occurs in tests,
+    /// where an `SshClient` cannot be constructed without a server.
+    #[allow(dead_code)] // held only to keep the connection alive; never read
+    client: Option<SshClient>,
+    control: TerminalControl,
 }
 
 /// Registry of live terminals keyed by `terminalId`.
@@ -69,7 +89,7 @@ impl TerminalControl {
 /// control sender; no guard is held across an `.await`.
 #[derive(Debug, Default, Clone)]
 pub struct TerminalManager {
-    terminals: Arc<Mutex<HashMap<String, ManagedTerminal>>>,
+    terminals: Arc<Mutex<HashMap<String, Entry>>>,
 }
 
 impl TerminalManager {
@@ -80,21 +100,33 @@ impl TerminalManager {
         terminal_id: String,
         terminal: ManagedTerminal,
     ) -> Result<(), CommandError> {
+        let ManagedTerminal { client, control } = terminal;
         let mut terminals = self.terminals.lock().await;
         if terminals.contains_key(&terminal_id) {
             return Err(CommandError::new("invalid_input", "终端标识已存在"));
         }
-        terminals.insert(terminal_id, terminal);
+        terminals.insert(
+            terminal_id,
+            Entry {
+                client: Some(client),
+                control,
+            },
+        );
         Ok(())
     }
 
-    /// Removes and returns a terminal, if present. Idempotent.
+    /// Removes a terminal, if present, and returns whether it was registered.
     ///
-    /// Dropping the returned value releases its [`SshClient`], which ends the
-    /// terminal channel.
-    pub async fn remove(&self, terminal_id: &str) -> Option<ManagedTerminal> {
-        let mut terminals = self.terminals.lock().await;
-        terminals.remove(terminal_id)
+    /// Called by the reader task when the terminal ends. Dropping the removed
+    /// entry releases its [`SshClient`], which ends the terminal channel.
+    pub async fn remove(&self, terminal_id: &str) -> bool {
+        let entry = {
+            let mut terminals = self.terminals.lock().await;
+            terminals.remove(terminal_id)
+        };
+        let removed = entry.is_some();
+        drop(entry);
+        removed
     }
 
     /// Sends a control command to a live terminal.
@@ -107,27 +139,42 @@ impl TerminalManager {
             let terminals = self.terminals.lock().await;
             terminals
                 .get(terminal_id)
-                .map(|terminal| terminal.control.clone())
+                .map(|entry| entry.control.clone())
         };
         let control = control.ok_or_else(|| CommandError::new("not_found", "终端不存在"))?;
         control.send(command).await
     }
 
-    /// Closes a terminal and forgets it.
+    /// Asks a terminal to close as a user-initiated action.
     ///
-    /// The `Close` command is best effort; releasing the [`SshClient`] ends the
-    /// PTY channel even if the writer task already stopped. Missing ids are
-    /// ignored so repeated disconnects succeed.
-    pub async fn disconnect(&self, terminal_id: &str) -> Result<(), CommandError> {
-        let terminal = {
+    /// The user-close flag is set first, then `Close` is queued for the writer.
+    /// The entry is left in place so the reader can observe the end, classify
+    /// it as `user`, and remove the terminal itself. If the writer is already
+    /// gone, the entry is dropped here; the flag is still set, so any reader
+    /// that observes the resulting EOF also classifies it as `user`.
+    ///
+    /// Missing ids are ignored, so repeated disconnects are no-ops.
+    pub async fn disconnect(&self, terminal_id: &str) {
+        let control = {
+            let terminals = self.terminals.lock().await;
+            terminals
+                .get(terminal_id)
+                .map(|entry| entry.control.clone())
+        };
+        let Some(control) = control else {
+            return;
+        };
+        if control.request_close() {
+            return;
+        }
+
+        // The writer queue is gone (or wedged). Releasing the connection ends
+        // the PTY; the reader still sees the user-close flag.
+        let entry = {
             let mut terminals = self.terminals.lock().await;
             terminals.remove(terminal_id)
         };
-        let Some(terminal) = terminal else {
-            return Ok(());
-        };
-        let _ = terminal.control.try_send(TerminalCommand::Close);
-        Ok(())
+        drop(entry);
     }
 
     /// Number of registered terminals.
@@ -139,10 +186,25 @@ impl TerminalManager {
     pub async fn is_empty(&self) -> bool {
         self.terminals.lock().await.is_empty()
     }
+
+    /// Registers a terminal without an SSH client so close behaviour can be
+    /// tested without a live server.
+    #[cfg(test)]
+    async fn insert_detached(&self, terminal_id: &str, control: TerminalControl) {
+        self.terminals.lock().await.insert(
+            terminal_id.to_owned(),
+            Entry {
+                client: None,
+                control,
+            },
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use super::{TerminalControl, TerminalManager};
     use crate::terminal::TerminalCommand;
 
@@ -156,12 +218,10 @@ mod tests {
     #[tokio::test]
     async fn unknown_terminal_operations_are_idempotent() {
         let manager = TerminalManager::default();
-        assert!(manager.remove("missing").await.is_none());
-        assert!(manager.remove("missing").await.is_none());
-        manager
-            .disconnect("missing")
-            .await
-            .expect("disconnect is idempotent");
+        assert!(!manager.remove("missing").await);
+        assert!(!manager.remove("missing").await);
+        manager.disconnect("missing").await;
+        assert_eq!(manager.len().await, 0);
     }
 
     #[tokio::test]
@@ -204,5 +264,40 @@ mod tests {
         );
         assert_eq!(rx.recv().await, Some(TerminalCommand::Close));
         assert_eq!(rx.recv().await, None);
+    }
+
+    #[tokio::test]
+    async fn disconnect_marks_user_close_and_keeps_entry() {
+        let manager = TerminalManager::default();
+        let (control, mut rx) = TerminalControl::channel();
+        let user_closed = control.user_closed();
+        manager.insert_detached("t1", control).await;
+
+        manager.disconnect("t1").await;
+
+        assert!(
+            user_closed.load(Ordering::SeqCst),
+            "the user-close flag must be set before any client drop"
+        );
+        assert_eq!(
+            manager.len().await,
+            1,
+            "the reader task, not disconnect, removes the entry"
+        );
+        assert_eq!(rx.recv().await, Some(TerminalCommand::Close));
+    }
+
+    #[tokio::test]
+    async fn disconnect_reaps_entry_when_writer_is_gone() {
+        let manager = TerminalManager::default();
+        let (control, rx) = TerminalControl::channel();
+        let user_closed = control.user_closed();
+        drop(rx);
+        manager.insert_detached("t1", control).await;
+
+        manager.disconnect("t1").await;
+
+        assert!(user_closed.load(Ordering::SeqCst));
+        assert_eq!(manager.len().await, 0);
     }
 }

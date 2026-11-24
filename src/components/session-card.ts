@@ -238,6 +238,32 @@ function attachDragInteractions(
   });
 }
 
+interface SessionMenuPosition {
+  anchor?: HTMLElement;
+  x?: number;
+  y?: number;
+}
+
+function openSessionMenu(
+  session: Session,
+  actions: SessionCardActions,
+  root: HTMLElement,
+  moreButton: HTMLButtonElement,
+  position: SessionMenuPosition,
+): void {
+  moreButton.setAttribute("aria-expanded", "true");
+  openMenu({
+    entries: menuEntries(session, actions, root, moreButton),
+    anchor: position.anchor,
+    x: position.x,
+    y: position.y,
+    align: "end",
+    ariaLabel: "会话操作",
+    returnFocus: focusTargetFor(session, root),
+    onClose: () => moreButton.setAttribute("aria-expanded", "false"),
+  });
+}
+
 function attachInteractions(
   root: HTMLElement,
   session: Session,
@@ -271,14 +297,15 @@ function attachInteractions(
 
   moreButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    moreButton.setAttribute("aria-expanded", "true");
-    openMenu({
-      entries: menuEntries(session, actions, root, moreButton),
-      anchor: moreButton,
-      align: "end",
-      ariaLabel: "会话操作",
-      returnFocus: focusTargetFor(session, root),
-      onClose: () => moreButton.setAttribute("aria-expanded", "false"),
+    openSessionMenu(session, actions, root, moreButton, { anchor: moreButton });
+  });
+
+  root.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openSessionMenu(session, actions, root, moreButton, {
+      x: event.clientX,
+      y: event.clientY,
     });
   });
 }

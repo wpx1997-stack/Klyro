@@ -56,6 +56,22 @@ function makeSession(partial: Partial<Session> & { id: string }): Session {
   };
 }
 
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function makeApi(overrides: Partial<AppApi> = {}): AppApi {
   return {
     listFolders: vi.fn(async () => [] as Folder[]),
@@ -306,6 +322,46 @@ describe("AppStore", () => {
 
     expect(store.snapshot().sessions[0].folderId).toBe("f-9");
     expect(updateSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("changes the folder optimistically before the update resolves", async () => {
+    const existing = makeSession({ id: "s-1", folderId: "f-1" });
+    const pending = deferred<Session>();
+    const store = new AppStore(makeApi({
+      listSessions: vi.fn(async () => [existing]),
+      updateSession: vi.fn(() => pending.promise),
+    }));
+    await store.loadAll();
+
+    const moving = store.moveSession("s-1", "f-2");
+    // Mid-flight: the update promise has not settled yet.
+    expect(store.snapshot().sessions[0].folderId).toBe("f-2");
+
+    const moved = makeSession({ ...existing, folderId: "f-2" });
+    pending.resolve(moved);
+    await expect(moving).resolves.toBe(moved);
+    expect(store.snapshot().sessions[0].folderId).toBe("f-2");
+  });
+
+  it("rolls back a pending move when the deferred update rejects", async () => {
+    const existing = makeSession({ id: "s-1", folderId: "f-1" });
+    const pending = deferred<Session>();
+    const store = new AppStore(makeApi({
+      listSessions: vi.fn(async () => [existing]),
+      updateSession: vi.fn(() => pending.promise),
+    }));
+    await store.loadAll();
+
+    const moving = store.moveSession("s-1", "f-2");
+    expect(store.snapshot().sessions[0].folderId).toBe("f-2");
+
+    const assertion = expect(moving).rejects.toMatchObject({
+      code: "database",
+      message: "失败",
+    });
+    pending.reject(new IpcError("database", "失败"));
+    await assertion;
+    expect(store.snapshot().sessions[0].folderId).toBe("f-1");
   });
 
   it("toggles favorite through a full form and rolls back on failure", async () => {

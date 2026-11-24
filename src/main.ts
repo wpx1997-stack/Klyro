@@ -2,6 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { renderBootError, renderShell } from "./app";
 import { api } from "./ipc/commands";
 import { toIpcError } from "./ipc/errors";
+import { showToast } from "./lib/dom";
 import {
   applyAppearance,
   onAppearanceChanged,
@@ -9,7 +10,6 @@ import {
   type AppearanceSettings,
 } from "./lib/theme";
 import { installWindowCloseGuard } from "./lib/window-close";
-import { showToast } from "./lib/dom";
 import { AppStore } from "./store/app-store";
 import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
 import { TerminalController } from "./terminal/terminal-session";
@@ -100,15 +100,30 @@ async function boot(): Promise<void> {
     // M2 keeps terminal state in memory; ask before discarding live sessions.
     // A confirmed exit only disposes the controller and destroys the window,
     // without waiting for backend disconnects (process teardown closes them).
+    let unlistenWindowClose: (() => void) | null = null;
     void installWindowCloseGuard({
       getTabs: () => workspaceStore.snapshot().tabs,
       getSettings: () => store.snapshot().settings,
       onCloseRequested: (handler) => getCurrentWindow().onCloseRequested(handler),
       destroy: () => getCurrentWindow().destroy(),
       dispose: () => controller?.dispose(),
-    }).catch((error) => {
-      showToast("error", "窗口关闭保护未启用", toIpcError(error).message);
-    });
+      onError: (error) =>
+        showToast("error", "关闭窗口失败", toIpcError(error).message),
+    })
+      .then((unlisten) => {
+        unlistenWindowClose = unlisten;
+        window.addEventListener(
+          "beforeunload",
+          () => {
+            unlistenWindowClose?.();
+            unlistenWindowClose = null;
+          },
+          { once: true },
+        );
+      })
+      .catch((error) => {
+        showToast("error", "窗口关闭保护未启用", toIpcError(error).message);
+      });
   } catch (error) {
     renderBootError(root, toIpcError(error).message);
   }

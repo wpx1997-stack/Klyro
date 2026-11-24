@@ -145,7 +145,7 @@ export function openQuickConnect(options: OpenQuickConnectOptions = {}): void {
 
   const note = el("div", "qs-inline-note", [
     icon("i-info"),
-    el("span", undefined, ["M1 只测试连接，不提供终端。"]),
+    el("span", undefined, ["M2 的快速连接仅用于测试和保存会话；保存后从会话卡片“打开终端”进入真实终端。"]),
   ]);
 
   const body = el("div", "qs-quick-connect", [
@@ -310,13 +310,13 @@ export function openQuickConnect(options: OpenQuickConnectOptions = {}): void {
         return;
       }
       setStatus(
-        `测试连接成功（${result.latencyMs} ms），M1 只测试连接，终端将在后续版本提供。`,
+        `测试连接成功（${result.latencyMs} ms）。保存后可从会话卡片打开终端。`,
         "success",
       );
       showToast(
         "success",
         `测试连接成功（${result.latencyMs} ms）`,
-        "终端将在后续版本提供",
+        "保存后从会话卡片打开终端",
       );
     } catch (error) {
       if (!isOpen || !testGeneration.accepts(currentRun)) {

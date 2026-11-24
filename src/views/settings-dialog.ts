@@ -4,7 +4,8 @@
  * Appearance edits are previewed immediately through `applyAppearance()` but
  * are only persisted by the single "保存" action. Cancel, Escape, the close
  * button and the backdrop all revert the preview to the saved settings.
- * Terminal values are persisted for M2 (the terminal itself is not ready yet).
+ * Terminal values apply immediately to open terminals and are persisted with
+ * the same "保存" action (M2).
  */
 
 import { openDialog } from "../components/dialog";
@@ -312,7 +313,7 @@ export function openSettingsDialog(store: AppStore): void {
     el("span", "qs-settings-info-row__icon", [icon("i-globe")]),
     el("span", "qs-settings-info-row__body", [
       el("span", "qs-settings-info-row__title", ["语言"]),
-      el("span", "qs-settings-info-row__desc", ["简体中文（M1 仅提供中文界面）"]),
+      el("span", "qs-settings-info-row__desc", ["简体中文（当前仅提供中文界面）"]),
     ]),
   ]);
 
@@ -451,14 +452,14 @@ export function openSettingsDialog(store: AppStore): void {
 
   const terminalPanel = el("div", "qs-settings__panel", [
     settingsSection("终端偏好", [terminalGrid]),
-    settingsNote("i-terminal", "终端将在 M2 提供；M1 只保存这些参数，不会立即生效。"),
+    settingsNote("i-terminal", "终端参数会立即应用到已打开的终端；点击“保存”后持久化。"),
   ]);
   terminalPanel.id = "qs-settings-panel-terminal";
 
   // ---- Shortcuts panel ----
   const shortcutsPanel = el("div", "qs-settings__panel", [
     settingsSection("当前快捷键", [shortcutTable()]),
-    settingsNote("i-info", "快捷键自定义将在 M4 提供；M1 先只读展示当前行为。"),
+    settingsNote("i-info", "快捷键自定义将在 M4 提供；当前只读展示现有行为。"),
   ]);
   shortcutsPanel.id = "qs-settings-panel-shortcuts";
 
@@ -472,7 +473,7 @@ export function openSettingsDialog(store: AppStore): void {
       el("div", "qs-settings-about__mark", ["Q"]),
       el("div", "qs-settings-about__brand-text", [
         el("div", "qs-settings-about__name", ["QuickShell"]),
-        el("div", "qs-settings-about__sub", ["本地优先的 SSH 客户端 · M1"]),
+        el("div", "qs-settings-about__sub", ["本地优先的 SSH 客户端 · M2"]),
       ]),
     ]),
     el("div", "qs-settings-about__rows", [
@@ -555,7 +556,7 @@ export function openSettingsDialog(store: AppStore): void {
 
   const dialog = openDialog({
     title: "设置",
-    description: "外观与终端偏好保存在本机；终端设置将在 M2 生效。",
+    description: "外观与终端偏好保存在本机；终端设置保存后立即生效。",
     iconId: "i-settings",
     wide: true,
     body: settingsRoot,

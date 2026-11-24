@@ -296,7 +296,7 @@ interface WorkspaceTab {
 - 断线横幅：终端顶部显示“连接已断开” + 原因 + 重连按钮；自动重连时显示第 N 次尝试。
 - 终端搜索：Ctrl+F 打开浮层输入；Enter 下一个、Shift+Enter 上一个、Esc 关闭；使用 SearchAddon。
 - 复制/粘贴：Ctrl+Shift+C / Ctrl+Shift+V；选中文本复制；粘贴用 `navigator.clipboard`。Ctrl+C 保持发送 SIGINT。
-- 关闭窗口/标签：`confirmClose` 开启时对已连接 tab 确认；窗口关闭不实现复杂会话恢复（M2 只关闭连接）。
+- 关闭窗口/标签：`confirmClose` 开启时对已连接 tab 确认；窗口关闭在存在 connected/connecting 标签时确认（实现采用保守超集，connecting 也算活动终端）。窗口关闭不实现复杂会话恢复（M2 只关闭连接）。
 
 ### 8.3 打开入口
 

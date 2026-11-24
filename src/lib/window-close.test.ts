@@ -57,12 +57,16 @@ describe("installWindowCloseGuard", () => {
   async function setup(options: {
     tabs: WindowCloseTab[];
     confirmClose: boolean;
-    confirmed: boolean;
+    confirmed?: boolean;
+    confirmImpl?: () => Promise<boolean>;
+    destroyImpl?: () => Promise<void>;
   }) {
-    const closeEvent = event();
-    const destroy = vi.fn(async () => {});
+    const destroy = vi.fn(options.destroyImpl ?? (async () => {}));
     const dispose = vi.fn();
-    const confirm = vi.fn(async () => options.confirmed);
+    const confirm = vi.fn(
+      options.confirmImpl ?? (async () => options.confirmed ?? true),
+    );
+    const onError = vi.fn();
     let handler: ((event: CloseRequestedEventLike) => void | Promise<void>) | null =
       null;
     const onCloseRequested = vi.fn(
@@ -79,15 +83,17 @@ describe("installWindowCloseGuard", () => {
       destroy,
       dispose,
       confirm,
+      onError,
     });
 
     if (!handler) {
       throw new Error("close handler was not registered");
     }
-    const invoke = async () => {
+    const invoke = async (closeEvent = event()) => {
       await handler!(closeEvent);
+      return closeEvent;
     };
-    return { closeEvent, destroy, dispose, confirm, invoke };
+    return { destroy, dispose, confirm, onError, invoke };
   }
 
   it("leaves a close with no live terminals to Tauri", async () => {
@@ -96,24 +102,26 @@ describe("installWindowCloseGuard", () => {
       confirmClose: true,
       confirmed: true,
     });
-    await guard.invoke();
+    const closeEvent = await guard.invoke();
 
-    expect(guard.closeEvent.prevented).toBe(false);
+    expect(closeEvent.prevented).toBe(false);
     expect(guard.confirm).not.toHaveBeenCalled();
     expect(guard.dispose).not.toHaveBeenCalled();
     expect(guard.destroy).not.toHaveBeenCalled();
   });
 
-  it("stays open when the user cancels", async () => {
+  it("stays open when the user cancels, then prompts again next time", async () => {
     const guard = await setup({
       tabs: [tab("connected")],
       confirmClose: true,
       confirmed: false,
     });
-    await guard.invoke();
+    const first = await guard.invoke();
+    const second = await guard.invoke();
 
-    expect(guard.closeEvent.prevented).toBe(true);
-    expect(guard.confirm).toHaveBeenCalledTimes(1);
+    expect(first.prevented).toBe(true);
+    expect(second.prevented).toBe(true);
+    expect(guard.confirm).toHaveBeenCalledTimes(2);
     expect(guard.dispose).not.toHaveBeenCalled();
     expect(guard.destroy).not.toHaveBeenCalled();
   });
@@ -124,13 +132,37 @@ describe("installWindowCloseGuard", () => {
       confirmClose: true,
       confirmed: true,
     });
-    await guard.invoke();
+    const closeEvent = await guard.invoke();
 
-    expect(guard.closeEvent.prevented).toBe(true);
+    expect(closeEvent.prevented).toBe(true);
     expect(guard.dispose).toHaveBeenCalledTimes(1);
     expect(guard.dispose.mock.invocationCallOrder[0]).toBeLessThan(
       guard.destroy.mock.invocationCallOrder[0],
     );
+    expect(guard.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("prevents a second close while the confirmation dialog is pending", async () => {
+    let resolveConfirm: ((value: boolean) => void) | null = null;
+    const pending = new Promise<boolean>((resolve) => {
+      resolveConfirm = resolve;
+    });
+    const guard = await setup({
+      tabs: [tab("connected")],
+      confirmClose: true,
+      confirmImpl: () => pending,
+    });
+
+    const first = guard.invoke();
+    const second = await guard.invoke();
+
+    expect(second.prevented).toBe(true);
+    expect(guard.confirm).toHaveBeenCalledTimes(1);
+    expect(guard.destroy).not.toHaveBeenCalled();
+
+    resolveConfirm!(true);
+    const firstEvent = await first;
+    expect(firstEvent.prevented).toBe(true);
     expect(guard.destroy).toHaveBeenCalledTimes(1);
   });
 
@@ -141,9 +173,58 @@ describe("installWindowCloseGuard", () => {
       confirmed: true,
     });
     await guard.invoke();
-    await guard.invoke();
+    const second = await guard.invoke();
 
+    expect(second.prevented).toBe(false);
     expect(guard.confirm).toHaveBeenCalledTimes(1);
+    expect(guard.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets after destroy fails and reports the error", async () => {
+    let attempts = 0;
+    const guard = await setup({
+      tabs: [tab("connected")],
+      confirmClose: true,
+      confirmed: true,
+      destroyImpl: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error("destroy failed");
+        }
+      },
+    });
+
+    const first = await guard.invoke();
+    expect(first.prevented).toBe(true);
+    expect(guard.onError).toHaveBeenCalledTimes(1);
+    expect(guard.onError.mock.calls[0][0]).toBeInstanceOf(Error);
+
+    const second = await guard.invoke();
+    expect(second.prevented).toBe(true);
+    expect(guard.confirm).toHaveBeenCalledTimes(2);
+    expect(guard.destroy).toHaveBeenCalledTimes(2);
+  });
+
+  it("resets after confirmation itself fails", async () => {
+    let attempts = 0;
+    const guard = await setup({
+      tabs: [tab("connected")],
+      confirmClose: true,
+      confirmImpl: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error("confirm failed");
+        }
+        return true;
+      },
+    });
+
+    await guard.invoke();
+    expect(guard.onError).toHaveBeenCalledTimes(1);
+    expect(guard.destroy).not.toHaveBeenCalled();
+
+    await guard.invoke();
+    expect(guard.confirm).toHaveBeenCalledTimes(2);
     expect(guard.destroy).toHaveBeenCalledTimes(1);
   });
 });

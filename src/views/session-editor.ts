@@ -1,11 +1,11 @@
 /**
  * Session editor dialog.
  *
- * M1 ships the shell and functional basic, network, forwarding and terminal
- * tabs. Forwarding rules and terminal settings are saved but not executed yet
- * (forwarding lands in M5, the terminal in M2). Secrets stay in memory only:
- * blank passwords/passphrases are omitted from the DTO so the backend keeps
- * whatever is in the OS credential store.
+ * M2 ships the shell and functional basic, network, forwarding and terminal
+ * tabs. Terminal settings, `defaultPath` and `startCommand` are live;
+ * forwarding rules are saved but not executed until M5. Secrets stay in memory
+ * only: blank passwords/passphrases are omitted from the DTO so the backend
+ * keeps whatever is in the OS credential store.
  */
 
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -623,7 +623,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     autoReconnectInput,
     el("span", undefined, [
       "断线后自动重连",
-      el("small", undefined, ["连接层将在 M3 提供"]),
+      el("small", undefined, ["最多 3 次，1/2/4 秒退避"]),
     ]),
   ]);
 
@@ -636,7 +636,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   const networkPanel = el("div", "qs-editor-panel", [
     formSection("代理", [proxyGrid]),
     formSection("连接保持", [maintenanceGrid]),
-    inlineNote("i-info", "M1 只保存网络设置；测试连接遇到代理或跳板机会提示暂不支持。"),
+    inlineNote("i-info", "代理/跳板机设置当前只保存；测试或打开终端遇到这些配置会提示暂不支持（实际连接在 M5）。"),
   ]);
   networkPanel.id = "qs-editor-panel-network";
 
@@ -662,14 +662,14 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     el(
       "div",
       "qs-forward-empty__desc",
-      ["点击“添加规则”创建本地、远程或 SOCKS5 转发。M1 只保存，不实际启动。"],
+      ["点击“添加规则”创建本地、远程或 SOCKS5 转发。当前只保存规则，端口转发在 M5 实现。"],
     ),
   ]);
   const forwardField = createField({
     label: "转发规则",
     control: forwardScroll,
     controlId: "s-forwards",
-    hint: "M1 只保存规则，M5 才会实际启用。",
+    hint: "当前只保存规则，M5 才会实际启用。",
   });
   fieldErrors.set("forwards", forwardField);
 
@@ -946,7 +946,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     logEnabledInput,
     el("span", undefined, [
       "启用会话日志",
-      el("small", undefined, ["终端将在 M2 提供，日志也将在 M2 生效"]),
+      el("small", undefined, ["终端已可用；日志/录制将在 M4 提供"]),
     ]),
   ]);
 
@@ -958,7 +958,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
 
   const terminalPanel = el("div", "qs-editor-panel", [
     formSection("终端", [terminalGrid]),
-    inlineNote("i-terminal", "终端将在 M2 提供；M1 只保存这些设置。"),
+    inlineNote("i-terminal", "终端已可用；日志/录制等效率功能将在 M4 提供。"),
   ]);
   terminalPanel.id = "qs-editor-panel-terminal";
 
@@ -1230,13 +1230,13 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
         return;
       }
       setStatus(
-        `测试连接成功（${result.latencyMs} ms），终端将在后续版本提供。`,
+        `测试连接成功（${result.latencyMs} ms）。`,
         "success",
       );
       showToast(
         "success",
         `测试连接成功（${result.latencyMs} ms）`,
-        "终端将在后续版本提供",
+        "连接与认证可用",
       );
       if (editing) {
         void appStore.refreshSessions().catch(() => undefined);

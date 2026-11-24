@@ -50,6 +50,8 @@ export interface WindowCloseGuardOptions {
   confirm?: () => Promise<boolean>;
   /** Cheap, fire-and-forget teardown before the process exits. */
   dispose?: () => void;
+  /** Receives confirmation/teardown failures so the caller can surface them. */
+  onError?: (error: unknown) => void;
 }
 
 /** The M2 window-exit confirmation shown when terminals are still open. */
@@ -73,10 +75,16 @@ export function confirmWindowClose(): Promise<boolean> {
 export async function installWindowCloseGuard(
   options: WindowCloseGuardOptions,
 ): Promise<() => void> {
+  let inFlight = false;
   let closing = false;
 
   return options.onCloseRequested(async (event) => {
     if (closing) {
+      return;
+    }
+    if (inFlight) {
+      // A confirmation dialog is already open; never stack a second one.
+      event.preventDefault();
       return;
     }
     if (!shouldConfirmWindowClose(options.getTabs(), options.getSettings())) {
@@ -86,16 +94,25 @@ export async function installWindowCloseGuard(
     // Prevent the default close before awaiting the dialog: Tauri destroys the
     // window as soon as a non-prevented handler resolves.
     event.preventDefault();
-    const confirmed = await (options.confirm ?? confirmWindowClose)();
-    if (!confirmed) {
-      return;
-    }
-
-    closing = true;
+    inFlight = true;
     try {
+      const confirmed = await (options.confirm ?? confirmWindowClose)();
+      if (!confirmed) {
+        return;
+      }
+
+      closing = true;
       options.dispose?.();
-    } finally {
       await options.destroy();
+    } catch (error) {
+      // Keep the guard usable after a failed confirmation or destroy.
+      inFlight = false;
+      closing = false;
+      options.onError?.(error);
+    } finally {
+      if (!closing) {
+        inFlight = false;
+      }
     }
   });
 }

@@ -100,6 +100,7 @@ cargo test -p quickshell-core --test live_ssh terminal_ -- --ignored --test-thre
 
 ```powershell
 npm run tauri build -- --debug --no-bundle
+.\target\debug\quickshell.exe
 ```
 
 在 App 中新建/打开密码或公钥会话后，可在真实 PTY 中执行：
@@ -107,6 +108,7 @@ npm run tauri build -- --debug --no-bundle
 ```bash
 id; ls -la; pwd
 vim /tmp/qs-accept.txt          # i 输入，Esc，:wq
+echo tail-line > /tmp/qs-accept-tail.log
 tail -f /tmp/qs-accept-tail.log # Ctrl+C 中断
 stty size                       # 与状态栏 cols × rows 一致
 dd if=/dev/zero bs=1M count=10 | base64

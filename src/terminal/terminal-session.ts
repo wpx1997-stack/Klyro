@@ -82,7 +82,7 @@ export interface TerminalControllerOptions {
   createView: (container: HTMLElement, settings: AppSettings) => TerminalViewLike;
   /** Defaults to the shared `confirmDialog`. */
   confirmClose?: (tab: WorkspaceTab) => Promise<boolean>;
-  /** Defaults to `confirmUnknownHostKey` (the M1 fingerprint dialog). */
+  /** Defaults to `confirmUnknownHostKey` (the shared fingerprint dialog). */
   confirmHostKey?: (info: HostKeyInfo) => Promise<boolean>;
   notify?: (kind: ToastKind, title: string, detail?: string) => void;
   schedule?: (callback: () => void, delayMs: number) => TimerId;

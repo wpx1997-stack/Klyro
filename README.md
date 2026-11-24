@@ -63,7 +63,6 @@ Rust live SSH/SFTP/终端测试默认 ignored。按 [`tools/test-ssh/README.md`]
 cargo test -p quickshell-core --test live_ssh -- --ignored --test-threads=1
 ```
 
-
 ## 目录结构
 
 ```text

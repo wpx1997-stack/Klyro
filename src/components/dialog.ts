@@ -8,6 +8,11 @@
 
 import { el, icon } from "../lib/dom";
 
+export type DialogFocusTarget =
+  | HTMLElement
+  | (() => HTMLElement | null)
+  | null;
+
 export interface DialogOptions {
   title: string;
   description?: string;
@@ -19,6 +24,12 @@ export interface DialogOptions {
   footer?: HTMLElement;
   /** Element focused after opening; defaults to the first focusable node. */
   initialFocus?: HTMLElement;
+  /**
+   * Element (or resolver evaluated at close time) that should receive focus
+   * after the dialog closes. Resolvers let callers find an element that was
+   * re-rendered while the dialog was open. `<body>` is never focused.
+   */
+  returnFocus?: DialogFocusTarget;
   onClose?: () => void;
 }
 
@@ -46,6 +57,24 @@ function focusableWithin(root: HTMLElement): HTMLElement[] {
       node.closest("[hidden]") === null &&
       node.getAttribute("aria-hidden") !== "true",
   );
+}
+
+/** True when an element can safely receive focus after the dialog closes. */
+function isUsableFocusTarget(target: HTMLElement | null): target is HTMLElement {
+  return (
+    target !== null &&
+    target !== document.body &&
+    target !== document.documentElement &&
+    target.isConnected
+  );
+}
+
+function resolveFocusTarget(target: DialogFocusTarget | undefined): HTMLElement | null {
+  const candidate = typeof target === "function" ? target() : target;
+  if (candidate && isUsableFocusTarget(candidate)) {
+    return candidate;
+  }
+  return null;
 }
 
 /** Opens a centered dialog and returns a handle for closing it. */
@@ -146,9 +175,12 @@ export function openDialog(options: DialogOptions): DialogHandle {
     closed = true;
     layer.removeEventListener("keydown", onKeydown);
     layer.remove();
-    if (previouslyFocused && previouslyFocused.isConnected) {
-      previouslyFocused.focus();
-    }
+    // Resolve after removal: callers may point at an element re-rendered while
+    // the dialog was open. Fall back to the pre-open focus target, but never
+    // leave focus on <body> when a usable target exists.
+    const explicit = resolveFocusTarget(options.returnFocus);
+    const fallback = isUsableFocusTarget(previouslyFocused) ? previouslyFocused : null;
+    (explicit ?? fallback)?.focus();
     options.onClose?.();
   }
 

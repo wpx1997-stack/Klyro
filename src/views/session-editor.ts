@@ -13,6 +13,7 @@ import { createField, type FieldHandle } from "../components/field";
 import { el, icon, showToast } from "../lib/dom";
 import { toIpcError } from "../ipc/errors";
 import type { Session } from "../ipc/types";
+import { resolveTabNavigation } from "../lib/tab-navigation";
 import {
   createFormDefaults,
   formStateFromSession,
@@ -31,8 +32,15 @@ export type OpenSessionEditorOptions =
       prefill?: Partial<SessionFormState>;
       /** When false, prefill secrets are discarded instead of carried in. */
       carrySecret?: boolean;
+      /** Invoker restored when the dialog closes and no new card exists yet. */
+      returnFocus?: HTMLElement;
     }
-  | { mode: "edit"; session: Session };
+  | {
+      mode: "edit";
+      session: Session;
+      /** Invoker captured before a menu is removed; restored as a fallback. */
+      returnFocus?: HTMLElement;
+    };
 
 /**
  * The editor is a plain function (as required by the interfaces), so it needs
@@ -51,6 +59,8 @@ const TAB_DEFS: ReadonlyArray<{ id: SessionFormTab; label: string }> = [
   { id: "forwarding", label: "转发" },
   { id: "terminal", label: "终端" },
 ];
+
+const TAB_IDS: readonly SessionFormTab[] = TAB_DEFS.map((tab) => tab.id);
 
 const REQUIRED_ORDER: SessionFormField[] = ["name", "host", "port", "user", "password", "keyPath"];
 
@@ -479,16 +489,29 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   const tabBar = el("div", "qs-editor-tabs");
   tabBar.setAttribute("role", "tablist");
   tabBar.setAttribute("aria-label", "会话编辑器标签");
+  tabBar.setAttribute("aria-orientation", "horizontal");
   const tabButtons = new Map<SessionFormTab, HTMLButtonElement>();
   for (const tab of TAB_DEFS) {
     const button = el("button", "qs-editor-tab", [tab.label]);
     button.type = "button";
+    button.id = `qs-editor-tab-${tab.id}`;
     button.setAttribute("role", "tab");
     button.setAttribute("aria-controls", panelIds[tab.id].id);
+    panelIds[tab.id].setAttribute("role", "tabpanel");
+    panelIds[tab.id].setAttribute("aria-labelledby", button.id);
     button.addEventListener("click", () => selectTab(tab.id));
     tabButtons.set(tab.id, button);
     tabBar.append(button);
   }
+  tabBar.addEventListener("keydown", (event) => {
+    const next = resolveTabNavigation(TAB_IDS, state.tab, event.key);
+    if (next === null) {
+      return;
+    }
+    event.preventDefault();
+    selectTab(next);
+    tabButtons.get(next)?.focus();
+  });
 
   const panelHost = el("div", "qs-editor-panels", panels);
   const editorRoot = el("div", "qs-session-editor", [tabBar, panelHost]);
@@ -523,6 +546,24 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
 
   let isOpen = true;
   let saving = false;
+  let createdSessionId: string | null = null;
+
+  // Resolved after the dialog is removed so it picks up cards re-rendered by
+  // the store on save. Never returns <body>: the invoker and then a stable
+  // toolbar control are the fallbacks.
+  const returnFocus = (): HTMLElement | null => {
+    const sessionId = editing?.id ?? createdSessionId;
+    if (sessionId) {
+      const card = sessionElement(sessionId);
+      if (card) {
+        return card;
+      }
+    }
+    if (options.returnFocus?.isConnected) {
+      return options.returnFocus;
+    }
+    return stableEditorReturnFocus();
+  };
 
   const dialog = openDialog({
     title: editing ? "编辑会话" : "新建会话",
@@ -534,6 +575,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     body: editorRoot,
     footer,
     initialFocus: nameInput,
+    returnFocus,
     onClose: () => {
       isOpen = false;
       // Drop secrets from memory as soon as the editor is gone.
@@ -651,7 +693,8 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
       if (editing) {
         await appStore.updateSession(editing.id, dto);
       } else {
-        await appStore.createSession(dto);
+        const created = await appStore.createSession(dto);
+        createdSessionId = created.id;
       }
       dialog.setBeforeClose(null);
       dialog.close();
@@ -715,4 +758,19 @@ function iconButton(iconId: string, label: string): HTMLButtonElement {
   button.type = "button";
   button.setAttribute("aria-label", label);
   return button;
+}
+
+/** Finds the current card/row for a session after a store re-render. */
+function sessionElement(sessionId: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-session-id="${sessionId}"]`);
+}
+
+/** Stable toolbar fallback used when the triggering card no longer exists. */
+function stableEditorReturnFocus(): HTMLElement | null {
+  return (
+    document.querySelector<HTMLElement>(".qs-main-actions .qs-btn-primary") ??
+    document.querySelector<HTMLElement>(".qs-tree-item.is-active") ??
+    document.querySelector<HTMLElement>(".qs-tab-home") ??
+    null
+  );
 }

@@ -9,7 +9,7 @@ export interface EmptyStateOptions {
   title?: string;
   desc?: string;
   showActions?: boolean;
-  onNewSession?: () => void;
+  onNewSession?: (trigger: HTMLElement) => void;
   onQuickConnect?: () => void;
 }
 
@@ -29,7 +29,7 @@ export function createEmptyState(options: EmptyStateOptions = {}): HTMLElement {
     newButton.type = "button";
     newButton.addEventListener("click", () => {
       if (options.onNewSession) {
-        options.onNewSession();
+        options.onNewSession(newButton);
       } else {
         showToast("info", "新建会话", "将在下一步接入");
       }

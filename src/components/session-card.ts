@@ -84,8 +84,11 @@ function disabledIconButton(iconId: string, label: string): HTMLButtonElement {
 }
 
 export interface SessionCardActions {
-  /** Opens the editor; when omitted the edit affordances stay disabled. */
-  onEdit?: (session: Session) => void;
+  /**
+   * Opens the editor. The second argument is the card/row that triggered the
+   * action, captured before any menu is removed so focus can be restored.
+   */
+  onEdit?: (session: Session, trigger?: HTMLElement) => void;
 }
 
 function attachEditInteractions(
@@ -105,12 +108,12 @@ function attachEditInteractions(
     if (target?.closest("button")) {
       return;
     }
-    onEdit(session);
+    onEdit(session, root);
   });
   root.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target === root && onEdit) {
       event.preventDefault();
-      onEdit(session);
+      onEdit(session, root);
     }
   });
 
@@ -136,8 +139,9 @@ function attachEditInteractions(
     editItem.setAttribute("role", "menuitem");
     editItem.addEventListener("click", (event) => {
       event.stopPropagation();
+      const trigger = root;
       closeMenu?.();
-      onEdit(session);
+      onEdit(session, trigger);
     });
     menu.append(editItem);
     root.append(menu);
@@ -186,6 +190,7 @@ export function createSessionCard(
 ): HTMLElement {
   const card = el("article", "qs-session-card");
   card.dataset.color = tintColor(session.color);
+  card.dataset.sessionId = session.id;
   const more = moreButton();
 
   const header = el("div", "qs-session-card__header", [
@@ -220,6 +225,7 @@ export function createSessionRow(
 ): HTMLElement {
   const row = el("article", "qs-session-row");
   row.dataset.color = tintColor(session.color);
+  row.dataset.sessionId = session.id;
   const more = moreButton();
 
   if (!actions.onEdit) {

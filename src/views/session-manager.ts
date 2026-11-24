@@ -69,7 +69,9 @@ export function renderSessionManager(store: AppStore): HTMLElement {
 
   const newSessionButton = el("button", "qs-btn qs-btn-primary", [icon("i-plus"), "新建会话"]);
   newSessionButton.type = "button";
-  newSessionButton.addEventListener("click", () => openCreate(store.snapshot()));
+  newSessionButton.addEventListener("click", () =>
+    openCreate(store.snapshot(), newSessionButton),
+  );
 
   const header = el("div", "qs-main-header", [
     heading,
@@ -179,7 +181,7 @@ function updateContent(
 }
 
 /** Opens create mode, prefilled with the currently selected folder if any. */
-function openCreate(state: Readonly<AppState>): void {
+function openCreate(state: Readonly<AppState>, trigger?: HTMLElement): void {
   const inFolder =
     state.filter !== FILTER_ALL &&
     state.filter !== FILTER_RECENT &&
@@ -187,11 +189,12 @@ function openCreate(state: Readonly<AppState>): void {
   openSessionEditor({
     mode: "create",
     prefill: { folderId: inFolder ? state.filter : null },
+    returnFocus: trigger,
   });
 }
 
-function openEdit(session: Session): void {
-  openSessionEditor({ mode: "edit", session });
+function openEdit(session: Session, trigger?: HTMLElement): void {
+  openSessionEditor({ mode: "edit", session, returnFocus: trigger });
 }
 
 function renderContent(state: Readonly<AppState>, store: AppStore): Node[] {
@@ -207,7 +210,11 @@ function renderContent(state: Readonly<AppState>, store: AppStore): Node[] {
     return [errorState(state.error, store)];
   }
   if (state.sessions.length === 0) {
-    return [createEmptyState({ onNewSession: () => openCreate(state) })];
+    return [
+      createEmptyState({
+        onNewSession: (trigger) => openCreate(state, trigger),
+      }),
+    ];
   }
 
   const searching = state.search.trim() !== "";

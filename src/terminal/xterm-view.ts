@@ -35,10 +35,6 @@ export interface TerminalView {
   setSettings(settings: AppSettings): void;
   /** Applies a theme; defaults to rebuilding it from the current CSS tokens. */
   setTheme(theme?: ITheme): void;
-  /** Opens the Ctrl+F search overlay for this terminal. */
-  openSearch(): void;
-  /** Closes the search overlay and returns focus to xterm. */
-  closeSearch(): void;
 }
 
 /**
@@ -74,6 +70,7 @@ export function createTerminalView(
     host: container,
     addon: searchAddon,
     onClose: () => terminal.focus(),
+    clearSelection: () => terminal.clearSelection(),
   });
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -157,12 +154,6 @@ export function createTerminalView(
     },
     setTheme(theme: ITheme = buildTerminalTheme()): void {
       terminal.options.theme = theme;
-    },
-    openSearch(): void {
-      search.open();
-    },
-    closeSearch(): void {
-      search.close();
     },
   };
 

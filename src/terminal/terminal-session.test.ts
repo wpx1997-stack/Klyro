@@ -626,6 +626,34 @@ describe("TerminalController settings and close metadata", () => {
     expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-1");
   });
 
+  it("waits for an in-flight close and retries when it is cancelled", async () => {
+    let resolveConfirm!: (value: boolean) => void;
+    const confirmClose = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveConfirm = resolve;
+        }),
+    );
+    const { controller, workspaceStore, api } = setup({ confirmClose });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    const userClose = controller.closeTab(tabId);
+    const deleting = controller.closeSession("s1");
+    await flush();
+
+    expect(workspaceStore.tabForId(tabId)).toBeDefined();
+    resolveConfirm(false);
+    await userClose;
+    await deleting;
+
+    expect(confirmClose).toHaveBeenCalledTimes(1);
+    expect(workspaceStore.tabForSession("s1")).toBeUndefined();
+    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-1");
+  });
+
   it("invalidates an in-flight open when its session is deleted", async () => {
     const { controller, workspaceStore, api } = setup();
     const opening = controller.openSession(session());

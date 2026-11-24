@@ -23,6 +23,7 @@ function key(keyValue: string, init: KeyInit = {}): KeyboardEvent {
 
 function fakeAddon() {
   const calls: Array<{ direction: "next" | "previous"; term: string }> = [];
+  const clearDecorations = vi.fn();
   const addon: SearchAddonLike = {
     findNext(term: string) {
       calls.push({ direction: "next", term });
@@ -32,10 +33,12 @@ function fakeAddon() {
       calls.push({ direction: "previous", term });
       return true;
     },
+    clearDecorations,
   };
   return {
     addon,
     calls,
+    clearDecorations,
   };
 }
 
@@ -139,6 +142,66 @@ describe("createTerminalSearch", () => {
     search.closeButton.click();
     expect(search.element.hidden).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("handles Enter and Escape while a search button has focus", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const fake = fakeAddon();
+    const onClose = vi.fn();
+    const search = createTerminalSearch({
+      host,
+      addon: fake.addon,
+      onClose,
+    });
+    search.open();
+    search.input.value = "term";
+
+    const previous = search.element.querySelector<HTMLButtonElement>(
+      '[aria-label="上一个匹配"]',
+    )!;
+    previous.focus();
+    previous.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    expect(fake.calls).toEqual([{ direction: "next", term: "term" }]);
+
+    search.closeButton.focus();
+    search.closeButton.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        shiftKey: true,
+        bubbles: true,
+      }),
+    );
+    expect(fake.calls).toEqual([
+      { direction: "next", term: "term" },
+      { direction: "previous", term: "term" },
+    ]);
+
+    search.closeButton.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(search.element.hidden).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears search decorations and selection when closing", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const fake = fakeAddon();
+    const clearSelection = vi.fn();
+    const search = createTerminalSearch({
+      host,
+      addon: fake.addon,
+      clearSelection,
+    });
+    search.open();
+
+    search.closeButton.click();
+
+    expect(fake.clearDecorations).toHaveBeenCalledTimes(1);
+    expect(clearSelection).toHaveBeenCalledTimes(1);
   });
 
   it("disposes the panel", () => {

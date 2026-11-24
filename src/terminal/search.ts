@@ -25,6 +25,8 @@ export interface TerminalSearchOptions {
   addon: SearchAddonLike;
   /** Called after the overlay closes (used to restore xterm focus). */
   onClose?: () => void;
+  /** Clears xterm's selection so a later copy cannot copy the last match. */
+  clearSelection?: () => void;
 }
 
 export interface TerminalSearch {
@@ -116,13 +118,18 @@ export function createTerminalSearch(
   function close(): void {
     const wasOpen = !element.hidden;
     element.hidden = true;
+    options.addon.clearDecorations?.();
+    options.clearSelection?.();
     if (wasOpen) {
       options.onClose?.();
     }
   }
 
   input.addEventListener("input", () => run("next"));
-  input.addEventListener("keydown", (event) => {
+
+  // Handle the keyboard on the overlay container, not just the input, so
+  // Enter/Escape keep working while focus is on the prev/next/close buttons.
+  element.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();

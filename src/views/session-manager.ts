@@ -776,9 +776,15 @@ async function confirmDeleteSession(
   }
   try {
     // The deletion confirmation already covers the open terminal; close the
-    // tab without stacking a second "close terminal" dialog. If deleting the
-    // session then fails, the tab may stay closed (documented behaviour).
-    await terminal?.close?.(session.id);
+    // tab without stacking a second "close terminal" dialog. Closing is best
+    // effort: teardown already ran its safe disconnect, so a close error must
+    // not keep the session in the list. If deletion then fails, the tab may
+    // stay closed (documented behaviour).
+    try {
+      await terminal?.close?.(session.id);
+    } catch {
+      // Continue with deletion.
+    }
     await store.deleteSession(session.id);
     showToast("success", "会话已删除", session.name);
   } catch (error) {

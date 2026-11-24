@@ -188,6 +188,8 @@ export class TerminalController {
   private readonly timers = new Map<string, TimerId>();
   /** Tabs currently running close teardown; second clicks are no-ops. */
   private readonly closingTabs = new Set<string>();
+  /** In-flight close per tab, so session deletion can await it. */
+  private readonly closeOperations = new Map<string, Promise<void>>();
   private readonly unsubscribeWorkspace: () => void;
   private lastActiveTabId: string;
   private disposed = false;
@@ -418,57 +420,85 @@ export class TerminalController {
       return;
     }
     this.closingTabs.add(tabId);
+    const operation = this.performCloseTab(tab, options);
+    this.closeOperations.set(tabId, operation);
     try {
-      if (
-        options.confirm !== false &&
-        this.settings().confirmClose &&
-        tab.status === "connected"
-      ) {
-        const confirmed = await this.confirmClose(tab);
-        if (!confirmed) {
-          return;
-        }
-        // The tab may have closed itself while the dialog was open.
-        if (!this.workspaceStore.tabForId(tabId)) {
-          return;
-        }
-      }
-
-      this.clearReconnectTimer(tabId);
-      this.bumpGeneration(tabId);
-      this.generations.delete(tabId);
-      const bridge = this.bridges.get(tabId);
-      this.bridges.delete(tabId);
-      if (bridge) {
-        bridge.disposed = true;
-        bridge.input?.dispose();
-        bridge.input = null;
-        bridge.resize?.dispose();
-        bridge.resize = null;
-        this.views.delete(bridge.view);
-      }
-
-      const terminalId =
-        this.workspaceStore.tabForId(tabId)?.terminalId ?? tab.terminalId;
-      await this.safeDisconnect(terminalId);
-      try {
-        bridge?.view.dispose();
-      } finally {
-        bridge?.host.remove();
-        this.workspaceStore.removeTab(tabId);
-      }
+      await operation;
     } finally {
       this.closingTabs.delete(tabId);
+      if (this.closeOperations.get(tabId) === operation) {
+        this.closeOperations.delete(tabId);
+      }
+    }
+  }
+
+  private async performCloseTab(
+    tab: WorkspaceTab,
+    options: { confirm?: boolean },
+  ): Promise<void> {
+    const tabId = tab.id;
+    if (
+      options.confirm !== false &&
+      this.settings().confirmClose &&
+      tab.status === "connected"
+    ) {
+      const confirmed = await this.confirmClose(tab);
+      if (!confirmed) {
+        return;
+      }
+      // The tab may have closed itself while the dialog was open.
+      if (!this.workspaceStore.tabForId(tabId)) {
+        return;
+      }
+    }
+
+    this.clearReconnectTimer(tabId);
+    this.bumpGeneration(tabId);
+    this.generations.delete(tabId);
+    const bridge = this.bridges.get(tabId);
+    this.bridges.delete(tabId);
+    if (bridge) {
+      bridge.disposed = true;
+      bridge.input?.dispose();
+      bridge.input = null;
+      bridge.resize?.dispose();
+      bridge.resize = null;
+      this.views.delete(bridge.view);
+    }
+
+    const terminalId =
+      this.workspaceStore.tabForId(tabId)?.terminalId ?? tab.terminalId;
+    await this.safeDisconnect(terminalId);
+    try {
+      bridge?.view.dispose();
+    } finally {
+      bridge?.host.remove();
+      this.workspaceStore.removeTab(tabId);
     }
   }
 
   /**
    * Closes the tab belonging to a session without a second close prompt.
    * Used before deleting a session so no orphan tab survives the deletion.
+   *
+   * A user close may already be in flight (for example a confirmation dialog);
+   * await it and retry if it was rejected, instead of silently returning early.
    */
   async closeSession(sessionId: string): Promise<void> {
-    const tab = this.workspaceStore.tabForSession(sessionId);
-    if (tab) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const tab = this.workspaceStore.tabForSession(sessionId);
+      if (!tab) {
+        break;
+      }
+      const inFlight = this.closeOperations.get(tab.id);
+      if (inFlight) {
+        try {
+          await inFlight;
+        } catch {
+          // Teardown already ran safeDisconnect; retry/continue below.
+        }
+        continue;
+      }
       await this.closeTab(tab.id, { confirm: false });
     }
 

@@ -16,6 +16,7 @@ import { toIpcError } from "../ipc/errors";
 import type { ForwardType, ProxyType, Session } from "../ipc/types";
 import { runConnectionTest } from "../lib/connection-flow";
 import { el, icon, showToast } from "../lib/dom";
+import { RequestGeneration } from "../lib/request-generation";
 import { resolveTabNavigation } from "../lib/tab-navigation";
 import {
   createFormDefaults,
@@ -378,6 +379,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
         state.keyPath = selected;
         keyPathInput.value = selected;
         keyField.setError(undefined);
+        invalidateConnectionStatus();
       }
     } catch (error) {
       showToast("warning", "无法选择私钥", toIpcError(error).message);
@@ -1016,7 +1018,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   let isOpen = true;
   let saving = false;
   let testing = false;
-  let testRun = 0;
+  const testGeneration = new RequestGeneration();
   let createdSessionId: string | null = null;
 
   // Resolved after the dialog is removed so it picks up cards re-rendered by
@@ -1049,7 +1051,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     returnFocus,
     onClose: () => {
       isOpen = false;
-      testRun += 1;
+      testGeneration.invalidate();
       // Drop secrets from memory as soon as the editor is gone.
       state.password = "";
       state.passphrase = "";
@@ -1059,6 +1061,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   cancelButton.addEventListener("click", () => dialog.close());
 
   function selectTab(tab: SessionFormTab): void {
+    const changed = state.tab !== tab;
     state.tab = tab;
     for (const [id, panel] of Object.entries(panelIds) as Array<[SessionFormTab, HTMLElement]>) {
       const active = id === tab;
@@ -1069,6 +1072,9 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
       button?.setAttribute("tabindex", active ? "0" : "-1");
     }
     dialog.body.scrollTop = 0;
+    if (changed) {
+      invalidateConnectionStatus();
+    }
   }
 
   function syncAuthPanels(): void {
@@ -1114,6 +1120,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
       state.authType = auth;
       fieldErrors.get("password")?.setError(undefined);
       fieldErrors.get("keyPath")?.setError(undefined);
+      invalidateConnectionStatus();
       syncAuthPanels();
       syncSecretHints();
     });
@@ -1124,6 +1131,18 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     status.hidden = !message;
     status.textContent = message ?? "";
     status.classList.toggle("is-success", Boolean(message) && kind === "success");
+  }
+
+  /**
+   * Called whenever a connection-relevant input or tab changes. It invalidates
+   * any in-flight test so its late result is ignored, and clears a previous
+   * result only when no request is still running.
+   */
+  function invalidateConnectionStatus(): void {
+    testGeneration.invalidate();
+    if (!testing) {
+      setStatus(undefined);
+    }
   }
 
   function clearFieldErrors(): void {
@@ -1166,6 +1185,9 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   function setTesting(busy: boolean): void {
     testing = busy;
     testButton.disabled = busy || saving;
+    saveButton.disabled = busy || saving;
+    testButton.title = busy ? "正在测试连接" : "";
+    saveButton.title = busy ? "正在测试连接，请稍候" : "";
     testButton.replaceChildren(
       icon(busy ? "i-refresh" : "i-activity"),
       busy ? "测试中…" : "测试连接",
@@ -1183,7 +1205,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
       return;
     }
 
-    const currentRun = ++testRun;
+    const currentRun = testGeneration.begin();
     setTesting(true);
     try {
       const result = await runConnectionTest(
@@ -1193,7 +1215,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
           confirmHostKey: (info) => confirmUnknownHostKey(info, saveButton),
         },
       );
-      if (!isOpen || currentRun !== testRun) {
+      if (!isOpen || !testGeneration.accepts(currentRun)) {
         return;
       }
       setStatus(
@@ -1209,12 +1231,15 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
         void appStore.refreshSessions().catch(() => undefined);
       }
     } catch (error) {
-      if (!isOpen || currentRun !== testRun) {
+      if (!isOpen || !testGeneration.accepts(currentRun)) {
         return;
       }
       setStatus(toIpcError(error).message);
     } finally {
-      if (isOpen && currentRun === testRun) {
+      // Always leave the testing state once this request settles. A newer test
+      // cannot have started while `testing` is true, so only stale results are
+      // discarded above.
+      if (isOpen) {
         setTesting(false);
       }
     }
@@ -1274,6 +1299,26 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   saveButton.addEventListener("click", () => {
     void save();
   });
+
+  // Every input that feeds `TestConnectionRequest` invalidates a previous
+  // result. Tab changes and auth switches are handled in their own handlers.
+  for (const control of [
+    hostInput,
+    portInput,
+    userInput,
+    passwordInput,
+    keyPathInput,
+    passphraseInput,
+    proxyHostInput,
+    proxyPortInput,
+    jumpHostInput,
+    timeoutInput,
+  ]) {
+    control.addEventListener("input", invalidateConnectionStatus);
+  }
+  proxyTypeSelect.addEventListener("change", invalidateConnectionStatus);
+  passwordClear.addEventListener("click", invalidateConnectionStatus);
+  passphraseClear.addEventListener("click", invalidateConnectionStatus);
 
   syncAuthPanels();
   syncProxyFields();

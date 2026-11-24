@@ -15,6 +15,7 @@ import { toIpcError } from "../ipc/errors";
 import type { AuthType } from "../ipc/types";
 import { runConnectionTest } from "../lib/connection-flow";
 import { el, icon, showToast } from "../lib/dom";
+import { RequestGeneration } from "../lib/request-generation";
 import {
   isQuickConnectTarget,
   parseQuickConnect,
@@ -75,7 +76,7 @@ export function openQuickConnect(options: OpenQuickConnectOptions = {}): void {
   let authType: AuthType = "password";
   let isOpen = true;
   let testing = false;
-  let runId = 0;
+  const testGeneration = new RequestGeneration();
 
   // ---- Target ----
   const rawInput = textInput("qs-quick-raw", "deploy@10.0.0.5:22");
@@ -180,7 +181,7 @@ export function openQuickConnect(options: OpenQuickConnectOptions = {}): void {
     returnFocus: options.returnFocus,
     onClose: () => {
       isOpen = false;
-      runId += 1;
+      testGeneration.invalidate();
       // Drop typed secrets as soon as the dialog is gone.
       passwordSecret.input.value = "";
       passphraseSecret.input.value = "";
@@ -193,6 +194,16 @@ export function openQuickConnect(options: OpenQuickConnectOptions = {}): void {
     status.textContent = message ?? "";
     status.classList.toggle("is-error", Boolean(message) && kind === "error");
     status.classList.toggle("is-success", Boolean(message) && kind === "success");
+  }
+
+  /**
+   * Invalidates any in-flight test and drops a visible result. Inputs remain
+   * editable during a test, so a result for the previous configuration must
+   * never be shown after the user changes it.
+   */
+  function invalidateResult(): void {
+    testGeneration.invalidate();
+    setStatus(undefined, "error");
   }
 
   function setTesting(busy: boolean): void {
@@ -288,14 +299,14 @@ export function openQuickConnect(options: OpenQuickConnectOptions = {}): void {
     }
 
     const input = currentInput(target);
-    const currentRun = ++runId;
+    const currentRun = testGeneration.begin();
     setTesting(true);
     try {
       const result = await runConnectionTest(toQuickConnectRequest(input), {
         test: (request) => api.testConnection(request),
         confirmHostKey: (info) => confirmUnknownHostKey(info, saveButton),
       });
-      if (!isOpen || currentRun !== runId) {
+      if (!isOpen || !testGeneration.accepts(currentRun)) {
         return;
       }
       setStatus(
@@ -308,12 +319,14 @@ export function openQuickConnect(options: OpenQuickConnectOptions = {}): void {
         "终端将在后续版本提供",
       );
     } catch (error) {
-      if (!isOpen || currentRun !== runId) {
+      if (!isOpen || !testGeneration.accepts(currentRun)) {
         return;
       }
       setStatus(toIpcError(error).message, "error");
     } finally {
-      if (isOpen && currentRun === runId) {
+      // Re-enable the actions when this request settles; a stale result was
+      // already discarded by the generation check above.
+      if (isOpen) {
         setTesting(false);
       }
     }
@@ -356,29 +369,24 @@ export function openQuickConnect(options: OpenQuickConnectOptions = {}): void {
 
   rawInput.addEventListener("input", () => {
     syncParsedTarget();
-    if (!testing) {
-      setStatus(undefined, "error");
-    }
+    invalidateResult();
   });
   passwordSecret.input.addEventListener("input", () => {
     passwordField.setError(undefined);
-    if (!testing) {
-      setStatus(undefined, "error");
-    }
+    invalidateResult();
   });
   keyPathInput.addEventListener("input", () => {
     keyField.setError(undefined);
-    if (!testing) {
-      setStatus(undefined, "error");
-    }
+    invalidateResult();
   });
+  passphraseSecret.input.addEventListener("input", invalidateResult);
 
   for (const button of authToggle.querySelectorAll<HTMLButtonElement>("button")) {
     button.addEventListener("click", () => {
       authType = button.dataset.auth === "key" ? "key" : "password";
       passwordField.setError(undefined);
       keyField.setError(undefined);
-      setStatus(undefined, "error");
+      invalidateResult();
       syncAuthPanels();
     });
   }
@@ -393,6 +401,7 @@ export function openQuickConnect(options: OpenQuickConnectOptions = {}): void {
       if (typeof selected === "string" && selected !== "") {
         keyPathInput.value = selected;
         keyField.setError(undefined);
+        invalidateResult();
       }
     } catch (error) {
       setStatus(toIpcError(error).message, "error");

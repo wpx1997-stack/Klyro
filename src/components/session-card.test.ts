@@ -84,6 +84,21 @@ describe("session card terminal entry", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it("shows the note instead of the auth method", () => {
+    const current = session({
+      authType: "password",
+      note: "生产环境，勿重启",
+    });
+    const card = createSessionCard(current, { onOpen: () => {} });
+    const row = createSessionRow(current, { onOpen: () => {} });
+
+    for (const element of [card, row]) {
+      expect(element.textContent).toContain("生产环境，勿重启");
+      expect(element.textContent).not.toContain("密码");
+      expect(element.querySelector('[title="生产环境，勿重启"]')).not.toBeNull();
+    }
+  });
+
   it("offers 打开终端 at the top of the more menu", () => {
     const onOpen = vi.fn();
     const card = createSessionCard(session(), {

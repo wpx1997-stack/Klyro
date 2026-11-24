@@ -343,6 +343,30 @@
     color: var(--qs-color-text-faint);
     white-space: nowrap;
   }
+  .qs-session-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 9.5px;
+    color: var(--qs-color-text-muted);
+  }
+  .qs-session-note .qs-icon {
+    width: 11px;
+    height: 11px;
+    flex: none;
+    color: var(--qs-color-text-faint);
+  }
+  .qs-session-note__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qs-session-row .qs-session-note {
+    max-width: 220px;
+  }
   .qs-session-card__connecting,
   .qs-session-row__connecting {
     display: inline-flex;

@@ -67,18 +67,21 @@ export function formatRecentTime(iso: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-const AUTH_LABELS: Record<string, { icon: string; label: string }> = {
-  password: { icon: "i-lock", label: "密码" },
-  key: { icon: "i-key", label: "密钥" },
-};
-
 function endpoint(session: Session): string {
   return `${session.user}@${session.host}:${session.port}`;
 }
 
-function authBadge(session: Session): HTMLElement {
-  const auth = AUTH_LABELS[session.authType] ?? AUTH_LABELS.password;
-  return el("span", "qs-badge", [icon(auth.icon), auth.label]);
+function noteBadge(session: Session): HTMLElement | null {
+  const note = session.note?.trim();
+  if (!note) {
+    return null;
+  }
+  const badge = el("span", "qs-session-note", [
+    icon("i-file-text", "qs-icon"),
+    el("span", "qs-session-note__text", [note]),
+  ]);
+  badge.title = note;
+  return badge;
 }
 
 function tagChips(tags: string[]): HTMLElement {
@@ -368,7 +371,11 @@ export function createSessionCard(
   ]);
 
   const connecting = actions.isSessionConnecting?.(session.id) === true;
-  const metaChildren: Node[] = [authBadge(session), tagChips(session.tags)];
+  const note = noteBadge(session);
+  const metaChildren: Node[] = [
+    ...(note ? [note] : []),
+    tagChips(session.tags),
+  ];
   if (connecting) {
     metaChildren.push(
       el("span", "qs-session-card__connecting", [icon("i-refresh", "qs-icon"), "连接中…"]),
@@ -401,6 +408,7 @@ export function createSessionRow(
   row.dataset.sessionId = session.id;
   const more = moreButton();
   const connecting = actions.isSessionConnecting?.(session.id) === true;
+  const note = noteBadge(session);
   if (connecting) {
     row.classList.add("is-connecting");
     row.setAttribute("aria-busy", "true");
@@ -410,7 +418,7 @@ export function createSessionRow(
     el("div", "qs-session-row__icon", [icon("i-server")]),
     el("span", "qs-session-row__name", [session.name]),
     el("span", "qs-session-row__host", [endpoint(session)]),
-    authBadge(session),
+    ...(note ? [note] : []),
     tagChips(session.tags),
     ...(connecting
       ? [

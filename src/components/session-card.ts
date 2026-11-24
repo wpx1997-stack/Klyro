@@ -2,10 +2,10 @@
  * Session card (grid) and session row (list) components.
  *
  * Double-clicking a card/row or pressing Enter (while it is focused) opens the
- * editor. The more menu exposes edit / duplicate / favorite / move / delete.
+ * editor. The primary button opens a real terminal (or switches to its tab)
+ * and the more menu exposes open / edit / duplicate / favorite / move / delete.
  * Cards are HTML5 drag sources and drop targets: dropping a session onto a card
- * moves it into that card's folder. The test-connection button delegates to the
- * caller and shows a local busy state while the real test runs.
+ * moves it into that card's folder.
  */
 
 import { el, icon } from "../lib/dom";
@@ -94,6 +94,10 @@ function favoriteStar(favorite: boolean): HTMLElement {
 }
 
 export interface SessionCardActions {
+  /** Opens a terminal (or focuses its existing tab). */
+  onOpen?: (session: Session, trigger?: HTMLElement) => void;
+  /** Drives the primary button label: 打开终端 vs 切换. */
+  isSessionOpen?: (sessionId: string) => boolean;
   /**
    * Opens the editor. The second argument is the card/row that triggered the
    * action, captured before any menu is removed so focus can be restored.
@@ -104,55 +108,43 @@ export interface SessionCardActions {
   /** Opens the caller-owned folder picker anchored to the more button. */
   onRequestMove?: (session: Session, anchor: HTMLElement) => void;
   onDelete?: (session: Session) => void;
-  /** Runs the real connection test; the card shows a busy state meanwhile. */
-  onTest?: (session: Session) => Promise<void> | void;
   /** Moves a session dropped on this card into the card's folder. */
   onMoveToFolder?: (sessionId: string, folderId: string | null) => void;
 }
 
-/**
- * Wires the test-connection button. The busy label is local to the button and
- * is restored only if the button is still mounted (a store refresh may replace
- * the whole card after a successful test).
- */
-function attachTestAction(
+function openLabel(session: Session, actions: SessionCardActions): string {
+  return actions.isSessionOpen?.(session.id) ? "切换" : "打开终端";
+}
+
+/** Wires the primary open-terminal button. */
+function attachOpenAction(
   button: HTMLButtonElement,
   session: Session,
   actions: SessionCardActions,
+  root: HTMLElement,
 ): void {
-  const onTest = actions.onTest;
-  if (!onTest) {
+  if (!actions.onOpen) {
     button.disabled = true;
     return;
   }
-  const hasLabel = button.childNodes.length > 1;
-  button.addEventListener("click", async (event) => {
+  button.addEventListener("click", (event) => {
     event.stopPropagation();
-    if (button.disabled) {
-      return;
-    }
-    button.disabled = true;
-    button.replaceChildren(icon("i-refresh"), ...(hasLabel ? ["测试中…"] : []));
-    if (!hasLabel) {
-      button.setAttribute("aria-label", "测试中…");
-    }
-    try {
-      await onTest(session);
-    } catch {
-      // The caller surfaces failures; the button must still become reusable.
-    } finally {
-      if (button.isConnected) {
-        button.disabled = false;
-        button.replaceChildren(icon("i-zap"), ...(hasLabel ? ["测试连接"] : []));
-        if (!hasLabel) {
-          button.setAttribute("aria-label", "测试连接");
-        }
-      }
-    }
+    actions.onOpen?.(session, root);
   });
 }
 
 function hasMenuActions(actions: SessionCardActions): boolean {
+  return Boolean(
+    actions.onOpen ||
+      actions.onEdit ||
+      actions.onDuplicate ||
+      actions.onToggleFavorite ||
+      actions.onRequestMove ||
+      actions.onDelete,
+  );
+}
+
+function hasSecondaryMenuActions(actions: SessionCardActions): boolean {
   return Boolean(
     actions.onEdit ||
       actions.onDuplicate ||
@@ -169,6 +161,16 @@ function menuEntries(
   moreButton: HTMLButtonElement,
 ): MenuEntry[] {
   const entries: MenuEntry[] = [];
+  if (actions.onOpen) {
+    entries.push({
+      label: openLabel(session, actions),
+      iconId: "i-terminal",
+      onSelect: () => actions.onOpen?.(session, root),
+    });
+    if (hasSecondaryMenuActions(actions)) {
+      entries.push({ separator: true });
+    }
+  }
   if (actions.onEdit) {
     entries.push({
       label: "编辑",
@@ -381,11 +383,14 @@ export function createSessionCard(
     el("span", "qs-session-card__time", [formatRecentTime(session.lastConnectedAt)]),
   ]);
 
-  const test = el("button", "qs-btn qs-btn-secondary qs-btn-sm", [icon("i-zap"), "测试连接"]);
-  test.type = "button";
-  attachTestAction(test, session, actions);
+  const open = el("button", "qs-btn qs-btn-primary qs-btn-sm", [
+    icon("i-play"),
+    openLabel(session, actions),
+  ]);
+  open.type = "button";
+  attachOpenAction(open, session, actions, card);
 
-  card.append(header, meta, el("div", "qs-session-card__footer", [test]));
+  card.append(header, meta, el("div", "qs-session-card__footer", [open]));
   attachDragInteractions(card, session, actions);
   attachInteractions(card, session, actions, more);
   return card;
@@ -400,10 +405,12 @@ export function createSessionRow(
   row.dataset.color = tintColor(session.color);
   row.dataset.sessionId = session.id;
   const more = moreButton();
-  const test = el("button", "qs-icon-btn sm", [icon("i-zap")]);
-  test.type = "button";
-  test.setAttribute("aria-label", "测试连接");
-  attachTestAction(test, session, actions);
+  const open = el("button", "qs-btn qs-btn-primary qs-btn-sm", [
+    icon("i-play"),
+    openLabel(session, actions),
+  ]);
+  open.type = "button";
+  attachOpenAction(open, session, actions, row);
 
   row.append(
     el("div", "qs-session-row__icon", [icon("i-server")]),
@@ -413,7 +420,7 @@ export function createSessionRow(
     tagChips(session.tags),
     el("span", "qs-session-row__time", [formatRecentTime(session.lastConnectedAt)]),
     favoriteStar(session.favorite),
-    test,
+    open,
     more,
   );
   attachDragInteractions(row, session, actions);

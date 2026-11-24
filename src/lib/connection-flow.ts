@@ -41,7 +41,7 @@ function validPort(value: unknown): number | null {
  */
 export function hostKeyInfoFromError(
   error: IpcError,
-  request: TestConnectionRequest,
+  request: { host: string; port: number },
 ): HostKeyInfo | null {
   const details = error.details;
   if (typeof details !== "object" || details === null) {

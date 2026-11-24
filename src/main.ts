@@ -1,7 +1,10 @@
 import { renderBootError, renderShell } from "./app";
+import { api } from "./ipc/commands";
 import { toIpcError } from "./ipc/errors";
 import { applyAppearance, watchSystemTheme, type AppearanceSettings } from "./lib/theme";
 import { AppStore } from "./store/app-store";
+import { TerminalController } from "./terminal/terminal-session";
+import { createTerminalView } from "./terminal/xterm-view";
 import { WorkspaceStore } from "./workspace/store";
 import { createWorkspaceView } from "./workspace/workspace";
 import { renderSessionManager } from "./views/session-manager";
@@ -40,13 +43,28 @@ async function boot(): Promise<void> {
     );
 
     const workspaceStore = new WorkspaceStore();
-    renderShell(
-      root,
-      renderSessionManager(store),
-      createWorkspaceView(workspaceStore, store),
-      store,
+    let controller: TerminalController | null = null;
+    const workspaceView = createWorkspaceView(workspaceStore, store, {
+      onCloseTab: (tabId) => {
+        void controller?.closeTab(tabId);
+      },
+    });
+
+    controller = new TerminalController({
+      api,
       workspaceStore,
-    );
+      workspaceView,
+      getSettings: () => store.snapshot().settings,
+      createView: createTerminalView,
+    });
+
+    const home = renderSessionManager(store, {
+      open: (session) => controller!.openSession(session),
+      isOpen: (sessionId) => controller!.isSessionOpen(sessionId),
+      subscribe: (listener) => workspaceStore.subscribe(listener),
+    });
+
+    renderShell(root, home, workspaceView, store, workspaceStore);
   } catch (error) {
     renderBootError(root, toIpcError(error).message);
   }

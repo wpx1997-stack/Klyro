@@ -147,6 +147,42 @@ export interface TestConnectionResult {
   port: number;
 }
 
+/** Reason reported by the backend when a PTY session ends (design §7.5). */
+export type TerminalCloseCause = "user" | "remote_exit" | "network" | "unknown";
+
+/**
+ * Events streamed on `connect_session`'s JSON channel. `error` is reserved for
+ * later milestones; M2 reports terminal failures as `closed`.
+ */
+export type TerminalEvent =
+  | { type: "connected"; payload: { cols: number; rows: number } }
+  | {
+      type: "closed";
+      payload: {
+        cause: TerminalCloseCause;
+        exitStatus?: number;
+        reason?: string;
+      };
+    }
+  | { type: "error"; payload: { message: string } };
+
+/** Request passed to `connect_session`; never carries secrets. */
+export interface ConnectSessionRequest {
+  sessionId: string;
+  cols: number;
+  rows: number;
+  trustNewHost: boolean;
+}
+
+/** Result of a successful `connect_session` (camelCase serde output). */
+export interface ConnectSessionResult {
+  terminalId: string;
+  sessionId: string;
+  title: string;
+  cols: number;
+  rows: number;
+}
+
 /** `details` payload attached to an `unknown_host_key` error. */
 export interface UnknownHostKeyDetails {
   host: string;

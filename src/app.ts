@@ -19,7 +19,7 @@ import type { WorkspaceView } from "./workspace/workspace";
 function buildTopbar(store: AppStore): HTMLElement {
   const brand = el("div", "qs-brand", [
     el("div", "qs-brand-mark", ["Q"]),
-    el("div", "qs-brand-name", ["QuickShell", el("span", "qs-brand-badge", ["M1"])]),
+    el("div", "qs-brand-name", ["QuickShell", el("span", "qs-brand-badge", ["M2"])]),
   ]);
 
   const commandTrigger = el("button", "qs-command-trigger", [

@@ -87,6 +87,10 @@ function makeApi(overrides: Partial<AppApi> = {}): AppApi {
     updateSettings: vi.fn(),
     getAppInfo: vi.fn(),
     testConnection: vi.fn(),
+    connectSession: vi.fn(),
+    terminalWrite: vi.fn(),
+    terminalResize: vi.fn(),
+    disconnectTerminal: vi.fn(),
     ...overrides,
   };
 }

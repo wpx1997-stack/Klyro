@@ -4,14 +4,17 @@
  * handler names registered in `src-tauri/src/lib.rs`.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { toIpcError } from "./errors";
 import type {
   AppInfo,
   AppSettings,
+  ConnectSessionRequest,
+  ConnectSessionResult,
   Folder,
   Session,
   SessionForm,
+  TerminalEvent,
   TestConnectionRequest,
   TestConnectionResult,
 } from "./types";
@@ -38,6 +41,20 @@ export interface AppApi {
   updateSettings(settings: AppSettings): Promise<AppSettings>;
   getAppInfo(): Promise<AppInfo>;
   testConnection(request: TestConnectionRequest): Promise<TestConnectionResult>;
+  /**
+   * Opens a real PTY. Both channels must exist before invoking so the first
+   * output batch is buffered by xterm instead of being dropped (design §7.2).
+   */
+  connectSession(
+    request: ConnectSessionRequest,
+    onData: (data: ArrayBuffer) => void,
+    onEvent: (event: TerminalEvent) => void,
+  ): Promise<ConnectSessionResult>;
+  /** Sends raw input bytes; the backend expects `Vec<u8>` as a number array. */
+  terminalWrite(terminalId: string, data: number[]): Promise<void>;
+  terminalResize(terminalId: string, cols: number, rows: number): Promise<void>;
+  /** Idempotent; missing terminal ids are ignored by the backend. */
+  disconnectTerminal(terminalId: string): Promise<void>;
 }
 
 export const api: AppApi = {
@@ -54,4 +71,24 @@ export const api: AppApi = {
   updateSettings: (settings) => call<AppSettings>("update_settings", { settings }),
   getAppInfo: () => call<AppInfo>("get_app_info"),
   testConnection: (request) => call<TestConnectionResult>("test_connection", { request }),
+  connectSession: (request, onData, onEvent) => {
+    // `onData` carries `InvokeResponseBody::Raw`, exposed as an ArrayBuffer.
+    // Never switch this to `Channel<Vec<u8>>`: JSON number arrays are far too
+    // expensive for terminal throughput (design §2.3 / §7.3).
+    const dataChannel = new Channel<ArrayBuffer>();
+    dataChannel.onmessage = onData;
+    const eventChannel = new Channel<TerminalEvent>();
+    eventChannel.onmessage = onEvent;
+    return call<ConnectSessionResult>("connect_session", {
+      request,
+      onData: dataChannel,
+      onEvent: eventChannel,
+    });
+  },
+  terminalWrite: (terminalId, data) =>
+    call<void>("terminal_write", { terminalId, data }),
+  terminalResize: (terminalId, cols, rows) =>
+    call<void>("terminal_resize", { terminalId, cols, rows }),
+  disconnectTerminal: (terminalId) =>
+    call<void>("disconnect_terminal", { terminalId }),
 };

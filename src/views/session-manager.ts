@@ -19,15 +19,12 @@ import {
   readDraggedSessionId,
   type SessionCardActions,
 } from "../components/session-card";
-import { api } from "../ipc/commands";
 import { toIpcError, type IpcError } from "../ipc/errors";
 import type { Folder, Session } from "../ipc/types";
-import { runConnectionTest, testRequestFromSession } from "../lib/connection-flow";
 import { el, icon, showToast } from "../lib/dom";
 import { favoriteSessions, folderCounts, recentSessions, visibleSessions } from "../lib/selectors";
 import { applyAppearance } from "../lib/theme";
 import type { AppState, AppStore, ViewMode } from "../store/app-store";
-import { confirmUnknownHostKey } from "./host-key-dialog";
 import { openQuickConnect } from "./quick-connect";
 import { bindSessionEditorStore, openSessionEditor } from "./session-editor";
 
@@ -36,8 +33,19 @@ const FILTER_RECENT = "recent";
 const FILTER_FAVORITES = "favorites";
 const FILTER_UNGROUPED = "ungrouped";
 
+/** Terminal entry points exposed to the session cards by the app shell. */
+export interface SessionTerminalActions {
+  open(session: Session): void | Promise<void>;
+  isOpen(sessionId: string): boolean;
+  /** Fires when tabs open/close so the primary button says 切换. */
+  subscribe?(listener: () => void): () => void;
+}
+
 /** Renders the `.qs-home` shell (sidebar + main) wired to the store. */
-export function renderSessionManager(store: AppStore): HTMLElement {
+export function renderSessionManager(
+  store: AppStore,
+  terminal?: SessionTerminalActions,
+): HTMLElement {
   bindSessionEditorStore(store);
   const home = el("div", "qs-home");
 
@@ -106,17 +114,34 @@ export function renderSessionManager(store: AppStore): HTMLElement {
   home.append(sidebar, main);
 
   const cardActions: SessionCardActions = {
+    onOpen: terminal ? (session) => void terminal.open(session) : undefined,
+    isSessionOpen: terminal ? (sessionId) => terminal.isOpen(sessionId) : undefined,
     onEdit: openEdit,
     onDuplicate: (session) => void duplicateSession(store, session),
     onToggleFavorite: (session) => void toggleFavorite(store, session),
     onRequestMove: (session, anchor) => openMoveMenu(store, session, anchor),
     onDelete: (session) => void confirmDeleteSession(store, session),
-    onTest: (session) => testSession(store, session),
     onMoveToFolder: (sessionId, folderId) => void moveToFolder(store, sessionId, folderId),
   };
 
+  let openTabsKey = "";
+
+  /** Session ids with an open terminal tab; drives the 切换 label. */
+  function openTabsKeyFor(): string {
+    if (!terminal) {
+      return "";
+    }
+    return store
+      .snapshot()
+      .sessions.filter((session) => terminal.isOpen(session.id))
+      .map((session) => session.id)
+      .sort()
+      .join("\u0000");
+  }
+
   function update(): void {
     const state = store.snapshot();
+    openTabsKey = openTabsKeyFor();
     renderSidebar(sidebarScroll, state, store);
     updateSubtitle(subtitle, state);
     updateWarning(warning, state);
@@ -125,6 +150,13 @@ export function renderSessionManager(store: AppStore): HTMLElement {
   }
 
   update();
+  // Terminal tab changes do not touch the app store; re-render cards only when
+  // the set of open sessions actually changes (not on every status/size tick).
+  terminal?.subscribe?.(() => {
+    if (openTabsKeyFor() !== openTabsKey) {
+      update();
+    }
+  });
   store.subscribe(update);
 
   return home;
@@ -704,33 +736,6 @@ async function moveToFolder(
     showToast("success", "会话已移动", folder ? folder.name : "未分组");
   } catch (error) {
     showToast("error", "移动会话失败", toIpcError(error).message);
-  }
-}
-
-/**
- * Runs a real connection test for a saved session. Stored credentials are read
- * by the backend via `sessionId`; only the fingerprint confirmation is local.
- */
-async function testSession(store: AppStore, session: Session): Promise<void> {
-  try {
-    const result = await runConnectionTest(testRequestFromSession(session), {
-      test: (request) => api.testConnection(request),
-      // The card's own test button is disabled while testing; return focus to
-      // the card root (resolved after any store re-render) instead.
-      confirmHostKey: (info) =>
-        confirmUnknownHostKey(info, () =>
-          document.querySelector<HTMLElement>(`[data-session-id="${session.id}"]`),
-        ),
-    });
-    showToast(
-      "success",
-      `测试连接成功（${result.latencyMs} ms）`,
-      "终端将在后续版本提供",
-    );
-    // The backend updated last_connected_at; refresh cards without a spinner.
-    await store.refreshSessions().catch(() => undefined);
-  } catch (error) {
-    showToast("error", "测试连接失败", toIpcError(error).message);
   }
 }
 

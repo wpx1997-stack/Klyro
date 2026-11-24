@@ -1,0 +1,530 @@
+import { describe, expect, it, vi } from "vitest";
+import type {
+  ConnectSessionRequest,
+  ConnectSessionResult,
+  Session,
+  TerminalEvent,
+} from "../ipc/types";
+import { IpcError } from "../ipc/errors";
+import { DEFAULT_SETTINGS } from "../lib/settings-draft";
+import { WorkspaceStore } from "../workspace/store";
+import {
+  TerminalController,
+  statusForCloseCause,
+  type TerminalControllerOptions,
+  type TerminalViewLike,
+} from "./terminal-session";
+
+function session(overrides: Partial<Session> = {}): Session {
+  return {
+    id: "s1",
+    name: "生产服务器",
+    folderId: null,
+    host: "10.0.0.8",
+    port: 22,
+    user: "deploy",
+    authType: "password",
+    keyPath: null,
+    proxyType: "none",
+    proxyHost: null,
+    proxyPort: null,
+    jumpHost: null,
+    keepalive: 30,
+    timeout: 10,
+    autoReconnect: false,
+    defaultPath: null,
+    startCommand: null,
+    logEnabled: false,
+    tags: [],
+    note: null,
+    color: "blue",
+    favorite: false,
+    lastConnectedAt: null,
+    createdAt: "2026-11-24T00:00:00Z",
+    updatedAt: "2026-11-24T00:00:00Z",
+    forwards: [],
+    credentialState: "present",
+    ...overrides,
+  };
+}
+
+function result(
+  terminalId: string,
+  overrides: Partial<ConnectSessionResult> = {},
+): ConnectSessionResult {
+  return {
+    terminalId,
+    sessionId: "s1",
+    title: "生产服务器",
+    cols: 100,
+    rows: 30,
+    ...overrides,
+  };
+}
+
+function buffer(text: string): ArrayBuffer {
+  const bytes = new TextEncoder().encode(text);
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+interface PendingConnect {
+  request: ConnectSessionRequest;
+  onData: (data: ArrayBuffer) => void;
+  onEvent: (event: TerminalEvent) => void;
+  resolve: (value: ConnectSessionResult) => void;
+  reject: (error: unknown) => void;
+}
+
+function createApi() {
+  const calls: PendingConnect[] = [];
+  const connectSession = (
+    request: ConnectSessionRequest,
+    onData: (data: ArrayBuffer) => void,
+    onEvent: (event: TerminalEvent) => void,
+  ): Promise<ConnectSessionResult> =>
+    new Promise<ConnectSessionResult>((resolve, reject) => {
+      calls.push({ request, onData, onEvent, resolve, reject });
+    });
+
+  return {
+    calls,
+    api: {
+      connectSession,
+      terminalWrite: vi.fn(async () => undefined),
+      terminalResize: vi.fn(async () => undefined),
+      disconnectTerminal: vi.fn(async () => undefined),
+    },
+  };
+}
+
+function createFakeView() {
+  let listener: ((data: string) => void) | null = null;
+  let disposed = false;
+  let fits = 0;
+  const writes: string[] = [];
+  const terminal = {
+    cols: 100,
+    rows: 30,
+    onData(next: (data: string) => void) {
+      listener = next;
+      return {
+        dispose() {
+          if (listener === next) {
+            listener = null;
+          }
+        },
+      };
+    },
+    focus() {},
+  };
+  const view: TerminalViewLike = {
+    terminal,
+    write(data: ArrayBuffer) {
+      writes.push(new TextDecoder().decode(new Uint8Array(data)));
+    },
+    fit() {
+      fits += 1;
+      terminal.cols = 120;
+      terminal.rows = 32;
+    },
+    focus() {},
+    dispose() {
+      disposed = true;
+    },
+  };
+  return {
+    view,
+    writes,
+    terminal,
+    emitInput: (data: string) => listener?.(data),
+    get disposed() {
+      return disposed;
+    },
+    get fits() {
+      return fits;
+    },
+  };
+}
+
+type Scheduled = { callback: () => void; delayMs: number; id: number };
+
+function setup(overrides: Partial<TerminalControllerOptions> = {}) {
+  const workspaceStore = new WorkspaceStore();
+  const pane = document.createElement("div");
+  const api = createApi();
+  const views: Array<ReturnType<typeof createFakeView>> = [];
+  const scheduled: Scheduled[] = [];
+  const cancelled: number[] = [];
+
+  const controller = new TerminalController({
+    api: api.api,
+    workspaceStore,
+    workspaceView: { paneFor: () => pane },
+    getSettings: () => DEFAULT_SETTINGS,
+    createView: () => {
+      const fake = createFakeView();
+      views.push(fake);
+      return fake.view;
+    },
+    confirmClose: async () => true,
+    confirmHostKey: async () => true,
+    notify: () => {},
+    schedule: (callback, delayMs) => {
+      const id = scheduled.length + 1;
+      scheduled.push({ callback, delayMs, id });
+      return id;
+    },
+    cancel: (id) => {
+      cancelled.push(id);
+    },
+    ...overrides,
+  });
+
+  return {
+    controller,
+    workspaceStore,
+    api,
+    pane,
+    views,
+    scheduled,
+    cancelled,
+  };
+}
+
+async function flush(times = 6): Promise<void> {
+  for (let index = 0; index < times; index += 1) {
+    await Promise.resolve();
+  }
+}
+
+describe("statusForCloseCause", () => {
+  it("maps exit and disconnect causes", () => {
+    expect(statusForCloseCause("remote_exit")).toBe("exited");
+    expect(statusForCloseCause("network")).toBe("disconnected");
+    expect(statusForCloseCause("unknown")).toBe("disconnected");
+    expect(statusForCloseCause("user")).toBe("disconnected");
+  });
+});
+
+describe("TerminalController.openSession", () => {
+  it("creates the view and channels before invoking and buffers early data", async () => {
+    const { controller, workspaceStore, api, views } = setup();
+    const current = session({ defaultPath: "/srv/app", startCommand: "tmux" });
+
+    const opening = controller.openSession(current);
+
+    expect(views).toHaveLength(1);
+    expect(api.calls).toHaveLength(1);
+    expect(api.calls[0].request).toEqual({
+      sessionId: "s1",
+      cols: 100,
+      rows: 30,
+      trustNewHost: false,
+    });
+
+    // First output arrives before the command resolves.
+    api.calls[0].onData(buffer("welcome"));
+    expect(views[0].writes).toEqual(["welcome"]);
+    expect(api.api.terminalWrite).not.toHaveBeenCalled();
+
+    api.calls[0].resolve(result("term-1", { cols: 120, rows: 32 }));
+    await opening;
+
+    expect(workspaceStore.tabForSession("s1")).toMatchObject({
+      terminalId: "term-1",
+      status: "connected",
+      cols: 120,
+      rows: 32,
+      autoReconnect: false,
+    });
+    expect(api.api.terminalWrite.mock.calls).toEqual([
+      ["term-1", Array.from(new TextEncoder().encode("cd -- '/srv/app'\r"))],
+      ["term-1", Array.from(new TextEncoder().encode("tmux\r"))],
+    ]);
+    expect(api.api.terminalResize).toHaveBeenCalledWith("term-1", 120, 32);
+  });
+
+  it("does not overwrite the fitted size with a late connected event", async () => {
+    const { controller, workspaceStore, api } = setup();
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1", { cols: 100, rows: 30 }));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+    expect(workspaceStore.tabForId(tabId)).toMatchObject({
+      cols: 120,
+      rows: 32,
+    });
+
+    api.calls[0].onEvent({
+      type: "connected",
+      payload: { cols: 100, rows: 30 },
+    });
+
+    expect(workspaceStore.tabForId(tabId)).toMatchObject({
+      cols: 120,
+      rows: 32,
+    });
+  });
+
+  it("sends startup commands after the first output only once", async () => {    const { controller, api } = setup();
+    const current = session({ defaultPath: "/srv/app", startCommand: "tmux" });
+
+    const opening = controller.openSession(current);
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+
+    expect(api.api.terminalWrite).not.toHaveBeenCalled();
+
+    api.calls[0].onData(buffer("$ "));
+    expect(api.api.terminalWrite).toHaveBeenCalledTimes(2);
+
+    api.calls[0].onData(buffer("more output"));
+    expect(api.api.terminalWrite).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not mark a tab connected when the terminal closes before resolve", async () => {
+    const { controller, workspaceStore, api, views } = setup();
+
+    const opening = controller.openSession(session());
+    api.calls[0].onEvent({
+      type: "closed",
+      payload: { cause: "remote_exit", exitStatus: 0 },
+    });
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+
+    const tab = workspaceStore.tabForSession("s1");
+    expect(tab?.status).toBe("exited");
+    expect(tab?.terminalId).toBeNull();
+    expect(api.api.terminalWrite).not.toHaveBeenCalled();
+    expect(views[0].disposed).toBe(false);
+  });
+
+  it("confirms an unknown host key and retries with trustNewHost", async () => {
+    const confirmHostKey = vi.fn(async () => true);
+    const { controller, workspaceStore, api } = setup({ confirmHostKey });
+
+    const opening = controller.openSession(session());
+    api.calls[0].reject(
+      new IpcError("unknown_host_key", "未知主机", {
+        host: "10.0.0.8",
+        port: 22,
+        fingerprint: "SHA256:abc",
+      }),
+    );
+    await flush();
+
+    expect(confirmHostKey).toHaveBeenCalledWith({
+      host: "10.0.0.8",
+      port: 22,
+      fingerprint: "SHA256:abc",
+    });
+    expect(api.calls).toHaveLength(2);
+    expect(api.calls[1].request.trustNewHost).toBe(true);
+
+    api.calls[1].resolve(result("term-2"));
+    await opening;
+
+    expect(workspaceStore.tabForSession("s1")?.terminalId).toBe("term-2");
+  });
+
+  it("leaves no tab when unknown-host trust is rejected", async () => {
+    const { controller, workspaceStore, api, views } = setup({
+      confirmHostKey: async () => false,
+    });
+
+    const opening = controller.openSession(session());
+    api.calls[0].reject(
+      new IpcError("unknown_host_key", "未知主机", {
+        host: "10.0.0.8",
+        port: 22,
+        fingerprint: "SHA256:abc",
+      }),
+    );
+    await opening;
+
+    expect(workspaceStore.snapshot().tabs).toHaveLength(0);
+    expect(workspaceStore.snapshot().connectingSessions.size).toBe(0);
+    expect(views[0].disposed).toBe(true);
+    expect(api.calls).toHaveLength(1);
+  });
+});
+
+describe("TerminalController input and tabs", () => {
+  it("forwards typed input for a connected tab", async () => {
+    const { controller, api, views } = setup();
+    const opening = controller.openSession(session());
+    api.calls[0].onData(buffer("$ "));
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    api.api.terminalWrite.mockClear();
+
+    views[0].emitInput("id\r");
+
+    expect(api.api.terminalWrite).toHaveBeenCalledWith(
+      "term-1",
+      Array.from(new TextEncoder().encode("id\r")),
+    );
+  });
+
+  it("ignores input while the tab is not connected", async () => {
+    const { controller, workspaceStore, api, views } = setup();
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+    api.api.terminalWrite.mockClear();
+
+    const reconnecting = controller.reconnect(tabId);
+    await flush();
+    views[0].emitInput("ignored while reconnecting");
+    expect(api.api.terminalWrite).not.toHaveBeenCalled();
+
+    api.calls[1].resolve(result("term-2"));
+    await reconnecting;
+    views[0].emitInput("id\r");
+    expect(api.api.terminalWrite).toHaveBeenCalledWith(
+      "term-2",
+      Array.from(new TextEncoder().encode("id\r")),
+    );
+  });
+
+  it("disconnects, disposes and removes a tab after confirmation", async () => {
+    const confirmClose = vi.fn(async () => true);
+    const { controller, workspaceStore, api, pane, views } = setup({
+      confirmClose,
+    });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+    expect(pane.querySelector(".qs-terminal-host")).not.toBeNull();
+
+    await controller.closeTab(tabId);
+
+    expect(confirmClose).toHaveBeenCalledTimes(1);
+    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-1");
+    expect(views[0].disposed).toBe(true);
+    expect(workspaceStore.tabForId(tabId)).toBeUndefined();
+    expect(pane.querySelector(".qs-terminal-host")).toBeNull();
+  });
+
+  it("keeps the tab when close confirmation is rejected", async () => {
+    const { controller, workspaceStore, api } = setup({
+      confirmClose: async () => false,
+    });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    await controller.closeTab(tabId);
+
+    expect(workspaceStore.tabForId(tabId)).toBeDefined();
+    expect(api.api.disconnectTerminal).not.toHaveBeenCalled();
+  });
+});
+
+describe("TerminalController.reconnect", () => {
+  it("keeps the xterm, swaps terminalId and repeats only defaultPath", async () => {
+    const { controller, workspaceStore, api, views } = setup();
+    const current = session({ defaultPath: "/srv/app", startCommand: "tmux" });
+    const opening = controller.openSession(current);
+    api.calls[0].onData(buffer("$ "));
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+    api.api.terminalWrite.mockClear();
+
+    const reconnecting = controller.reconnect(tabId);
+    expect(workspaceStore.tabForId(tabId)?.status).toBe("connecting");
+    expect(workspaceStore.tabForId(tabId)?.terminalId).toBeNull();
+    await flush();
+
+    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-1");
+    expect(api.calls).toHaveLength(2);
+    expect(workspaceStore.tabForId(tabId)?.status).toBe("connecting");
+
+    api.calls[1].onEvent({
+      type: "connected",
+      payload: { cols: 100, rows: 30 },
+    });
+    // The event may precede the command result; the tab stays connecting.
+    expect(workspaceStore.tabForId(tabId)?.status).toBe("connecting");
+
+    api.calls[1].onData(buffer("fresh output"));
+    api.calls[1].resolve(result("term-2", { cols: 100, rows: 30 }));
+    await reconnecting;
+
+    expect(workspaceStore.tabForId(tabId)).toMatchObject({
+      terminalId: "term-2",
+      status: "connected",
+    });
+    expect(views[0].writes).toContain("\r\n[已重新连接]\r\n");
+    expect(api.api.terminalWrite.mock.calls).toEqual([
+      ["term-2", Array.from(new TextEncoder().encode("cd -- '/srv/app'\r"))],
+    ]);
+
+    views[0].emitInput("id\r");
+    expect(api.api.terminalWrite).toHaveBeenLastCalledWith(
+      "term-2",
+      Array.from(new TextEncoder().encode("id\r")),
+    );
+    expect(views[0].disposed).toBe(false);
+  });
+
+  it("auto-reconnects network closes with 1s/2s/4s backoff", async () => {
+    const { controller, workspaceStore, api, scheduled } = setup();
+    const opening = controller.openSession(session({ autoReconnect: true }));
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    api.calls[0].onEvent({ type: "closed", payload: { cause: "network" } });
+
+    expect(workspaceStore.tabForId(tabId)?.status).toBe("disconnected");
+    expect(workspaceStore.tabForId(tabId)?.reconnectAttempt).toBe(1);
+    expect(scheduled.map((item) => item.delayMs)).toEqual([1000]);
+
+    scheduled[0].callback();
+    await flush();
+    expect(api.calls).toHaveLength(2);
+    expect(workspaceStore.tabForId(tabId)?.status).toBe("connecting");
+  });
+
+  it("does not auto-reconnect a clean remote exit", async () => {
+    const { controller, workspaceStore, api, scheduled } = setup();
+    const opening = controller.openSession(session({ autoReconnect: true }));
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    api.calls[0].onEvent({
+      type: "closed",
+      payload: { cause: "remote_exit", exitStatus: 0 },
+    });
+
+    expect(workspaceStore.tabForId(tabId)?.status).toBe("exited");
+    expect(scheduled).toHaveLength(0);
+  });
+
+  it("disconnects a late terminalId when the tab closed mid-reconnect", async () => {
+    const { controller, workspaceStore, api } = setup();
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    const reconnecting = controller.reconnect(tabId);
+    await flush();
+    await controller.closeTab(tabId);
+
+    api.calls[1].resolve(result("late-term"));
+    await reconnecting;
+
+    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("late-term");
+    expect(workspaceStore.tabForId(tabId)).toBeUndefined();
+  });
+});

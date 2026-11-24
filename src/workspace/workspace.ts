@@ -1,10 +1,10 @@
 /**
- * Workspace shell: dynamic tab bar, empty workspace and status bar.
+ * Workspace shell: dynamic tab bar, workspace panes and status bar.
  *
- * The terminal itself is not wired here yet (Task 6). This view only owns the
- * chrome around it: tabs come from `WorkspaceStore`, the home tab is fixed and
- * the status bar reflects the active tab/session. The home screen stays mounted
- * outside this view; `renderShell` hides it while a workspace tab is active.
+ * The controller mounts each terminal into the stable pane returned by
+ * `paneFor`; switching tabs only toggles pane visibility, so xterm state and
+ * scrollback survive. The home screen stays mounted outside this view;
+ * `renderShell` hides it while a workspace tab is active.
  */
 
 import type { Session } from "../ipc/types";
@@ -20,6 +20,15 @@ import {
 export interface WorkspaceSessionSource {
   snapshot(): { sessions: readonly Session[] };
   subscribe(listener: () => void): () => void;
+}
+
+export interface WorkspaceViewOptions {
+  /**
+   * Closes a tab through the terminal controller (confirm/disconnect/dispose).
+   * Falling back to a direct `removeTab` would leak a live terminal, so this
+   * is required in the app shell; tests and isolated views may omit it.
+   */
+  onCloseTab?: (tabId: string) => void;
 }
 
 const STATUS_LABELS: Record<TabStatus, string> = {
@@ -52,6 +61,7 @@ export class WorkspaceView {
   constructor(
     private readonly workspaceStore: WorkspaceStore,
     private readonly sessionSource: WorkspaceSessionSource,
+    private readonly options: WorkspaceViewOptions = {},
   ) {
     this.tabbarTabs = el("div", "qs-tabbar-tabs");
     this.tabbarTabs.setAttribute("role", "tablist");
@@ -85,6 +95,11 @@ export class WorkspaceView {
     this.workspaceStore.focusTab(tabId);
   }
 
+  /** The mounted pane for a tab, ready for the controller to append xterm. */
+  paneFor(tabId: string): HTMLElement | null {
+    return this.panes.get(tabId) ?? null;
+  }
+
   /** Rebuilds the tab bar from the current store snapshot. */
   updateTabbar(): void {
     const { tabs, activeTabId } = this.workspaceStore.snapshot();
@@ -104,6 +119,15 @@ export class WorkspaceView {
   dispose(): void {
     this.unsubscribeWorkspace();
     this.unsubscribeSessions();
+  }
+
+  /** Routes close requests through the controller when one is wired. */
+  private requestClose(tabId: string): void {
+    if (this.options.onCloseTab) {
+      this.options.onCloseTab(tabId);
+      return;
+    }
+    this.workspaceStore.removeTab(tabId);
   }
 
   private render(): void {
@@ -145,7 +169,7 @@ export class WorkspaceView {
     close.setAttribute("aria-label", `关闭 ${tab.title}`);
     close.addEventListener("click", (event) => {
       event.stopPropagation();
-      this.workspaceStore.removeTab(tab.id);
+      this.requestClose(tab.id);
     });
 
     const node = el(
@@ -162,7 +186,7 @@ export class WorkspaceView {
     node.addEventListener("auxclick", (event) => {
       if (event.button === 1) {
         event.preventDefault();
-        this.workspaceStore.removeTab(tab.id);
+        this.requestClose(tab.id);
       }
     });
     node.addEventListener("keydown", (event) => {
@@ -175,8 +199,8 @@ export class WorkspaceView {
   }
 
   /**
-   * Keeps one (currently empty) pane per tab so Task 6 can mount xterm into a
-   * stable element and switching tabs only toggles visibility.
+   * Keeps one stable pane per tab; the controller mounts xterm into it once,
+   * and switching tabs only toggles visibility (scrollback/selection survive).
    */
   private syncPanes(tabs: WorkspaceTab[], activeTabId: string): void {
     const open = new Set(tabs.map((tab) => tab.id));
@@ -246,8 +270,9 @@ export class WorkspaceView {
 export function createWorkspaceView(
   workspaceStore: WorkspaceStore,
   sessionSource: WorkspaceSessionSource,
+  options: WorkspaceViewOptions = {},
 ): WorkspaceView {
-  return new WorkspaceView(workspaceStore, sessionSource);
+  return new WorkspaceView(workspaceStore, sessionSource, options);
 }
 
 function createEmptyState(): HTMLElement {

@@ -1,10 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderShell } from "../app";
 import type { Session } from "../ipc/types";
 import { el } from "../lib/dom";
 import { AppStore } from "../store/app-store";
 import { WorkspaceStore, type WorkspaceTab } from "./store";
-import { createWorkspaceView, type WorkspaceSessionSource } from "./workspace";
+import {
+  createWorkspaceView,
+  type WorkspaceSessionSource,
+  type WorkspaceViewOptions,
+} from "./workspace";
 
 function session(overrides: Partial<Session> & { id: string }): Session {
   return {
@@ -59,13 +63,17 @@ function source(sessions: Session[]): WorkspaceSessionSource {
   };
 }
 
-function mount() {
+function mount(options: WorkspaceViewOptions = {}) {
   const root = el("div", "qs-app");
   document.body.append(root);
   const appStore = new AppStore();
   const workspaceStore = new WorkspaceStore();
   const home = el("div", "qs-home");
-  const view = createWorkspaceView(workspaceStore, source([session({ id: "s1" })]));
+  const view = createWorkspaceView(
+    workspaceStore,
+    source([session({ id: "s1" })]),
+    options,
+  );
   renderShell(root, home, view, appStore, workspaceStore);
   return { root, home, view, workspaceStore };
 }
@@ -147,5 +155,33 @@ describe("workspace view", () => {
     workspaceStore.setStatus("t1", "disconnected");
     expect(view.element.querySelector(".qs-tab-terminal .qs-status-dot.is-disconnected")).not.toBeNull();
     expect(view.statusbar.textContent).toContain("已断开");
+  });
+
+  it("routes close button and middle click through onCloseTab", () => {
+    const onCloseTab = vi.fn();
+    const { root, workspaceStore } = mount({ onCloseTab });
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    root.querySelector<HTMLButtonElement>(".qs-tab-terminal .qs-tab-close")!.click();
+    expect(onCloseTab).toHaveBeenCalledWith("t1");
+    // The callback owns teardown; the view must not remove the tab itself.
+    expect(workspaceStore.tabForId("t1")).toBeDefined();
+
+    const tabNode = root.querySelector<HTMLElement>(".qs-tab-terminal")!;
+    tabNode.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
+    expect(onCloseTab).toHaveBeenCalledTimes(2);
+    expect(onCloseTab).toHaveBeenLastCalledWith("t1");
+  });
+
+  it("exposes the stable pane created for each tab", () => {
+    const { view, workspaceStore } = mount();
+    expect(view.paneFor("t1")).toBeNull();
+
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    const pane = view.paneFor("t1");
+    expect(pane).not.toBeNull();
+    expect(pane?.dataset.tabId).toBe("t1");
+    expect(view.paneFor("missing")).toBeNull();
   });
 });

@@ -151,6 +151,21 @@ export class WorkspaceStore {
     this.updateTab(tabId, { cols, rows });
   }
 
+  /** Mirrors a session's auto-reconnect setting when the tab is created. */
+  setAutoReconnect(tabId: string, autoReconnect: boolean): void {
+    this.updateTab(tabId, { autoReconnect });
+  }
+
+  /** Records how many automatic reconnect attempts were already scheduled. */
+  setReconnectAttempt(tabId: string, reconnectAttempt: number): void {
+    this.updateTab(tabId, { reconnectAttempt });
+  }
+
+  /** Returns the open tab with this UI id, if any. */
+  tabForId(tabId: string): WorkspaceTab | undefined {
+    return this.state.tabs.find((tab) => tab.id === tabId);
+  }
+
   /** Returns the open tab for a persisted session id, if any. */
   tabForSession(sessionId: string): WorkspaceTab | undefined {
     return this.state.tabs.find((tab) => tab.sessionId === sessionId);

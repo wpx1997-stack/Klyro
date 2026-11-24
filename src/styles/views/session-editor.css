@@ -1,8 +1,9 @@
 /*
  * QuickShell — session editor view.
  *
- * M1 renders the shell, the basic tab and placeholder panels for the other
- * tabs. All colors come from semantic theme variables.
+ * M1 renders the basic, network, forwarding and terminal tabs. Forwarding is
+ * stored only; the terminal arrives in M2. All colors come from semantic theme
+ * variables.
  */
 
 @layer views {
@@ -252,43 +253,120 @@
     flex: none;
   }
 
-  /* ---- Placeholder panels ---- */
-  .qs-editor-placeholder {
+  /* ---- Network ---- */
+  .qs-proxy-fields {
+    grid-column: 1 / -1;
+  }
+  .qs-proxy-fields[hidden] {
+    display: none;
+  }
+
+  /* ---- Forwarding ---- */
+  .qs-forward-scroll {
+    overflow-x: auto;
+    background: var(--qs-color-surface-2);
+    border: 1px solid var(--qs-color-border);
+    border-radius: var(--qs-radius-sm);
+  }
+  .qs-forward-scroll[hidden],
+  .qs-forward-empty[hidden] {
+    display: none;
+  }
+  .qs-forward-table {
+    min-width: 620px;
+  }
+  .qs-forward-head,
+  .qs-forward-row {
+    display: grid;
+    grid-template-columns: 82px minmax(110px, 1.1fr) 86px minmax(110px, 1.1fr) 86px 48px 36px;
+    gap: 8px;
+    align-items: start;
+    padding: 8px 10px;
+  }
+  .qs-forward-head {
+    background: var(--qs-color-surface-3);
+    border-bottom: 1px solid var(--qs-color-border);
+  }
+  .qs-forward-head__cell {
+    display: flex;
+    align-items: center;
+    min-height: var(--qs-field-height);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: var(--qs-color-text-faint);
+  }
+  .qs-forward-row + .qs-forward-row {
+    border-top: 1px solid var(--qs-color-border);
+  }
+  .qs-forward-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .qs-forward-cell .qs-input,
+  .qs-forward-cell .qs-select {
+    height: var(--qs-control-height-sm);
+    font-size: 10.5px;
+  }
+  .qs-forward-cell__error {
+    font-size: 9px;
+    line-height: 1.35;
+  }
+  .qs-forward-cell.is-invalid .qs-input,
+  .qs-forward-cell.is-invalid .qs-select {
+    border-color: var(--qs-color-danger);
+  }
+  .qs-forward-cell.is-invalid .qs-field-error {
+    display: block;
+  }
+  .qs-forward-cell--center,
+  .qs-forward-cell--actions {
+    align-items: center;
+    justify-content: center;
+    min-height: var(--qs-control-height-sm);
+  }
+  .qs-forward-cell--center input[type="checkbox"] {
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    accent-color: var(--qs-color-accent);
+  }
+  .qs-forward-remove {
+    width: var(--qs-control-height-sm);
+    height: var(--qs-control-height-sm);
+    border-radius: 6px;
+  }
+  .qs-forward-remove:hover {
+    background: var(--qs-color-danger-soft);
+    color: var(--qs-color-danger);
+  }
+  .qs-forward-empty {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     text-align: center;
-    padding: 52px 20px;
+    padding: 26px 18px;
     border: 1px dashed var(--qs-color-border-strong);
     border-radius: var(--qs-radius-md);
     color: var(--qs-color-text-faint);
   }
-  .qs-editor-placeholder__icon {
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--qs-color-surface-2);
-    color: var(--qs-color-text-faint);
-    margin-bottom: 12px;
-  }
-  .qs-editor-placeholder__icon .qs-icon {
-    width: 21px;
-    height: 21px;
-  }
-  .qs-editor-placeholder__title {
-    font-size: 12.5px;
+  .qs-forward-empty__title {
+    font-size: 12px;
     font-weight: 600;
     color: var(--qs-color-text-muted);
   }
-  .qs-editor-placeholder__desc {
-    font-size: 10.5px;
-    margin-top: 6px;
-    max-width: 380px;
+  .qs-forward-empty__desc {
+    font-size: 10px;
     line-height: 1.6;
+    margin-top: 5px;
+    max-width: 360px;
+  }
+  .qs-forward-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
   }
 
   /* ---- Footer ---- */

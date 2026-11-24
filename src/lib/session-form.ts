@@ -1,9 +1,9 @@
 /**
  * Session editor form state and validation.
  *
- * Pure functions only: no DOM and no IPC. The editor keeps all numeric inputs
- * as strings while the user types, and `toSessionFormDto` parses them into the
- * `SessionForm` DTO right before saving. Secrets live only in this in-memory
+ * Pure functions only: no DOM and no IPC. The editor keeps free-form port
+ * inputs as strings while the user types, and `toSessionFormDto` parses them
+ * into the `SessionForm` DTO right before saving. Secrets live only in this in-memory
  * state and are never persisted by the frontend; blank secrets are omitted so
  * the backend keeps whatever is already stored.
  */
@@ -12,6 +12,7 @@ import type {
   AuthType,
   CredentialState,
   ForwardForm,
+  ForwardType,
   ProxyType,
   Session,
   SessionForm,
@@ -19,6 +20,24 @@ import type {
 
 export type SessionFormMode = "create" | "update";
 export type SessionFormTab = "basic" | "network" | "forwarding" | "terminal";
+
+/** Editable forwarding rule; ports stay strings while the user types. */
+export interface ForwardFormState {
+  type: ForwardType;
+  bind: string;
+  localPort: string;
+  remoteHost: string;
+  remotePort: string;
+  enabled: boolean;
+}
+
+/** Per-input validation messages for one forwarding row. */
+export interface ForwardRowErrors {
+  bind?: string;
+  localPort?: string;
+  remoteHost?: string;
+  remotePort?: string;
+}
 
 export interface SessionFormState {
   tab: SessionFormTab;
@@ -54,7 +73,7 @@ export interface SessionFormState {
   defaultPath: string;
   startCommand: string;
   logEnabled: boolean;
-  forwards: ForwardForm[];
+  forwards: ForwardFormState[];
 }
 
 export type SessionFormField =
@@ -63,11 +82,23 @@ export type SessionFormField =
   | "port"
   | "user"
   | "password"
-  | "keyPath";
+  | "keyPath"
+  | "proxyHost"
+  | "proxyPort"
+  | "jumpHost"
+  | "keepalive"
+  | "timeout"
+  | "forwards";
 
 export type FormErrors = Partial<Record<SessionFormField, string>>;
 
 const PORT_ERROR = "端口必须在 1–65535 之间";
+const PROXY_PORT_ERROR = "代理端口必须在 1–65535 之间";
+const LOCAL_PORT_ERROR = "本地端口必须在 1–65535 之间";
+const REMOTE_PORT_ERROR = "远端端口必须在 1–65535 之间";
+const JUMP_HOST_ERROR = "跳板机格式应为 user@host[:port]";
+const KEEPALIVE_ERROR = "Keepalive 必须在 1–3600 秒之间";
+const TIMEOUT_ERROR = "超时必须在 1–120 秒之间";
 
 const DEFAULTS: SessionFormState = {
   tab: "basic",
@@ -101,7 +132,7 @@ const DEFAULTS: SessionFormState = {
   forwards: [],
 };
 
-function copyForwards(forwards: readonly ForwardForm[]): ForwardForm[] {
+function copyForwards(forwards: readonly ForwardFormState[]): ForwardFormState[] {
   return forwards.map((forward) => ({ ...forward }));
 }
 
@@ -144,9 +175,9 @@ export function formStateFromSession(session: Session): SessionFormState {
     forwards: session.forwards.map(({ type, bind, localPort, remoteHost, remotePort, enabled }) => ({
       type,
       bind,
-      localPort,
-      remoteHost,
-      remotePort,
+      localPort: String(localPort),
+      remoteHost: remoteHost ?? "",
+      remotePort: remotePort === null ? "" : String(remotePort),
       enabled,
     })),
   });
@@ -173,6 +204,91 @@ function requiresPassword(state: SessionFormState, mode: SessionFormMode): boole
   // stored password, so switching to password auth requires a new one.
   const hasStoredPassword = state.credentialState === "present" && state.savedAuthType !== "key";
   return !hasStoredPassword || state.clearPassword;
+}
+
+const JUMP_HOST_PATTERN = /^[^@\s]+@(?:\[[0-9a-fA-F:.]+\]|[^\s:@]+)(?::(\d+))?$/;
+
+function isValidJumpHost(value: string): boolean {
+  const match = JUMP_HOST_PATTERN.exec(value.trim());
+  if (!match) {
+    return false;
+  }
+  if (match[1] === undefined) {
+    return true;
+  }
+  const port = Number(match[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+/** Validates proxy, jump host and connection-maintenance settings. */
+export function validateNetwork(state: SessionFormState): FormErrors {
+  const errors: FormErrors = {};
+
+  if (state.proxyType !== "none") {
+    if (!state.proxyHost.trim()) {
+      errors.proxyHost = "请输入代理主机";
+    }
+    if (state.proxyPort.trim() === "") {
+      errors.proxyPort = "请输入代理端口";
+    } else if (parsePort(state.proxyPort) === null) {
+      errors.proxyPort = PROXY_PORT_ERROR;
+    }
+  }
+
+  if (state.jumpHost.trim() !== "" && !isValidJumpHost(state.jumpHost)) {
+    errors.jumpHost = JUMP_HOST_ERROR;
+  }
+
+  if (!Number.isInteger(state.keepalive) || state.keepalive < 1 || state.keepalive > 3600) {
+    errors.keepalive = KEEPALIVE_ERROR;
+  }
+  if (!Number.isInteger(state.timeout) || state.timeout < 1 || state.timeout > 120) {
+    errors.timeout = TIMEOUT_ERROR;
+  }
+
+  return errors;
+}
+
+/** Validates one forwarding row, returning messages keyed by local input. */
+export function validateForwardRow(state: ForwardFormState): ForwardRowErrors {
+  const errors: ForwardRowErrors = {};
+
+  if (!state.bind.trim()) {
+    errors.bind = "请输入绑定地址";
+  }
+  if (state.localPort.trim() === "") {
+    errors.localPort = "请输入本地端口";
+  } else if (parsePort(state.localPort) === null) {
+    errors.localPort = LOCAL_PORT_ERROR;
+  }
+
+  if (state.type !== "socks5") {
+    if (!state.remoteHost.trim()) {
+      errors.remoteHost = "请输入远端主机";
+    }
+    if (state.remotePort.trim() === "") {
+      errors.remotePort = "请输入远端端口";
+    } else if (parsePort(state.remotePort) === null) {
+      errors.remotePort = REMOTE_PORT_ERROR;
+    }
+  }
+
+  return errors;
+}
+
+function firstForwardError(errors: ForwardRowErrors): string | undefined {
+  return errors.bind ?? errors.localPort ?? errors.remoteHost ?? errors.remotePort;
+}
+
+/** Validates every forwarding rule and returns one aggregate message. */
+export function validateForwards(state: SessionFormState): FormErrors {
+  for (const [index, forward] of state.forwards.entries()) {
+    const message = firstForwardError(validateForwardRow(forward));
+    if (message) {
+      return { forwards: `规则 ${index + 1}：${message}` };
+    }
+  }
+  return {};
 }
 
 /** Validates the form; returns an empty object when everything is acceptable. */
@@ -203,6 +319,8 @@ export function validateSessionForm(
     errors.keyPath = "请选择或输入私钥路径";
   }
 
+  Object.assign(errors, validateNetwork(state), validateForwards(state));
+
   return errors;
 }
 
@@ -218,6 +336,19 @@ function parseOptionalPort(value: string): number | null {
   }
   const port = Number(trimmed);
   return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+}
+
+/** Parses an editable forwarding row into the DTO sent to the backend. */
+export function toForwardDto(state: ForwardFormState): ForwardForm {
+  const socks5 = state.type === "socks5";
+  return {
+    type: state.type,
+    bind: state.bind.trim(),
+    localPort: parsePort(state.localPort) ?? 0,
+    remoteHost: socks5 ? null : optionalText(state.remoteHost),
+    remotePort: socks5 ? null : parseOptionalPort(state.remotePort),
+    enabled: state.enabled,
+  };
 }
 
 /** Builds the DTO submitted to `create_session` / `update_session`. */
@@ -247,7 +378,7 @@ export function toSessionFormDto(state: SessionFormState): SessionForm {
     note: optionalText(state.note),
     color: state.color,
     favorite: state.favorite,
-    forwards: copyForwards(state.forwards),
+    forwards: state.forwards.map(toForwardDto),
     ...(password !== undefined ? { password } : {}),
     ...(passphrase !== undefined ? { passphrase } : {}),
     clearPassword: state.clearPassword && password === undefined,

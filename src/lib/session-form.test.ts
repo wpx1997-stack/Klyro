@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { ForwardForm, Session } from "../ipc/types";
+import type { Session } from "../ipc/types";
 import {
   createFormDefaults,
   formStateFromSession,
+  toForwardDto,
   toSessionFormDto,
   validateSessionForm,
+  type ForwardFormState,
   type SessionFormState,
 } from "./session-form";
 
@@ -123,6 +125,102 @@ describe("validateSessionForm", () => {
   });
 });
 
+describe("network validation", () => {
+  it("requires proxy host and port for http/socks5", () => {
+    for (const proxyType of ["http", "socks5"] as const) {
+      const form = { ...validForm(), proxyType, proxyHost: "", proxyPort: "" };
+      const errors = validateSessionForm(form, "create");
+      expect(errors.proxyHost).toBe("请输入代理主机");
+      expect(errors.proxyPort).toBe("请输入代理端口");
+    }
+  });
+
+  it("skips proxy fields for direct connections", () => {
+    const form = { ...validForm(), proxyType: "none" as const, proxyHost: "", proxyPort: "" };
+    expect(validateSessionForm(form, "create").proxyHost).toBeUndefined();
+    expect(validateSessionForm(form, "create").proxyPort).toBeUndefined();
+  });
+
+  it("rejects invalid proxy ports, keepalive, timeout and jump host formats", () => {
+    const form = {
+      ...validForm(),
+      proxyType: "http" as const,
+      proxyHost: "proxy.local",
+      proxyPort: "70000",
+      jumpHost: "gateway:22",
+      keepalive: 0,
+      timeout: 121,
+    };
+    const errors = validateSessionForm(form, "create");
+    expect(errors.proxyPort).toBe("代理端口必须在 1–65535 之间");
+    expect(errors.jumpHost).toBe("跳板机格式应为 user@host[:port]");
+    expect(errors.keepalive).toBe("Keepalive 必须在 1–3600 秒之间");
+    expect(errors.timeout).toBe("超时必须在 1–120 秒之间");
+  });
+
+  it("accepts loose user@host[:port] jump host formats", () => {
+    for (const jumpHost of ["jump@gateway", "jump@gateway:2222", "deploy@[::1]:22"]) {
+      expect(validateSessionForm({ ...validForm(), jumpHost }, "create")).toEqual({});
+    }
+  });
+});
+
+describe("forward validation", () => {
+  function forward(overrides: Partial<ForwardFormState> = {}): ForwardFormState {
+    return {
+      type: "local",
+      bind: "127.0.0.1",
+      localPort: "8080",
+      remoteHost: "db.internal",
+      remotePort: "3306",
+      enabled: true,
+      ...overrides,
+    };
+  }
+
+  it("requires bind and a valid local port", () => {
+    const missingBind = validateSessionForm(
+      { ...validForm(), forwards: [forward({ bind: "" })] },
+      "create",
+    );
+    expect(missingBind.forwards).toContain("请输入绑定地址");
+
+    const badPort = validateSessionForm(
+      { ...validForm(), forwards: [forward({ localPort: "0" })] },
+      "create",
+    );
+    expect(badPort.forwards).toContain("本地端口必须在 1–65535");
+  });
+
+  it("requires remote host and port for local and remote rules", () => {
+    for (const type of ["local", "remote"] as const) {
+      const noHost = validateSessionForm(
+        { ...validForm(), forwards: [forward({ type, remoteHost: "" })] },
+        "create",
+      );
+      expect(noHost.forwards).toContain("请输入远端主机");
+
+      const noPort = validateSessionForm(
+        { ...validForm(), forwards: [forward({ type, remotePort: "" })] },
+        "create",
+      );
+      expect(noPort.forwards).toContain("请输入远端端口");
+    }
+  });
+
+  it("only requires bind and local port for socks5 rules", () => {
+    const form = {
+      ...validForm(),
+      forwards: [forward({ type: "socks5" as const, remoteHost: "", remotePort: "" })],
+    };
+    expect(validateSessionForm(form, "create")).toEqual({});
+  });
+
+  it("accepts a complete forwarding rule", () => {
+    expect(validateSessionForm({ ...validForm(), forwards: [forward()] }, "create")).toEqual({});
+  });
+});
+
 describe("toSessionFormDto", () => {
   it("maps valid state to the SessionForm DTO with parsed numbers", () => {
     const dto = toSessionFormDto(validForm());
@@ -153,13 +251,13 @@ describe("toSessionFormDto", () => {
   });
 
   it("preserves forwards, network and terminal fields", () => {
-    const forwards: ForwardForm[] = [
+    const forwards: ForwardFormState[] = [
       {
         type: "local",
         bind: "127.0.0.1",
-        localPort: 8080,
+        localPort: "8080",
         remoteHost: "db.internal",
-        remotePort: 3306,
+        remotePort: "3306",
         enabled: true,
       },
     ];
@@ -182,7 +280,16 @@ describe("toSessionFormDto", () => {
       favorite: true,
     };
     const dto = toSessionFormDto(form);
-    expect(dto.forwards).toEqual(forwards);
+    expect(dto.forwards).toEqual([
+      {
+        type: "local",
+        bind: "127.0.0.1",
+        localPort: 8080,
+        remoteHost: "db.internal",
+        remotePort: 3306,
+        enabled: true,
+      },
+    ]);
     expect(dto.proxyType).toBe("http");
     expect(dto.proxyHost).toBe("proxy.local");
     expect(dto.proxyPort).toBe(3128);
@@ -200,15 +307,73 @@ describe("toSessionFormDto", () => {
   });
 });
 
+describe("toForwardDto", () => {
+  it("parses string ports and trims text fields", () => {
+    const dto = toForwardDto({
+      type: "local",
+      bind: " 127.0.0.1 ",
+      localPort: "8080",
+      remoteHost: " db.internal ",
+      remotePort: "3306",
+      enabled: false,
+    });
+    expect(dto).toEqual({
+      type: "local",
+      bind: "127.0.0.1",
+      localPort: 8080,
+      remoteHost: "db.internal",
+      remotePort: 3306,
+      enabled: false,
+    });
+  });
+
+  it("drops remote host and port for socks5 rules", () => {
+    const dto = toForwardDto({
+      type: "socks5",
+      bind: "127.0.0.1",
+      localPort: "1080",
+      remoteHost: "ignored",
+      remotePort: "9999",
+      enabled: true,
+    });
+    expect(dto.remoteHost).toBeNull();
+    expect(dto.remotePort).toBeNull();
+  });
+});
+
+describe("tab state", () => {
+  it("keeps values across tab switches", () => {
+    const state: SessionFormState = {
+      ...validForm(),
+      tab: "network",
+      forwards: [
+        {
+          type: "local" as const,
+          bind: "127.0.0.1",
+          localPort: "8080",
+          remoteHost: "db.internal",
+          remotePort: "3306",
+          enabled: true,
+        },
+      ],
+    };
+    state.tab = "terminal";
+    state.tab = "basic";
+    expect(state.host).toBe("10.0.0.5");
+    expect(state.forwards).toHaveLength(1);
+    expect(state.forwards[0]?.localPort).toBe("8080");
+  });
+});
+
 describe("formStateFromSession", () => {
   it("preserves forwards, network and terminal fields from an existing session", () => {
-    const expectedForwards: ForwardForm[] = [
+    const expectedForwards: ForwardFormState[] = [
       {
         type: "remote",
         bind: "0.0.0.0",
-        localPort: 9000,
+        localPort: "9000",
         remoteHost: "app",
-        remotePort: 80,
+        remotePort: "80",
         enabled: false,
       },
     ];
@@ -227,7 +392,17 @@ describe("formStateFromSession", () => {
       note: "数据库",
       color: "amber",
       favorite: true,
-      forwards: [{ ...expectedForwards[0], id: "fw-1" }],
+      forwards: [
+        {
+          id: "fw-1",
+          type: "remote",
+          bind: "0.0.0.0",
+          localPort: 9000,
+          remoteHost: "app",
+          remotePort: 80,
+          enabled: false,
+        },
+      ],
     });
     const state = formStateFromSession(session);
     expect(state.forwards).toEqual(expectedForwards);

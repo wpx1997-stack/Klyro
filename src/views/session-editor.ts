@@ -1,10 +1,11 @@
 /**
  * Session editor dialog.
  *
- * M1 ships the shell and the fully functional basic tab; network, forwarding
- * and terminal tabs are placeholders that keep their state until Task 11.
- * Secrets stay in memory only: blank passwords/passphrases are omitted from the
- * DTO so the backend keeps whatever is in the OS credential store.
+ * M1 ships the shell and functional basic, network, forwarding and terminal
+ * tabs. Forwarding rules and terminal settings are saved but not executed yet
+ * (forwarding lands in M5, the terminal in M2). Secrets stay in memory only:
+ * blank passwords/passphrases are omitted from the DTO so the backend keeps
+ * whatever is in the OS credential store.
  */
 
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -12,14 +13,17 @@ import { openDialog } from "../components/dialog";
 import { createField, type FieldHandle } from "../components/field";
 import { el, icon, showToast } from "../lib/dom";
 import { toIpcError } from "../ipc/errors";
-import type { Session } from "../ipc/types";
+import type { ForwardType, ProxyType, Session } from "../ipc/types";
 import { resolveTabNavigation } from "../lib/tab-navigation";
 import {
   createFormDefaults,
   formStateFromSession,
   toSessionFormDto,
+  validateForwardRow,
   validateSessionForm,
   type FormErrors,
+  type ForwardFormState,
+  type ForwardRowErrors,
   type SessionFormField,
   type SessionFormState,
   type SessionFormTab,
@@ -62,7 +66,30 @@ const TAB_DEFS: ReadonlyArray<{ id: SessionFormTab; label: string }> = [
 
 const TAB_IDS: readonly SessionFormTab[] = TAB_DEFS.map((tab) => tab.id);
 
-const REQUIRED_ORDER: SessionFormField[] = ["name", "host", "port", "user", "password", "keyPath"];
+const TAB_ERROR_FIELDS: ReadonlyArray<{
+  tab: SessionFormTab;
+  fields: readonly SessionFormField[];
+}> = [
+  { tab: "basic", fields: ["name", "host", "port", "user", "password", "keyPath"] },
+  {
+    tab: "network",
+    fields: ["proxyHost", "proxyPort", "jumpHost", "keepalive", "timeout"],
+  },
+  { tab: "forwarding", fields: ["forwards"] },
+];
+
+const FORWARD_TYPES: ReadonlyArray<{ value: ForwardType; label: string }> = [
+  { value: "local", label: "本地" },
+  { value: "remote", label: "远程" },
+  { value: "socks5", label: "SOCKS5" },
+];
+
+interface ForwardRowView {
+  root: HTMLElement;
+  setErrors(errors: ForwardRowErrors): void;
+  firstInvalidControl(): HTMLElement | null;
+  focusLocalPort(): void;
+}
 
 const COLORS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "blue", label: "蓝色" },
@@ -97,14 +124,6 @@ function formSection(title: string, children: Node[]): HTMLElement {
 
 function inlineNote(iconId: string, text: string): HTMLElement {
   return el("div", "qs-inline-note", [icon(iconId), el("span", undefined, [text])]);
-}
-
-function placeholderPanel(title: string, desc: string): HTMLElement {
-  return el("div", "qs-editor-placeholder", [
-    el("div", "qs-editor-placeholder__icon", [icon("i-sliders")]),
-    el("div", "qs-editor-placeholder__title", [title]),
-    el("div", "qs-editor-placeholder__desc", [desc]),
-  ]);
 }
 
 /** Opens the session editor in create or edit mode. */
@@ -461,21 +480,468 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   ]);
   basicPanel.id = "qs-editor-panel-basic";
 
-  // ---- Placeholder tabs (Task 11) ----
-  const networkPanel = placeholderPanel(
-    "网络设置将在下一步接入",
-    "代理、跳板机、keepalive、超时和自动重连会保存在这里；当前保存会保留已有值。",
-  );
+  // ---- Network tab ----
+  const proxyTypeSelect = document.createElement("select");
+  proxyTypeSelect.id = "s-proxy-type";
+  proxyTypeSelect.className = "qs-select";
+  for (const option of [
+    { value: "none", label: "不使用代理" },
+    { value: "http", label: "HTTP 代理" },
+    { value: "socks5", label: "SOCKS5 代理" },
+  ] as const) {
+    const node = document.createElement("option");
+    node.value = option.value;
+    node.textContent = option.label;
+    proxyTypeSelect.append(node);
+  }
+  proxyTypeSelect.value = state.proxyType;
+  const proxyTypeField = createField({
+    label: "代理类型",
+    control: proxyTypeSelect,
+    controlId: "s-proxy-type",
+    full: true,
+  });
+  proxyTypeSelect.addEventListener("change", () => {
+    state.proxyType = proxyTypeSelect.value as ProxyType;
+    fieldErrors.get("proxyHost")?.setError(undefined);
+    fieldErrors.get("proxyPort")?.setError(undefined);
+    syncProxyFields();
+  });
+
+  const proxyHostInput = textInput("s-proxy-host", state.proxyHost, "proxy.example.com");
+  const proxyHostField = createField({
+    label: "代理主机",
+    control: proxyHostInput,
+    controlId: "s-proxy-host",
+    required: true,
+  });
+  fieldErrors.set("proxyHost", proxyHostField);
+  proxyHostInput.addEventListener("input", () => {
+    state.proxyHost = proxyHostInput.value;
+    proxyHostField.setError(undefined);
+  });
+
+  const proxyPortInput = textInput("s-proxy-port", state.proxyPort, "3128", "number");
+  proxyPortInput.min = "1";
+  proxyPortInput.max = "65535";
+  proxyPortInput.inputMode = "numeric";
+  const proxyPortField = createField({
+    label: "代理端口",
+    control: proxyPortInput,
+    controlId: "s-proxy-port",
+    required: true,
+  });
+  fieldErrors.set("proxyPort", proxyPortField);
+  proxyPortInput.addEventListener("input", () => {
+    state.proxyPort = proxyPortInput.value;
+    proxyPortField.setError(undefined);
+  });
+
+  const proxyFields = el("div", "qs-form-grid qs-proxy-fields", [
+    proxyHostField.root,
+    proxyPortField.root,
+  ]);
+
+  const jumpHostInput = textInput("s-jump-host", state.jumpHost, "user@gateway:22");
+  const jumpHostField = createField({
+    label: "跳板机（可选）",
+    control: jumpHostInput,
+    controlId: "s-jump-host",
+    hint: "格式：user@host[:port]",
+    full: true,
+  });
+  fieldErrors.set("jumpHost", jumpHostField);
+  jumpHostInput.addEventListener("input", () => {
+    state.jumpHost = jumpHostInput.value;
+    jumpHostField.setError(undefined);
+  });
+
+  const proxyGrid = el("div", "qs-form-grid", [
+    proxyTypeField.root,
+    proxyFields,
+    jumpHostField.root,
+  ]);
+
+  const keepaliveInput = textInput("s-keepalive", String(state.keepalive), "30", "number");
+  keepaliveInput.min = "1";
+  keepaliveInput.max = "3600";
+  keepaliveInput.inputMode = "numeric";
+  const keepaliveField = createField({
+    label: "Keepalive（秒）",
+    control: keepaliveInput,
+    controlId: "s-keepalive",
+    required: true,
+  });
+  fieldErrors.set("keepalive", keepaliveField);
+  keepaliveInput.addEventListener("input", () => {
+    state.keepalive = keepaliveInput.value === "" ? 0 : Number(keepaliveInput.value);
+    keepaliveField.setError(undefined);
+  });
+
+  const timeoutInput = textInput("s-timeout", String(state.timeout), "10", "number");
+  timeoutInput.min = "1";
+  timeoutInput.max = "120";
+  timeoutInput.inputMode = "numeric";
+  const timeoutField = createField({
+    label: "连接超时（秒）",
+    control: timeoutInput,
+    controlId: "s-timeout",
+    required: true,
+  });
+  fieldErrors.set("timeout", timeoutField);
+  timeoutInput.addEventListener("input", () => {
+    state.timeout = timeoutInput.value === "" ? 0 : Number(timeoutInput.value);
+    timeoutField.setError(undefined);
+  });
+
+  const autoReconnectInput = document.createElement("input");
+  autoReconnectInput.type = "checkbox";
+  autoReconnectInput.id = "s-auto-reconnect";
+  autoReconnectInput.checked = state.autoReconnect;
+  autoReconnectInput.addEventListener("change", () => {
+    state.autoReconnect = autoReconnectInput.checked;
+  });
+  const autoReconnectRow = el("label", "qs-check-row", [
+    autoReconnectInput,
+    el("span", undefined, [
+      "断线后自动重连",
+      el("small", undefined, ["连接层将在 M3 提供"]),
+    ]),
+  ]);
+
+  const maintenanceGrid = el("div", "qs-form-grid", [
+    keepaliveField.root,
+    timeoutField.root,
+    autoReconnectRow,
+  ]);
+
+  const networkPanel = el("div", "qs-editor-panel", [
+    formSection("代理", [proxyGrid]),
+    formSection("连接保持", [maintenanceGrid]),
+    inlineNote("i-info", "M1 只保存网络设置；测试连接遇到代理或跳板机会提示暂不支持。"),
+  ]);
   networkPanel.id = "qs-editor-panel-network";
-  const forwardingPanel = placeholderPanel(
-    "转发规则将在下一步接入",
-    "本地 / 远程 / SOCKS5 转发规则会随会话保存；M1 不启动转发。",
-  );
+
+  // ---- Forwarding tab ----
+  const forwardHead = el("div", "qs-forward-head");
+  forwardHead.setAttribute("role", "row");
+  for (const label of ["类型", "绑定地址", "本地端口", "远端主机", "远端端口", "启用", ""]) {
+    const headCell = el("div", "qs-forward-head__cell", [label]);
+    headCell.setAttribute("role", "columnheader");
+    forwardHead.append(headCell);
+  }
+
+  const forwardBody = el("div", "qs-forward-body");
+  forwardBody.setAttribute("role", "rowgroup");
+  const forwardTable = el("div", "qs-forward-table", [forwardHead, forwardBody]);
+  forwardTable.id = "s-forwards";
+  forwardTable.setAttribute("role", "table");
+  forwardTable.setAttribute("aria-label", "转发规则");
+
+  const forwardScroll = el("div", "qs-forward-scroll", [forwardTable]);
+  const forwardEmpty = el("div", "qs-forward-empty", [
+    el("div", "qs-forward-empty__title", ["还没有转发规则"]),
+    el(
+      "div",
+      "qs-forward-empty__desc",
+      ["点击“添加规则”创建本地、远程或 SOCKS5 转发。M1 只保存，不实际启动。"],
+    ),
+  ]);
+  const forwardField = createField({
+    label: "转发规则",
+    control: forwardScroll,
+    controlId: "s-forwards",
+    hint: "M1 只保存规则，M5 才会实际启用。",
+  });
+  fieldErrors.set("forwards", forwardField);
+
+  let forwardRows: ForwardRowView[] = [];
+
+  function forwardCell(control: HTMLElement): {
+    root: HTMLElement;
+    setError(message?: string): void;
+  } {
+    const error = el("div", "qs-field-error qs-forward-cell__error");
+    const root = el("div", "qs-forward-cell", [control, error]);
+    root.setAttribute("role", "cell");
+
+    function setError(message?: string): void {
+      root.classList.toggle("is-invalid", Boolean(message));
+      control.setAttribute("aria-invalid", String(Boolean(message)));
+      error.textContent = message ?? "";
+    }
+
+    return { root, setError };
+  }
+
+  function createForwardRow(forward: ForwardFormState, index: number): ForwardRowView {
+    const rowNumber = index + 1;
+
+    const typeSelect = document.createElement("select");
+    typeSelect.id = `s-forward-${index}-type`;
+    typeSelect.className = "qs-select";
+    typeSelect.setAttribute("aria-label", `规则 ${rowNumber} 类型`);
+    for (const option of FORWARD_TYPES) {
+      const node = document.createElement("option");
+      node.value = option.value;
+      node.textContent = option.label;
+      typeSelect.append(node);
+    }
+    typeSelect.value = forward.type;
+    const typeCell = forwardCell(typeSelect);
+
+    const bindInput = textInput(`s-forward-${index}-bind`, forward.bind, "127.0.0.1");
+    bindInput.setAttribute("aria-label", `规则 ${rowNumber} 绑定地址`);
+    const bindCell = forwardCell(bindInput);
+    bindInput.addEventListener("input", () => {
+      forward.bind = bindInput.value;
+      bindCell.setError(undefined);
+      forwardField.setError(undefined);
+    });
+
+    const localPortInput = textInput(
+      `s-forward-${index}-local-port`,
+      forward.localPort,
+      "8080",
+      "number",
+    );
+    localPortInput.min = "1";
+    localPortInput.max = "65535";
+    localPortInput.inputMode = "numeric";
+    localPortInput.setAttribute("aria-label", `规则 ${rowNumber} 本地端口`);
+    const localPortCell = forwardCell(localPortInput);
+    localPortInput.addEventListener("input", () => {
+      forward.localPort = localPortInput.value;
+      localPortCell.setError(undefined);
+      forwardField.setError(undefined);
+    });
+
+    const remoteHostInput = textInput(
+      `s-forward-${index}-remote-host`,
+      forward.remoteHost,
+      "db.internal",
+    );
+    remoteHostInput.setAttribute("aria-label", `规则 ${rowNumber} 远端主机`);
+    const remoteHostCell = forwardCell(remoteHostInput);
+    remoteHostInput.addEventListener("input", () => {
+      forward.remoteHost = remoteHostInput.value;
+      remoteHostCell.setError(undefined);
+      forwardField.setError(undefined);
+    });
+
+    const remotePortInput = textInput(
+      `s-forward-${index}-remote-port`,
+      forward.remotePort,
+      "3306",
+      "number",
+    );
+    remotePortInput.min = "1";
+    remotePortInput.max = "65535";
+    remotePortInput.inputMode = "numeric";
+    remotePortInput.setAttribute("aria-label", `规则 ${rowNumber} 远端端口`);
+    const remotePortCell = forwardCell(remotePortInput);
+    remotePortInput.addEventListener("input", () => {
+      forward.remotePort = remotePortInput.value;
+      remotePortCell.setError(undefined);
+      forwardField.setError(undefined);
+    });
+
+    const enabledInput = document.createElement("input");
+    enabledInput.type = "checkbox";
+    enabledInput.id = `s-forward-${index}-enabled`;
+    enabledInput.checked = forward.enabled;
+    enabledInput.setAttribute("aria-label", `规则 ${rowNumber} 启用`);
+    enabledInput.addEventListener("change", () => {
+      forward.enabled = enabledInput.checked;
+      forwardField.setError(undefined);
+    });
+    const enabledCell = el("div", "qs-forward-cell qs-forward-cell--center", [enabledInput]);
+    enabledCell.setAttribute("role", "cell");
+
+    const removeButton = el("button", "qs-icon-btn qs-forward-remove", [icon("i-trash")]);
+    removeButton.type = "button";
+    removeButton.title = "删除规则";
+    removeButton.setAttribute("aria-label", `删除规则 ${rowNumber}`);
+    removeButton.addEventListener("click", () => {
+      const current = state.forwards.indexOf(forward);
+      if (current === -1) {
+        return;
+      }
+      state.forwards.splice(current, 1);
+      forwardField.setError(undefined);
+      renderForwardRows();
+      addForwardButton.focus();
+    });
+    const actionsCell = el("div", "qs-forward-cell qs-forward-cell--actions", [removeButton]);
+    actionsCell.setAttribute("role", "cell");
+
+    function syncRemoteFields(): void {
+      const socks5 = forward.type === "socks5";
+      remoteHostInput.disabled = socks5;
+      remotePortInput.disabled = socks5;
+      remoteHostInput.placeholder = socks5 ? "—" : "db.internal";
+      remotePortInput.placeholder = socks5 ? "—" : "3306";
+      if (socks5) {
+        remoteHostCell.setError(undefined);
+        remotePortCell.setError(undefined);
+      }
+    }
+    typeSelect.addEventListener("change", () => {
+      forward.type = typeSelect.value as ForwardType;
+      syncRemoteFields();
+      forwardField.setError(undefined);
+    });
+    syncRemoteFields();
+
+    const root = el("div", "qs-forward-row", [
+      typeCell.root,
+      bindCell.root,
+      localPortCell.root,
+      remoteHostCell.root,
+      remotePortCell.root,
+      enabledCell,
+      actionsCell,
+    ]);
+    root.setAttribute("role", "row");
+
+    return {
+      root,
+      setErrors(errors: ForwardRowErrors): void {
+        bindCell.setError(errors.bind);
+        localPortCell.setError(errors.localPort);
+        remoteHostCell.setError(errors.remoteHost);
+        remotePortCell.setError(errors.remotePort);
+      },
+      firstInvalidControl(): HTMLElement | null {
+        return (
+          [bindInput, localPortInput, remoteHostInput, remotePortInput].find(
+            (input) => input.getAttribute("aria-invalid") === "true",
+          ) ?? null
+        );
+      },
+      focusLocalPort(): void {
+        localPortInput.focus();
+      },
+    };
+  }
+
+  const addForwardButton = el("button", "qs-btn qs-btn-secondary qs-btn-sm", [
+    icon("i-plus"),
+    "添加规则",
+  ]);
+  addForwardButton.type = "button";
+  addForwardButton.addEventListener("click", () => {
+    state.forwards.push({
+      type: "local",
+      bind: "127.0.0.1",
+      localPort: "",
+      remoteHost: "",
+      remotePort: "",
+      enabled: true,
+    });
+    forwardField.setError(undefined);
+    renderForwardRows();
+    forwardRows[forwardRows.length - 1]?.focusLocalPort();
+  });
+
+  function renderForwardRows(): void {
+    forwardRows = [];
+    forwardBody.replaceChildren();
+    state.forwards.forEach((forward, index) => {
+      const row = createForwardRow(forward, index);
+      forwardRows.push(row);
+      forwardBody.append(row.root);
+    });
+    const empty = state.forwards.length === 0;
+    forwardScroll.hidden = empty;
+    forwardEmpty.hidden = !empty;
+    if (empty) {
+      forwardField.setError(undefined);
+    }
+  }
+
+  function applyForwardErrors(): HTMLElement | null {
+    let first: HTMLElement | null = null;
+    state.forwards.forEach((forward, index) => {
+      const row = forwardRows[index];
+      if (!row) {
+        return;
+      }
+      row.setErrors(validateForwardRow(forward));
+      if (!first) {
+        first = row.firstInvalidControl();
+      }
+    });
+    return first;
+  }
+
+  function clearForwardRowErrors(): void {
+    for (const row of forwardRows) {
+      row.setErrors({});
+    }
+  }
+
+  renderForwardRows();
+
+  const forwardingPanel = el("div", "qs-editor-panel", [
+    formSection("规则", [
+      forwardField.root,
+      forwardEmpty,
+      el("div", "qs-forward-actions", [addForwardButton]),
+    ]),
+  ]);
   forwardingPanel.id = "qs-editor-panel-forwarding";
-  const terminalPanel = placeholderPanel(
-    "终端设置将在下一步接入",
-    "默认路径、登录后命令和会话日志会保存在这里；终端将在 M2 提供。",
-  );
+
+  // ---- Terminal tab ----
+  const defaultPathInput = textInput("s-default-path", state.defaultPath, "/home/deploy");
+  const defaultPathField = createField({
+    label: "默认路径",
+    control: defaultPathInput,
+    controlId: "s-default-path",
+    hint: "留空则使用账号自身的主目录。",
+    full: true,
+  });
+  defaultPathInput.addEventListener("input", () => {
+    state.defaultPath = defaultPathInput.value;
+  });
+
+  const startCommandInput = textInput("s-start-command", state.startCommand, "tmux new -A -s main");
+  const startCommandField = createField({
+    label: "登录后执行命令",
+    control: startCommandInput,
+    controlId: "s-start-command",
+    hint: "连接成功后在交互终端中执行，可留空。",
+    full: true,
+  });
+  startCommandInput.addEventListener("input", () => {
+    state.startCommand = startCommandInput.value;
+  });
+
+  const logEnabledInput = document.createElement("input");
+  logEnabledInput.type = "checkbox";
+  logEnabledInput.id = "s-log-enabled";
+  logEnabledInput.checked = state.logEnabled;
+  logEnabledInput.addEventListener("change", () => {
+    state.logEnabled = logEnabledInput.checked;
+  });
+  const logEnabledRow = el("label", "qs-check-row", [
+    logEnabledInput,
+    el("span", undefined, [
+      "启用会话日志",
+      el("small", undefined, ["终端将在 M2 提供，日志也将在 M2 生效"]),
+    ]),
+  ]);
+
+  const terminalGrid = el("div", "qs-form-grid", [
+    defaultPathField.root,
+    startCommandField.root,
+    logEnabledRow,
+  ]);
+
+  const terminalPanel = el("div", "qs-editor-panel", [
+    formSection("终端", [terminalGrid]),
+    inlineNote("i-terminal", "终端将在 M2 提供；M1 只保存这些设置。"),
+  ]);
   terminalPanel.id = "qs-editor-panel-terminal";
 
   const panels = [basicPanel, networkPanel, forwardingPanel, terminalPanel];
@@ -609,6 +1075,10 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     }
   }
 
+  function syncProxyFields(): void {
+    proxyFields.hidden = state.proxyType === "none";
+  }
+
   function syncSecretHints(): void {
     updatePasswordHint();
     updatePassphraseHint();
@@ -657,11 +1127,26 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
 
   function showFieldErrors(errors: FormErrors): void {
     clearFieldErrors();
+    clearForwardRowErrors();
     for (const [field, handle] of fieldErrors) {
       handle.setError(errors[field]);
     }
-    selectTab("basic");
-    const first = REQUIRED_ORDER.find((field) => errors[field] !== undefined);
+
+    const forwardTarget = errors.forwards === undefined ? null : applyForwardErrors();
+    const owner =
+      TAB_ERROR_FIELDS.find(({ fields }) =>
+        fields.some((field) => errors[field] !== undefined),
+      ) ?? TAB_ERROR_FIELDS[0];
+    selectTab(owner.tab);
+
+    if (owner.tab === "forwarding") {
+      const target = forwardTarget ?? addForwardButton;
+      target.scrollIntoView({ block: "center" });
+      target.focus();
+      return;
+    }
+
+    const first = owner.fields.find((field) => errors[field] !== undefined);
     if (!first) {
       return;
     }
@@ -721,6 +1206,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   });
 
   syncAuthPanels();
+  syncProxyFields();
   syncSecretHints();
   syncColorButtons();
   selectTab(state.tab);

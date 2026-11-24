@@ -59,6 +59,7 @@ impl TerminalSession {
                 read: self.read,
                 pending: self.pending,
                 close_rx,
+                eof_grace: EofGrace::default(),
             },
             TerminalWriter {
                 write: self.write,
@@ -74,6 +75,39 @@ pub struct TerminalReader {
     read: ChannelReadHalf,
     pending: VecDeque<TerminalOutput>,
     close_rx: watch::Receiver<bool>,
+    eof_grace: EofGrace,
+}
+
+/// Absolute deadline for the `exit-status`/`close` that follows EOF.
+///
+/// This must live on the reader, not in a single `next_output()` call: the
+/// production reader polls `next_output()` from a `select!` with an 8 ms
+/// ticker, so a local would be reset every time the pending future is
+/// cancelled and the grace period would never expire.
+#[derive(Debug, Default)]
+struct EofGrace {
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl EofGrace {
+    /// Starts the grace period once; repeated EOFs do not extend it.
+    fn observe_eof(&mut self, now: tokio::time::Instant) {
+        if self.deadline.is_none() {
+            self.deadline = Some(now + EOF_EXIT_GRACE);
+        }
+    }
+
+    fn deadline(&self) -> Option<tokio::time::Instant> {
+        self.deadline
+    }
+
+    fn is_expired(&self, now: tokio::time::Instant) -> bool {
+        matches!(self.deadline, Some(deadline) if now >= deadline)
+    }
+
+    fn clear(&mut self) {
+        self.deadline = None;
+    }
 }
 
 impl fmt::Debug for TerminalReader {
@@ -90,7 +124,6 @@ impl TerminalReader {
     /// locally, or when an exit status is unavailable after EOF. EOF alone is
     /// not terminal: OpenSSH sends `exit-status` afterwards.
     pub async fn next_output(&mut self) -> Result<Option<TerminalOutput>, CoreError> {
-        let mut eof_seen = false;
         loop {
             if let Some(output) = self.pending.pop_front() {
                 return Ok(Some(output));
@@ -100,44 +133,55 @@ impl TerminalReader {
                 return Ok(None);
             }
 
+            let now = tokio::time::Instant::now();
+            if self.eof_grace.is_expired(now) {
+                self.eof_grace.clear();
+                return Ok(None);
+            }
+            let deadline = self.eof_grace.deadline();
+
             tokio::select! {
                 msg = async {
-                    if eof_seen {
-                        // Give a well-behaved server time to deliver the
-                        // `exit-status` that follows EOF. A server that never
-                        // closes still cannot hang the reader forever.
-                        tokio::time::timeout(EOF_EXIT_GRACE, self.read.wait())
-                            .await
-                            .unwrap_or(None)
-                    } else {
-                        self.read.wait().await
+                    match deadline {
+                        Some(deadline) => {
+                            // Absolute deadline: a cancelled poll (the
+                            // production 8 ms ticker) cannot extend it.
+                            tokio::time::timeout_at(deadline, self.read.wait()).await
+                        }
+                        None => Ok(self.read.wait().await),
                     }
                 } => {
                     match msg {
-                        Some(ChannelMsg::Data { data }) => {
+                        Err(_) => {
+                            self.eof_grace.clear();
+                            return Ok(None);
+                        }
+                        Ok(Some(ChannelMsg::Data { data })) => {
                             return Ok(Some(TerminalOutput::Data(data.to_vec())));
                         }
-                        Some(ChannelMsg::ExtendedData { data, .. }) => {
+                        Ok(Some(ChannelMsg::ExtendedData { data, .. })) => {
                             return Ok(Some(TerminalOutput::Data(data.to_vec())));
                         }
-                        Some(ChannelMsg::ExitStatus { exit_status }) => {
+                        Ok(Some(ChannelMsg::ExitStatus { exit_status })) => {
                             return Ok(Some(TerminalOutput::ExitStatus(exit_status)));
                         }
                         // OpenSSH sends EOF before `exit-status` and `close`.
                         // Keep reading so a normal shell exit is classified as
                         // `remote_exit` instead of `network`.
-                        Some(ChannelMsg::Eof) => {
-                            eof_seen = true;
+                        Ok(Some(ChannelMsg::Eof)) => {
+                            self.eof_grace.observe_eof(tokio::time::Instant::now());
                         }
-                        Some(ChannelMsg::Close | ChannelMsg::Failure) | None => {
+                        Ok(Some(ChannelMsg::Close | ChannelMsg::Failure)) | Ok(None) => {
+                            self.eof_grace.clear();
                             return Ok(None);
                         }
-                        Some(_) => {}
+                        Ok(Some(_)) => {}
                     }
                 }
                 _ = self.close_rx.changed() => {
                     // A local close ends the reader even though russh keeps the
                     // channel's sender alive after we send CHANNEL_CLOSE.
+                    self.eof_grace.clear();
                     return Ok(None);
                 }
             }
@@ -246,12 +290,40 @@ impl SshClient {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_terminal_size;
+    use super::{normalize_terminal_size, EofGrace, EOF_EXIT_GRACE};
+    use std::time::Duration;
 
     #[test]
     fn terminal_size_is_clamped() {
         assert_eq!(normalize_terminal_size(0, 0), (2, 2));
         assert_eq!(normalize_terminal_size(80, 24), (80, 24));
         assert_eq!(normalize_terminal_size(999, 999), (500, 500));
+    }
+
+    #[test]
+    fn eof_grace_deadline_is_stable_across_cancelled_reads() {
+        let start = tokio::time::Instant::now();
+        let mut grace = EofGrace::default();
+        grace.observe_eof(start);
+        let deadline = grace.deadline().expect("EOF must start the grace period");
+        assert_eq!(deadline, start + EOF_EXIT_GRACE);
+
+        // The production reader polls in 8 ms slices and drops the pending
+        // future each tick. Reading the stored deadline repeatedly models
+        // those cancellations: the deadline must not move.
+        for _ in 0..1000 {
+            assert_eq!(grace.deadline(), Some(deadline));
+        }
+
+        // A duplicate EOF must not extend the original grace period either.
+        grace.observe_eof(start + Duration::from_millis(500));
+        assert_eq!(grace.deadline(), Some(deadline));
+
+        assert!(!grace.is_expired(deadline - Duration::from_millis(1)));
+        assert!(grace.is_expired(deadline));
+
+        grace.clear();
+        assert_eq!(grace.deadline(), None);
+        assert!(!grace.is_expired(start));
     }
 }

@@ -136,4 +136,11 @@ impl MemoryCredentialStore {
             .lock()
             .map_err(|_| VaultError::Unavailable(UNAVAILABLE.to_owned()))
     }
+
+    /// Number of stored credentials. Test-only: lets compensation tests assert
+    /// that no orphaned secret was left behind.
+    #[cfg(test)]
+    pub(crate) fn secret_count(&self) -> usize {
+        self.inner.lock().map(|guard| guard.len()).unwrap_or(0)
+    }
 }

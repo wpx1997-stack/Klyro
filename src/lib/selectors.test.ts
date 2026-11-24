@@ -70,7 +70,6 @@ function storeState(overrides: Partial<AppState> = {}): AppState {
     viewMode: "grid",
     loading: false,
     error: null,
-    connectionStatus: "idle",
     credentialWarning: false,
     ...overrides,
   };

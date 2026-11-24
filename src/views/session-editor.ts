@@ -170,6 +170,13 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     formMode === "update" &&
     state.credentialState === "present" &&
     editing?.authType === "key";
+  // `unavailable` means the vault could not be read, not that no password is
+  // saved. Distinguish it from `missing` so the hint never claims there is no
+  // saved credential.
+  const passwordUnavailable =
+    formMode === "update" &&
+    state.credentialState === "unavailable" &&
+    editing?.authType === "password";
 
   const fieldErrors = new Map<SessionFormField, FieldHandle>();
 
@@ -335,6 +342,10 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   function updatePasswordHint(): void {
     if (state.clearPassword) {
       passwordField.setHint("保存后将清除已保存的密码");
+    } else if (passwordUnavailable && state.password === "") {
+      passwordField.setHint(
+        "凭据库暂不可用，无法确认已保存的密码；留空保存将由后端保留或返回凭据错误",
+      );
     } else if (storedPassword && state.password === "") {
       passwordField.setHint("已保存，留空保持不变");
     } else if (storedPassword && state.password !== "") {

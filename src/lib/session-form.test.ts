@@ -89,6 +89,15 @@ describe("validateSessionForm", () => {
     expect(validateSessionForm(form, "update").password).toBe("请输入密码");
   });
 
+  it("allows a blank password on update when the credential store is unavailable", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      credentialState: "unavailable",
+      password: "",
+    };
+    expect(validateSessionForm(form, "update").password).toBeUndefined();
+  });
+
   it("requires a new password when clearing while staying password auth", () => {
     const form = { ...validForm(), password: "", clearPassword: true };
     expect(validateSessionForm(form, "update").password).toBe("请输入密码");
@@ -252,6 +261,33 @@ describe("toSessionFormDto", () => {
     expect(dto.keyPath).toBe("C:/keys/id_ed25519");
   });
 
+  it("does not send the password while key auth is selected", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      authType: "key",
+      keyPath: "C:/keys/id_ed25519",
+      password: "stale-password",
+      passphrase: "phrase",
+    };
+    const dto = toSessionFormDto(form);
+    expect(dto).not.toHaveProperty("password");
+    expect(dto.passphrase).toBe("phrase");
+    expect(dto.clearPassword).toBe(false);
+  });
+
+  it("does not send the passphrase while password auth is selected", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      authType: "password",
+      password: "secret",
+      passphrase: "stale-passphrase",
+    };
+    const dto = toSessionFormDto(form);
+    expect(dto.password).toBe("secret");
+    expect(dto).not.toHaveProperty("passphrase");
+    expect(dto.clearPassphrase).toBe(false);
+  });
+
   it("preserves forwards, network and terminal fields", () => {
     const forwards: ForwardFormState[] = [
       {
@@ -375,6 +411,15 @@ describe("connection test request", () => {
   it("requires a new password when the edited credential is missing", () => {
     const form: SessionFormState = { ...validForm(), password: "", credentialState: "missing" };
     expect(validateTestConnection(form, "update").password).toBe("请输入密码");
+  });
+
+  it("allows a blank password for a connection test when the vault is unavailable", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      password: "",
+      credentialState: "unavailable",
+    };
+    expect(validateTestConnection(form, "update").password).toBeUndefined();
   });
 
   it("requires a key path but not a passphrase for key auth", () => {

@@ -48,8 +48,10 @@ pub async fn test(
     let user = request.user.clone();
     let timeout = request.timeout_seconds.clamp(1, 120);
 
-    // Resolve secret material before any network activity.
-    let auth = resolve_auth(&request, vault.as_ref())?;
+    // Resolve secret material before any network activity. Credential-store
+    // reads can block (OS keychain / Credential Manager), so they run on the
+    // blocking pool instead of stalling an async worker.
+    let auth = resolve_auth_off_thread(request.clone(), Arc::clone(&vault)).await?;
 
     // Serialize known_hosts writes for the whole test.
     let _guard = lock.lock().await;
@@ -65,6 +67,7 @@ pub async fn test(
         trust_new: request.trust_new_host,
     };
 
+    // The timeout only covers the network phase, after secret resolution.
     let started = Instant::now();
     let outcome = tokio::time::timeout(Duration::from_secs(timeout), async move {
         let mut client = SshClient::connect(&config, known_hosts).await?;
@@ -89,6 +92,18 @@ pub async fn test(
         Ok(Err(core)) => Err(CommandError::from_core(core)),
         Err(_) => Err(CommandError::new("timeout", "连接超时")),
     }
+}
+
+/// Resolves the [`AuthMethod`] without blocking the async runtime: all
+/// credential-store reads happen inside [`tokio::task::spawn_blocking`]. A
+/// join failure maps to `internal` and never includes secret material.
+async fn resolve_auth_off_thread(
+    request: TestConnectionRequest,
+    vault: Arc<dyn CredentialStore>,
+) -> Result<AuthMethod, CommandError> {
+    tokio::task::spawn_blocking(move || resolve_auth(&request, vault.as_ref()))
+        .await
+        .map_err(|_| CommandError::internal("读取凭据失败"))?
 }
 
 /// Resolves the [`AuthMethod`] for a request, reading the vault when the
@@ -173,7 +188,7 @@ pub fn expand_key_path(path: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{expand_key_path, resolve_auth, test};
+    use super::{expand_key_path, resolve_auth, resolve_auth_off_thread, test};
     use crate::dto::TestConnectionRequest;
     use crate::error::CommandError;
     use crate::state::AppPaths;
@@ -293,6 +308,53 @@ mod tests {
             } => assert_eq!(passphrase.expose_secret(), "stored-passphrase"),
             _ => panic!("expected stored passphrase"),
         }
+    }
+
+    /// Records which thread performed the credential read.
+    struct ThreadRecordingVault {
+        thread: Arc<Mutex<Option<std::thread::ThreadId>>>,
+    }
+
+    impl CredentialStore for ThreadRecordingVault {
+        fn get(&self, _account: &str) -> Result<Option<SecretString>, crate::vault::VaultError> {
+            *self.thread.lock().unwrap() = Some(std::thread::current().id());
+            Ok(None)
+        }
+
+        fn set(
+            &self,
+            _account: &str,
+            _secret: &SecretString,
+        ) -> Result<(), crate::vault::VaultError> {
+            Ok(())
+        }
+
+        fn delete(&self, _account: &str) -> Result<(), crate::vault::VaultError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_auth_reads_the_vault_off_the_async_thread() {
+        let caller = std::thread::current().id();
+        let recorded = Arc::new(Mutex::new(None));
+        let vault: Arc<dyn CredentialStore> = Arc::new(ThreadRecordingVault {
+            thread: Arc::clone(&recorded),
+        });
+
+        let mut req = sample_request();
+        req.auth_type = AuthType::Key;
+        req.key_path = Some("C:/keys/id_ed25519".into());
+        req.passphrase = None;
+        req.session_id = Some("s-1".into());
+
+        resolve_auth_off_thread(req, vault).await.unwrap();
+
+        let read_on = recorded.lock().unwrap().expect("vault should be read");
+        assert_ne!(
+            read_on, caller,
+            "credential reads must not block the runtime"
+        );
     }
 
     #[test]

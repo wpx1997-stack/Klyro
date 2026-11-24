@@ -25,6 +25,7 @@ import type { Folder, Session } from "../ipc/types";
 import { runConnectionTest, testRequestFromSession } from "../lib/connection-flow";
 import { el, icon, showToast } from "../lib/dom";
 import { favoriteSessions, folderCounts, recentSessions, visibleSessions } from "../lib/selectors";
+import { applyAppearance } from "../lib/theme";
 import type { AppState, AppStore, ViewMode } from "../store/app-store";
 import { confirmUnknownHostKey } from "./host-key-dialog";
 import { openQuickConnect } from "./quick-connect";
@@ -268,8 +269,7 @@ function attachFolderDropTarget(
 function updateSubtitle(subtitle: HTMLElement, state: Readonly<AppState>): void {
   const total = state.sessions.length;
   const folders = state.folders.length;
-  const status = state.connectionStatus === "success" ? "已连接" : "未连接";
-  subtitle.replaceChildren(`${total} 个会话 · ${folders} 个分组 · ${status}`);
+  subtitle.replaceChildren(`${total} 个会话 · ${folders} 个分组`);
 }
 
 function updateWarning(warning: HTMLElement, state: Readonly<AppState>): void {
@@ -771,10 +771,23 @@ async function confirmDeleteSession(store: AppStore, session: Session): Promise<
   }
 }
 
+/**
+ * Retries the initial load. On success the loaded settings are applied exactly
+ * like boot (via `applyAppearance`), so a retry never leaves stale theme
+ * attributes behind.
+ */
+async function retryLoad(store: AppStore): Promise<void> {
+  await store.loadAll();
+  const snapshot = store.snapshot();
+  if (!snapshot.error && snapshot.settings) {
+    applyAppearance(snapshot.settings);
+  }
+}
+
 function errorState(error: IpcError, store: AppStore): HTMLElement {
   const retry = el("button", "qs-btn qs-btn-secondary", [icon("i-refresh"), "重试"]);
   retry.type = "button";
-  retry.addEventListener("click", () => void store.loadAll());
+  retry.addEventListener("click", () => void retryLoad(store));
 
   return el("div", "qs-error-state", [
     el("div", "qs-error-state__icon", [icon("i-alert-circle")]),

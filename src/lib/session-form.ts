@@ -203,8 +203,13 @@ function requiresPassword(state: SessionFormState, mode: SessionFormMode): boole
   // Editing keeps the stored password unless the credential is gone or the
   // user explicitly asked to clear it. A session saved with key auth has no
   // stored password, so switching to password auth requires a new one.
-  const hasStoredPassword = state.credentialState === "present" && state.savedAuthType !== "key";
-  return !hasStoredPassword || state.clearPassword;
+  // `unavailable` means we could not read the vault, not that no password is
+  // saved: allow a blank save and let the backend preserve it or report a
+  // credential failure.
+  const mayHaveStoredPassword =
+    state.savedAuthType !== "key" &&
+    (state.credentialState === "present" || state.credentialState === "unavailable");
+  return !mayHaveStoredPassword || state.clearPassword;
 }
 
 const JUMP_HOST_PATTERN = /^[^@\s]+@(?:\[[0-9a-fA-F:.]+\]|[^\s:@]+)(?::(\d+))?$/;
@@ -428,8 +433,12 @@ export function toForwardDto(state: ForwardFormState): ForwardForm {
 
 /** Builds the DTO submitted to `create_session` / `update_session`. */
 export function toSessionFormDto(state: SessionFormState): SessionForm {
-  const password = state.password === "" ? undefined : state.password;
-  const passphrase = state.passphrase === "" ? undefined : state.passphrase;
+  // Never send the secret belonging to the inactive auth mode: a stale value
+  // typed before switching methods must not reach the backend.
+  const password =
+    state.authType === "password" && state.password !== "" ? state.password : undefined;
+  const passphrase =
+    state.authType === "key" && state.passphrase !== "" ? state.passphrase : undefined;
 
   return {
     name: state.name.trim(),
@@ -456,7 +465,9 @@ export function toSessionFormDto(state: SessionFormState): SessionForm {
     forwards: state.forwards.map(toForwardDto),
     ...(password !== undefined ? { password } : {}),
     ...(passphrase !== undefined ? { passphrase } : {}),
-    clearPassword: state.clearPassword && password === undefined,
-    clearPassphrase: state.clearPassphrase && passphrase === undefined,
+    clearPassword:
+      state.authType === "password" && state.clearPassword && password === undefined,
+    clearPassphrase:
+      state.authType === "key" && state.clearPassphrase && passphrase === undefined,
   };
 }

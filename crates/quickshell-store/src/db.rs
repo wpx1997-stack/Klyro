@@ -56,6 +56,15 @@ impl Store {
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
 
+        // A database written by a newer application may contain columns or
+        // invariants this build does not know about. Never silently run against
+        // it: downgrading could corrupt data.
+        if version > MIGRATIONS.len() as i64 {
+            return Err(StoreError::Migration(
+                "database is newer than this application".into(),
+            ));
+        }
+
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             let target = (i + 1) as i64;
             let tx = self
@@ -91,7 +100,25 @@ pub(crate) fn now_rfc3339() -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::Store;
+    use crate::{Store, StoreError};
+
+    #[test]
+    fn rejects_a_database_from_a_newer_application() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("quickshell.db");
+        // Simulate a future application that has applied two migrations.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        drop(conn);
+
+        match Store::open(&path) {
+            Err(StoreError::Migration(message)) => {
+                assert!(message.contains("newer than this application"));
+            }
+            Err(other) => panic!("unexpected error: {other:?}"),
+            Ok(_) => panic!("a newer database must not be opened"),
+        }
+    }
 
     #[test]
     fn migration_sets_user_version_and_is_idempotent() {

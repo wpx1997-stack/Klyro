@@ -149,6 +149,16 @@ impl SessionInput {
         if !(1..=120).contains(&self.timeout) {
             return Err(StoreError::InvalidInput("超时必须在 1–120 秒之间".into()));
         }
+        if self.auth_type == AuthType::Key
+            && self
+                .key_path
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+        {
+            return Err(StoreError::InvalidInput("公钥认证需要提供私钥路径".into()));
+        }
         match self.proxy_type {
             ProxyType::None => {}
             ProxyType::Http | ProxyType::Socks5 => {
@@ -475,6 +485,26 @@ mod tests {
             .unwrap();
         store.delete_folder("f-prod").unwrap();
         assert_eq!(store.get_session("s-1").unwrap().folder_id, None);
+    }
+
+    #[test]
+    fn key_auth_requires_a_key_path() {
+        for key_path in [None, Some(""), Some("   ")] {
+            let mut input = sample_input("key-session", None);
+            input.auth_type = AuthType::Key;
+            input.key_path = key_path.map(String::from);
+            match input.validate() {
+                Err(StoreError::InvalidInput(message)) => {
+                    assert!(message.contains("私钥路径"));
+                }
+                other => panic!("unexpected validation result: {other:?}"),
+            }
+        }
+
+        let mut valid = sample_input("key-session", None);
+        valid.auth_type = AuthType::Key;
+        valid.key_path = Some("C:/keys/id_ed25519".into());
+        valid.validate().unwrap();
     }
 
     #[test]

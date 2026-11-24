@@ -68,6 +68,24 @@ impl std::fmt::Debug for SecretSnapshot {
     }
 }
 
+impl SecretSnapshot {
+    /// The non-empty secrets in this snapshot keyed by their account name for
+    /// `id`, in password-then-passphrase order.
+    ///
+    /// Used to copy a session's credentials to a new id while tracking exactly
+    /// which accounts were written, so a partial copy can be rolled back.
+    pub fn entries(&self, id: &str) -> Vec<(String, SecretString)> {
+        let mut entries = Vec::new();
+        if let Some(password) = &self.password {
+            entries.push((password_account(id), password.clone()));
+        }
+        if let Some(passphrase) = &self.passphrase {
+            entries.push((passphrase_account(id), passphrase.clone()));
+        }
+        entries
+    }
+}
+
 /// Treat an empty string as "no secret", per the "empty = None" convention.
 fn non_empty(secret: Option<SecretString>) -> Option<SecretString> {
     secret.filter(|s| !s.expose_secret().is_empty())

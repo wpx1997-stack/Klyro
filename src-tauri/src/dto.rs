@@ -195,7 +195,9 @@ pub struct SessionFormDto {
     pub forwards: Vec<ForwardFormDto>,
     pub password: Option<String>,
     pub passphrase: Option<String>,
+    #[serde(default)]
     pub clear_password: bool,
+    #[serde(default)]
     pub clear_passphrase: bool,
 }
 
@@ -405,5 +407,28 @@ mod tests {
         assert_eq!(form.auth_type, AuthType::Password);
         let input = form.into_input().unwrap();
         assert_eq!(input.host, "h");
+    }
+
+    #[test]
+    fn session_form_dto_defaults_clear_flags_to_false() {
+        let json = r#"{
+            "name": "web",
+            "host": "h",
+            "port": 22,
+            "user": "u",
+            "authType": "password",
+            "proxyType": "none",
+            "keepalive": 30,
+            "timeout": 10,
+            "autoReconnect": true,
+            "logEnabled": true,
+            "tags": [],
+            "color": "blue",
+            "favorite": false,
+            "forwards": []
+        }"#;
+        let form: SessionFormDto = serde_json::from_str(json).unwrap();
+        assert!(!form.clear_password);
+        assert!(!form.clear_passphrase);
     }
 }

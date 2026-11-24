@@ -20,7 +20,10 @@
     --qs-color-accent-border: color-mix(in srgb, var(--qs-color-accent) 32%, transparent);
     --qs-color-accent-hover: color-mix(in srgb, var(--qs-color-accent) 86%, var(--qs-white));
     --qs-color-accent-strong: color-mix(in srgb, var(--qs-color-accent) 84%, var(--qs-black));
-    --qs-color-on-accent: var(--qs-white);
+    /* Dark ink on every accent (and danger) fill: white fails ~4.5:1 on the
+     * lighter accents (e.g. cyan 2.1:1, amber 2.5:1); black clears 4.5:1 on
+     * all five accents, their strong gradient end and the danger fill. */
+    --qs-color-on-accent: var(--qs-black);
 
     /* Status */
     --qs-color-danger: var(--qs-red);

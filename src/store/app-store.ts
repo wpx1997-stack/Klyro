@@ -17,7 +17,6 @@ import { formStateFromSession, toSessionFormDto } from "../lib/session-form";
  */
 export type ViewFilter = "all" | "recent" | "favorites" | "ungrouped" | string;
 export type ViewMode = "grid" | "list";
-export type ConnectionStatus = "idle" | "testing" | "success" | "error";
 
 export interface AppState {
   folders: Folder[];
@@ -28,7 +27,6 @@ export interface AppState {
   viewMode: ViewMode;
   loading: boolean;
   error: IpcError | null;
-  connectionStatus: ConnectionStatus;
   credentialWarning: boolean;
 }
 
@@ -48,7 +46,6 @@ export class AppStore {
       viewMode: "grid",
       loading: false,
       error: null,
-      connectionStatus: "idle",
       credentialWarning: false,
     };
   }

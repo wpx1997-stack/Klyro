@@ -126,9 +126,18 @@ pub fn create(
             Ok(to_session_dto(created, state))
         }
         Err(error) => {
-            // Roll back the secrets we just wrote.
-            let _ = delete_secrets(vault, &id);
-            Err(error.into())
+            let primary = CommandError::from(error);
+            // Compensate only the accounts this create actually wrote; deleting
+            // an account that was never set could remove an unrelated secret.
+            let accounts: Vec<String> = changes
+                .set
+                .iter()
+                .map(|(account, _)| account.clone())
+                .collect();
+            match delete_secret_accounts(vault, accounts.iter().map(String::as_str)) {
+                Ok(()) => Err(primary),
+                Err(_) => Err(compensation_failure("创建会话", &id, &primary.code)),
+            }
         }
     }
 }
@@ -141,16 +150,15 @@ pub fn update(
     id: &str,
     form: SessionFormDto,
 ) -> Result<SessionDto, CommandError> {
-    let existing = store.get_session(id)?;
-    let snapshot = snapshot_secrets(vault, id)?;
-
     let mut form = form;
     let password = form.password.take().map(SecretString::from);
     let passphrase = form.passphrase.take().map(SecretString::from);
     let clear_password = form.clear_password;
     let clear_passphrase = form.clear_passphrase;
-    let input = form.into_input()?;
 
+    // Validate before touching the database or the credential store.
+    let input = form.into_input()?;
+    let existing = store.get_session(id)?;
     let changes = plan_secret_changes(
         SecretMode::Update,
         id,
@@ -161,16 +169,27 @@ pub fn update(
         clear_password,
         clear_passphrase,
     )?;
-    if let Err(error) = apply_secret_changes(vault, &changes) {
+
+    // A folder/favorite/note-only edit plans no credential operations. It must
+    // not require the vault at all: snapshotting here would make such an edit
+    // fail whenever the credential store is unavailable.
+    let snapshot = if changes.set.is_empty() && changes.delete.is_empty() {
+        None
+    } else {
+        Some(snapshot_secrets(vault, id)?)
+    };
+
+    if let Some(snapshot) = &snapshot
+        && let Err(error) = apply_secret_changes(vault, &changes)
+    {
         // `apply_secret_changes` deletes-then-sets, so it may have removed an
         // old credential before failing on the new one. Roll the snapshot back
         // before reporting the failure; if the rollback itself fails, report
         // `internal` (without any secret value).
-        return match restore_secrets(vault, id, &snapshot) {
-            Ok(()) => Err(error.into()),
-            Err(_) => Err(CommandError::internal(
-                "凭据更新失败且回滚失败，凭据可能未完全同步",
-            )),
+        let primary = CommandError::from(error);
+        return match restore_secrets(vault, id, snapshot) {
+            Ok(()) => Err(primary),
+            Err(_) => Err(compensation_failure("更新会话", id, &primary.code)),
         };
     }
 
@@ -180,9 +199,14 @@ pub fn update(
             Ok(to_session_dto(updated, state))
         }
         Err(error) => {
-            // Restore the pre-update credential snapshot.
-            let _ = restore_secrets(vault, id, &snapshot);
-            Err(error.into())
+            let primary = CommandError::from(error);
+            match snapshot {
+                None => Err(primary),
+                Some(snapshot) => match restore_secrets(vault, id, &snapshot) {
+                    Ok(()) => Err(primary),
+                    Err(_) => Err(compensation_failure("更新会话", id, &primary.code)),
+                },
+            }
         }
     }
 }
@@ -196,16 +220,29 @@ pub fn delete(
     id: &str,
 ) -> Result<(), CommandError> {
     // Resolve `not_found` before touching any credentials.
-    let _ = store.get_session(id)?;
+    store.get_session(id)?;
     let snapshot = snapshot_secrets(vault, id)?;
-    delete_secrets(vault, id)?;
+
+    // `delete_secrets` removes the password first, then the passphrase. If the
+    // second delete fails the first one has already happened, so restore the
+    // snapshot before reporting the failure.
+    if let Err(error) = delete_secrets(vault, id) {
+        let primary = CommandError::from(error);
+        return match restore_secrets(vault, id, &snapshot) {
+            Ok(()) => Err(primary),
+            Err(_) => Err(compensation_failure("删除会话", id, &primary.code)),
+        };
+    }
 
     match store.delete_session(id) {
         Ok(()) => Ok(()),
         Err(error) => {
+            let primary = CommandError::from(error);
             // Restore the credentials we just deleted.
-            let _ = restore_secrets(vault, id, &snapshot);
-            Err(error.into())
+            match restore_secrets(vault, id, &snapshot) {
+                Ok(()) => Err(primary),
+                Err(_) => Err(compensation_failure("删除会话", id, &primary.code)),
+            }
         }
     }
 }
@@ -223,8 +260,19 @@ pub fn duplicate(
     let snapshot = snapshot_secrets(vault, id)?;
 
     let new_id = Uuid::new_v4().to_string();
-    // Copy the source's secrets (if any) to the new id.
-    restore_secrets(vault, &new_id, &snapshot)?;
+    // Copy the source's secrets (if any) to the new id, remembering exactly
+    // which accounts were written so a partial copy can be rolled back.
+    let mut copied_accounts: Vec<String> = Vec::new();
+    for (account, secret) in snapshot.entries(&new_id) {
+        if let Err(error) = vault.set(&account, &secret) {
+            let primary = CommandError::from(error);
+            return match delete_secret_accounts(vault, copied_accounts.iter().map(String::as_str)) {
+                Ok(()) => Err(primary),
+                Err(_) => Err(compensation_failure("复制会话", id, &primary.code)),
+            };
+        }
+        copied_accounts.push(account);
+    }
 
     let name = unique_duplicate_name(store, &source.name);
     let input = duplicate_input(&source, name);
@@ -235,18 +283,54 @@ pub fn duplicate(
             Ok(to_session_dto(created, state))
         }
         Err(error) => {
-            // Roll back the copied secrets.
-            let _ = delete_secrets(vault, &new_id);
-            Err(error.into())
+            let primary = CommandError::from(error);
+            // Roll back only the copied secrets.
+            match delete_secret_accounts(vault, copied_accounts.iter().map(String::as_str)) {
+                Ok(()) => Err(primary),
+                Err(_) => Err(compensation_failure("复制会话", id, &primary.code)),
+            }
         }
     }
 }
 
-/// Deletes both credential accounts for a session. Fails on the first error.
+/// Deletes both credential accounts for a session. Attempts both deletes even
+/// when the first fails, returning the first error.
 fn delete_secrets(vault: &dyn CredentialStore, id: &str) -> Result<(), VaultError> {
-    vault.delete(&password_account(id))?;
-    vault.delete(&passphrase_account(id))?;
-    Ok(())
+    let password = password_account(id);
+    let passphrase = passphrase_account(id);
+    delete_secret_accounts(vault, [password.as_str(), passphrase.as_str()])
+}
+
+/// Deletes the given credential accounts, attempting every delete. Returns the
+/// first error if any delete failed.
+fn delete_secret_accounts<'a>(
+    vault: &dyn CredentialStore,
+    accounts: impl IntoIterator<Item = &'a str>,
+) -> Result<(), VaultError> {
+    let mut first_error = None;
+    for account in accounts {
+        if let Err(error) = vault.delete(account)
+            && first_error.is_none()
+        {
+            first_error = Some(error);
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Builds the surfaced error for a primary operation that failed *and* whose
+/// credential compensation also failed. Details are non-secret: the session id
+/// and the primary error code only.
+fn compensation_failure(action: &str, id: &str, primary_code: &str) -> CommandError {
+    CommandError::internal(format!("{action}失败且凭据回滚失败，凭据可能未完全同步")).with_details(
+        serde_json::json!({
+            "sessionId": id,
+            "primaryCode": primary_code,
+        }),
+    )
 }
 
 /// Builds a [`SessionInput`] for a duplicate: non-secret config and forwarding
@@ -312,6 +396,7 @@ mod tests {
     use crate::vault::{MemoryCredentialStore, passphrase_account, password_account};
     use secrecy::ExposeSecret;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Returns a [`SessionFormDto`] mirroring the store tests' sample input,
     /// with a fixed password of `qs-test-password`.
@@ -357,6 +442,9 @@ mod tests {
         /// When set, `set` fails only for this exact account (used to simulate
         /// a partial apply: deletes succeed, but writing the new secret fails).
         fail_set_account: Option<String>,
+        /// When set, the first `delete` for this exact account fails.
+        fail_delete_account_once: Option<String>,
+        delete_once_used: AtomicBool,
         /// When set, `get` / `set` / `delete` delegate here instead of doing
         /// nothing.
         inner: Option<Arc<MemoryCredentialStore>>,
@@ -377,17 +465,30 @@ mod tests {
             }
         }
 
-        fn fail_on_delete() -> Self {
-            FailingVault {
-                fail_delete: true,
-                ..Default::default()
-            }
-        }
-
         /// Delegates reads and deletes to `inner` but fails `set` for `account`.
         fn fail_set_for(account: String, inner: Arc<MemoryCredentialStore>) -> Self {
             FailingVault {
                 fail_set_account: Some(account),
+                inner: Some(inner),
+                ..Default::default()
+            }
+        }
+
+        /// Fails only the first `delete` for `account`, so a compensation
+        /// restore can succeed afterwards.
+        fn fail_delete_once_for(account: String, inner: Arc<MemoryCredentialStore>) -> Self {
+            FailingVault {
+                fail_delete_account_once: Some(account),
+                inner: Some(inner),
+                ..Default::default()
+            }
+        }
+
+        /// Delegates reads and writes to `inner`, but fails every delete (used
+        /// to make a rollback fail after a primary database failure).
+        fn fail_delete_with(inner: Arc<MemoryCredentialStore>) -> Self {
+            FailingVault {
+                fail_delete: true,
                 inner: Some(inner),
                 ..Default::default()
             }
@@ -419,6 +520,11 @@ mod tests {
             if self.fail_delete {
                 return Err(VaultError::Unavailable("forced".into()));
             }
+            if self.fail_delete_account_once.as_deref() == Some(account)
+                && !self.delete_once_used.swap(true, Ordering::SeqCst)
+            {
+                return Err(VaultError::Unavailable("forced".into()));
+            }
             if let Some(inner) = &self.inner {
                 return inner.delete(account);
             }
@@ -426,20 +532,40 @@ mod tests {
         }
     }
 
-    /// A [`SessionRepository`] wrapping a real [`Store`] whose update/delete
-    /// operations can be forced to fail (as a `database`-code error).
+    /// A [`SessionRepository`] wrapping a real [`Store`] whose create/update/
+    /// delete operations can be forced to fail (as a `database`-code error).
     struct FailingStore {
         inner: Store,
+        fail_create: bool,
         fail_update: bool,
         fail_delete: bool,
     }
 
     impl FailingStore {
+        fn fail_on_create(inner: Store) -> Self {
+            FailingStore {
+                inner,
+                fail_create: true,
+                fail_update: false,
+                fail_delete: false,
+            }
+        }
+
         fn fail_on_update(inner: Store) -> Self {
             FailingStore {
                 inner,
+                fail_create: false,
                 fail_update: true,
                 fail_delete: false,
+            }
+        }
+
+        fn fail_on_delete(inner: Store) -> Self {
+            FailingStore {
+                inner,
+                fail_create: false,
+                fail_update: false,
+                fail_delete: true,
             }
         }
     }
@@ -458,6 +584,9 @@ mod tests {
             id: &str,
             input: &SessionInput,
         ) -> Result<Session, StoreError> {
+            if self.fail_create {
+                return Err(StoreError::Migration("forced failure".into()));
+            }
             self.inner.create_session(id, input)
         }
 
@@ -486,6 +615,22 @@ mod tests {
         }
     }
 
+    /// Asserts the secret appears in none of the SQLite files that exist at
+    /// `dir`. Under WAL the row may live in `qs.db-wal` until a checkpoint, so
+    /// every journal file must be scanned.
+    fn assert_secret_absent_from_db_files(dir: &std::path::Path, secret: &str) {
+        for name in ["qs.db", "qs.db-wal", "qs.db-shm"] {
+            let path = dir.join(name);
+            if let Ok(bytes) = std::fs::read(&path) {
+                assert!(
+                    !String::from_utf8_lossy(&bytes).contains(secret),
+                    "{} contains the secret",
+                    path.display()
+                );
+            }
+        }
+    }
+
     #[test]
     fn create_password_session_writes_vault_and_not_db_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -502,8 +647,58 @@ mod tests {
                 .expose_secret(),
             "qs-test-password"
         );
-        let bytes = std::fs::read(dir.path().join("qs.db")).unwrap();
-        assert!(!String::from_utf8_lossy(&bytes).contains("qs-test-password"));
+        // The row really exists before we inspect the files.
+        assert!(store.get_session(&dto.id).is_ok());
+        // Closing the connection checkpoints/removes the WAL; scan whatever
+        // remains so the assertion is meaningful under WAL.
+        drop(store);
+        assert_secret_absent_from_db_files(dir.path(), "qs-test-password");
+    }
+
+    #[test]
+    fn create_rolls_back_secrets_when_db_insert_fails() {
+        let mut store = FailingStore::fail_on_create(Store::open_in_memory().unwrap());
+        let vault = MemoryCredentialStore::default();
+        let err = create(&mut store, &vault, sample_form()).unwrap_err();
+        assert_eq!(err.code, "database");
+        assert_eq!(vault.secret_count(), 0);
+        assert!(store.list_sessions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_cleanup_surfaces_an_internal_error() {
+        let mut store = FailingStore::fail_on_create(Store::open_in_memory().unwrap());
+        let inner = Arc::new(MemoryCredentialStore::default());
+        // Writes succeed, so the secret is applied; deletes fail, so the
+        // database-failure cleanup cannot complete.
+        let vault = FailingVault::fail_delete_with(Arc::clone(&inner));
+        let err = create(&mut store, &vault, sample_form()).unwrap_err();
+        assert_eq!(err.code, "internal");
+        assert!(err.message.contains("凭据可能未完全同步"));
+        let details = err.details.expect("compensation errors carry details");
+        assert_eq!(details["primaryCode"], "database");
+    }
+
+    #[test]
+    fn non_secret_update_does_not_require_the_vault() {
+        let mut store = Store::open_in_memory().unwrap();
+        store.create_folder("f-prod", "生产", None).unwrap();
+        let vault = MemoryCredentialStore::default();
+        let created = create(&mut store, &vault, sample_form()).unwrap();
+
+        // A folder/favorite/note-only edit plans no secret operations, so an
+        // unavailable credential store must not fail it.
+        let mut form = sample_form();
+        form.password = None;
+        form.folder_id = Some("f-prod".into());
+        form.favorite = true;
+        form.note = Some("只改备注".into());
+        let failing = FailingVault::fail_on_get();
+        let updated = update(&mut store, &failing, &created.id, form).unwrap();
+        assert_eq!(updated.folder_id.as_deref(), Some("f-prod"));
+        assert!(updated.favorite);
+        assert_eq!(updated.note.as_deref(), Some("只改备注"));
+        assert_eq!(updated.credential_state, CredentialState::Unavailable);
     }
 
     #[test]
@@ -620,11 +815,86 @@ mod tests {
     #[test]
     fn delete_aborts_when_vault_delete_fails() {
         let mut store = Store::open_in_memory().unwrap();
-        let vault = FailingVault::fail_on_delete();
-        let created = create(&mut store, &vault, sample_form()).unwrap();
-        let err = delete(&mut store, &vault, &created.id).unwrap_err();
+        let inner = Arc::new(MemoryCredentialStore::default());
+        let created = create(&mut store, inner.as_ref(), sample_form()).unwrap();
+
+        // The password delete fails once; restoring the snapshot then succeeds.
+        let failing =
+            FailingVault::fail_delete_once_for(password_account(&created.id), Arc::clone(&inner));
+        let err = delete(&mut store, &failing, &created.id).unwrap_err();
         assert_eq!(err.code, "credential");
         assert!(store.get_session(&created.id).is_ok());
+        assert_eq!(
+            inner
+                .get(&password_account(&created.id))
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "qs-test-password"
+        );
+    }
+
+    #[test]
+    fn delete_restores_password_when_the_second_secret_delete_fails() {
+        let mut store = Store::open_in_memory().unwrap();
+        let inner = Arc::new(MemoryCredentialStore::default());
+        let created = create(&mut store, inner.as_ref(), sample_form()).unwrap();
+
+        // A password-only session still attempts to delete its (empty)
+        // passphrase account. Fail that second delete once so the already
+        // deleted password must be restored.
+        let failing =
+            FailingVault::fail_delete_once_for(passphrase_account(&created.id), Arc::clone(&inner));
+        let err = delete(&mut store, &failing, &created.id).unwrap_err();
+        assert_eq!(err.code, "credential");
+        assert!(store.get_session(&created.id).is_ok());
+        assert_eq!(
+            inner
+                .get(&password_account(&created.id))
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "qs-test-password"
+        );
+    }
+
+    #[test]
+    fn delete_restores_secrets_when_db_delete_fails() {
+        let mut real = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+        let created = create(&mut real, &vault, sample_form()).unwrap();
+        let mut store = FailingStore::fail_on_delete(real);
+
+        let err = delete(&mut store, &vault, &created.id).unwrap_err();
+        assert_eq!(err.code, "database");
+        assert!(store.get_session(&created.id).is_ok());
+        assert_eq!(
+            vault
+                .get(&password_account(&created.id))
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "qs-test-password"
+        );
+    }
+
+    #[test]
+    fn delete_reports_compensation_failure_when_db_and_restore_fail() {
+        let mut real = Store::open_in_memory().unwrap();
+        let inner = Arc::new(MemoryCredentialStore::default());
+        let created = create(&mut real, inner.as_ref(), sample_form()).unwrap();
+        let mut store = FailingStore::fail_on_delete(real);
+        // Reads succeed (so the snapshot is taken and deletes succeed), but a
+        // later restore write fails.
+        let vault = FailingVault {
+            fail_set: true,
+            inner: Some(Arc::clone(&inner)),
+            ..Default::default()
+        };
+
+        let err = delete(&mut store, &vault, &created.id).unwrap_err();
+        assert_eq!(err.code, "internal");
+        assert!(err.message.contains("凭据可能未完全同步"));
     }
 
     #[test]
@@ -642,6 +912,63 @@ mod tests {
                 .unwrap()
                 .expose_secret(),
             "qs-test-password"
+        );
+    }
+
+    #[test]
+    fn duplicate_uses_an_incrementing_suffix_on_name_collision() {
+        let mut store = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+        let created = create(&mut store, &vault, sample_form()).unwrap();
+        let first = duplicate(&mut store, &vault, &created.id).unwrap();
+        let second = duplicate(&mut store, &vault, &created.id).unwrap();
+        assert_eq!(first.name, "prod-web-01 副本");
+        assert_eq!(second.name, "prod-web-01 副本 2");
+    }
+
+    #[test]
+    fn duplicate_cleans_up_copied_secrets_when_db_insert_fails() {
+        let mut real = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+        let created = create(&mut real, &vault, sample_form()).unwrap();
+        let mut store = FailingStore::fail_on_create(real);
+
+        let err = duplicate(&mut store, &vault, &created.id).unwrap_err();
+        assert_eq!(err.code, "database");
+        // Only the source's secret remains; the copy's account was removed.
+        assert_eq!(vault.secret_count(), 1);
+        assert_eq!(
+            vault
+                .get(&password_account(&created.id))
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "qs-test-password"
+        );
+    }
+
+    #[test]
+    fn credential_state_maps_missing_and_not_required() {
+        let mut store = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+        let password_session = create(&mut store, &vault, sample_form()).unwrap();
+        vault
+            .delete(&password_account(&password_session.id))
+            .unwrap();
+        assert_eq!(
+            credential_state(&vault, &store.get_session(&password_session.id).unwrap()),
+            CredentialState::Missing
+        );
+
+        let mut key_form = sample_form();
+        key_form.auth_type = AuthType::Key;
+        key_form.key_path = Some("C:/keys/id_ed25519".into());
+        key_form.password = None;
+        key_form.passphrase = None;
+        let key_session = create(&mut store, &vault, key_form).unwrap();
+        assert_eq!(
+            credential_state(&vault, &store.get_session(&key_session.id).unwrap()),
+            CredentialState::NotRequired
         );
     }
 

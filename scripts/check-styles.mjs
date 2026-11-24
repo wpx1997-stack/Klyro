@@ -81,14 +81,29 @@ for (const file of walk(join(root, "src", "styles"), [".css"])) {
   });
 }
 
-const styleColorAssignment = /\.style\.(color|backgroundColor|borderColor)\s*(=|\.)/;
+// Direct style assignments that carry a color. `background` is included
+// alongside the `*Color` properties so shorthand writes cannot slip through.
+const styleColorAssignment =
+  /\.style\.(?:color|backgroundColor|borderColor|borderBlockColor|borderInlineColor|outlineColor|background|fill|stroke|caretColor|textDecorationColor)\s*(=|\.)/;
+
+// `style.setProperty(...)` is the other way to write an inline color. Reject a
+// color-named property (including CSS custom properties mentioning "color") and
+// any inline color literal passed as the value.
+const styleSetPropertyColorProperty =
+  /\.style\.setProperty\s*\(\s*["'`](?:[^"'`]*color[^"'`]*|background(?:-color)?|fill|stroke)["'`]\s*,/i;
+const styleSetPropertyColorLiteral =
+  /\.style\.setProperty\s*\([^;]*?(?:#[\da-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\()/;
 
 for (const file of walk(join(root, "src"), [".ts", ".tsx"])) {
   const rel = relative(root, file);
   const source = stripComments(readFileSync(file, "utf8"), true);
   const lines = source.split("\n");
   lines.forEach((line, index) => {
-    if (styleColorAssignment.test(line)) {
+    if (
+      styleColorAssignment.test(line) ||
+      styleSetPropertyColorProperty.test(line) ||
+      styleSetPropertyColorLiteral.test(line)
+    ) {
       errors.push(`${rel}:${index + 1}: 禁止在 TypeScript 中直接赋值颜色`);
     }
   });

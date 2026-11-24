@@ -477,14 +477,14 @@ known_hosts 写入是全局串行化的：`AppState` 持有 `tokio::sync::Mutex<
 检查；**deferred** = 按设计留到后续里程碑。M1 没有文件日志（仅致命启动错误写 stderr
 和错误弹框，内容为通用错误信息，不含秘密）。
 
-- [x] 新建/重命名/删除分组；删除分组后会话回到未分组。— live（T14 新建/删除；T10 重命名和删除分组回未分组）+ unit（`delete_folder_sets_session_folder_to_null`）。
+- [x] 新建/重命名/删除分组；删除分组后会话回到未分组。— live（T14 新建/删除；T10 重命名/删除分组）+ unit（`delete_folder_sets_session_folder_to_null`）；删除分组回未分组为 combined（T14 删除后的界面检查 + 上列 unit），未单独做 live 数据核对。
 - [x] 新建/编辑/复制/删除密码会话和公钥会话；重启 App 后仍在。— live（T14 两种认证、编辑/复制/删除、进程重启后仍存在）。
 - [x] 复制会话生成 `"<原名> 副本"`，凭据一并复制，最近连接为空。— live 名称/凭据（T14）；unit（`duplicate_copies_config_and_secret_with_new_name` 覆盖副本 `last_connected_at = None`）。
 - [x] 密码/口令只出现在 Credential Manager；SQLite 字节扫描和日志中无秘密。— live：app-data（db / wal / shm / known_hosts）按字节扫描 clean，`cmdkey` 仅见会话凭据；M1 尚无文件日志（见上方说明）。
 - [x] 编辑会话留空秘密时保留原值；“清除密码”后必须输入新密码；切换到公钥后旧密码凭据被删除。— live 留空保存和切换公钥删除旧密码（T14）；unit（`update_blank_password_keeps_secret`、`clearing_password_while_staying_password_is_rejected`、`switching_password_to_key_deletes_password`）。
 - [x] 凭据库不可用时会话列表仍能加载，并显示一次警告；需要秘密的操作返回 `credential`。— unit（`list_marks_unavailable_vault_without_failing` + 错误映射测试）+ inspect（列表警告与错误文案）；未在本机注入真实凭据库故障。
 - [x] 测试连接成功、密码错误、未知主机指纹确认、主机密钥变化、超时五种路径正确。— live 前四项（T14，含信任后重试和再次测试无提示）；超时由 unit（`unreachable_sshd_times_out`）覆盖。
-- [x] 快速连接解析、测试、保存为会话可用；秘密只在内存中传入编辑器。— live 解析/测试（T14）与保存为会话（T12）；秘密清理为 inspect + 单测覆盖。
+- [x] 快速连接解析、测试、保存为会话可用；秘密只在内存中传入编辑器。— live 解析/测试（T14）；保存为会话为 combined（T12 编辑器预填 inspect + 会话创建 unit），未以 live 完成整条保存流程；秘密清理为 inspect + 单测覆盖。
 - [x] 搜索、分组筛选、收藏、最近连接、网格/列表、拖拽移动可用。— live 分组筛选/收藏/网格/拖拽（T14）；搜索/最近/列表选择器由 T8 unit 覆盖并做界面 inspect。
 - [x] 深色/浅色主题覆盖首页、编辑器、设置、快速连接、指纹弹框和 toast，无遗漏、无不可读文字。— live 深色覆盖六类界面；浅色 live 覆盖首页、编辑器、设置、快速连接和 toast；指纹弹框浅色未单独截图，使用同一套语义 token（样式检查通过）。
 - [x] 强调色和密度切换只改全局语义变量，所有界面同步变化。— live 5 种强调色 + 2 档密度，`--qs-color-accent` / `--qs-control-height` 等变量随之切换。

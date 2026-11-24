@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use quickshell_store::Store;
 
+use crate::terminal::TerminalManager;
 use crate::vault::CredentialStore;
 
 /// Absolute paths for the on-disk application data.
@@ -20,6 +21,7 @@ pub struct AppState {
     pub vault: Arc<dyn CredentialStore>,
     pub paths: AppPaths,
     pub test_lock: tokio::sync::Mutex<()>,
+    pub terminals: TerminalManager,
 }
 
 impl AppState {
@@ -29,6 +31,7 @@ impl AppState {
             vault,
             paths,
             test_lock: tokio::sync::Mutex::new(()),
+            terminals: TerminalManager::default(),
         }
     }
 }

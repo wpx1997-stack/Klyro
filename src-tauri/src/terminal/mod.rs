@@ -1,0 +1,98 @@
+//! Tauri-side terminal state: connection ownership, control channels, output
+//! batching, and close classification.
+
+pub mod batch;
+pub mod manager;
+
+use serde::Serialize;
+
+pub use batch::{BatchBuffer, FLUSH_INTERVAL_MS, FLUSH_THRESHOLD_BYTES};
+pub use manager::{ManagedTerminal, TerminalControl, TerminalManager};
+
+/// Why a terminal stopped producing output.
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalCloseCause {
+    /// The user closed the tab or ran `disconnect_terminal`.
+    User,
+    /// The remote shell exited with a status.
+    RemoteExit,
+    /// The connection dropped without a remote exit status.
+    Network,
+    /// The end could not be classified.
+    Unknown,
+}
+
+/// Lifecycle event sent to the frontend on the JSON event channel.
+#[derive(Debug, Serialize, Clone)]
+#[serde(
+    tag = "type",
+    content = "payload",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TerminalEvent {
+    Connected {
+        cols: u32,
+        rows: u32,
+    },
+    Closed {
+        cause: TerminalCloseCause,
+        exit_status: Option<u32>,
+        reason: Option<String>,
+    },
+    Error {
+        message: String,
+    },
+}
+
+/// A control message for a terminal's writer task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalCommand {
+    Write(Vec<u8>),
+    Resize { cols: u32, rows: u32 },
+    Close,
+}
+
+/// Classifies how a terminal ended.
+///
+/// An explicit user close always wins; otherwise a received exit status means
+/// the remote shell exited; anything else is treated as a network failure.
+pub fn classify_close(user_closed: bool, exit_status: Option<u32>) -> TerminalCloseCause {
+    if user_closed {
+        TerminalCloseCause::User
+    } else if exit_status.is_some() {
+        TerminalCloseCause::RemoteExit
+    } else {
+        TerminalCloseCause::Network
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TerminalCloseCause, TerminalEvent, classify_close};
+
+    #[test]
+    fn close_cause_classification() {
+        assert_eq!(classify_close(true, Some(0)), TerminalCloseCause::User);
+        assert_eq!(
+            classify_close(false, Some(7)),
+            TerminalCloseCause::RemoteExit
+        );
+        assert_eq!(classify_close(false, None), TerminalCloseCause::Network);
+    }
+
+    #[test]
+    fn closed_event_serializes_tagged_payload() {
+        let event = TerminalEvent::Closed {
+            cause: TerminalCloseCause::RemoteExit,
+            exit_status: Some(7),
+            reason: None,
+        };
+        let value = serde_json::to_value(event).unwrap();
+        assert_eq!(value["type"], "closed");
+        assert_eq!(value["payload"]["cause"], "remote_exit");
+        assert_eq!(value["payload"]["exitStatus"], 7);
+        assert!(value["payload"]["reason"].is_null());
+    }
+}

@@ -6,6 +6,7 @@ pub mod error;
 pub mod secrets;
 pub mod services;
 pub mod state;
+pub mod terminal;
 pub mod vault;
 
 use std::sync::Arc;

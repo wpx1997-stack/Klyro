@@ -439,7 +439,8 @@ git commit -m "feat(ui): add workspace tabs and status bar"
 - Create: `src/terminal/reconnect.ts`
 - Create: `src/terminal/terminal-session.ts`
 - Create: `src/terminal/terminal-session.test.ts`（纯状态/映射）
-- Modify: `src/workspace/workspace.ts`
+- Modify: `src/workspace/workspace.ts`（close callback + pane access）
+- Modify: `src/workspace/store.ts`（如需 generation/状态辅助）
 - Modify: `src/views/session-manager.ts`
 - Modify: `src/app.ts`
 - Modify: `src/main.ts`
@@ -449,13 +450,14 @@ git commit -m "feat(ui): add workspace tabs and status bar"
 **Interfaces:**
 - `shellQuote(path: string): string`（POSIX 单引号转义）
 - `startupCommands(session: Session, firstConnect: boolean): string[]`（defaultPath 每次都发；startCommand 仅首次）
+- `shouldAutoReconnect(cause: TerminalCloseCause, attempt: number, enabled: boolean): boolean`
+- `WorkspaceView` 增加 `paneFor(tabId): HTMLElement | null` 与 `onCloseTab` 回调（关闭按钮/中键交给 controller，不能直接 remove 造成终端泄漏）。
 - `TerminalController`:
   - `openSession(session: Session): Promise<void>`
   - `reconnect(tabId: string): Promise<void>`
   - `closeTab(tabId: string): Promise<void>`
   - `write(tabId, data: string)`, `resize(tabId, cols, rows)`, `dispose()`
   - `attachTerminal(tabId, container): TerminalView`
-- `shouldAutoReconnect(cause: TerminalCloseCause, attempt: number, enabled: boolean): boolean`（network/unknown 且 attempt < 3）
 - `AppApi.connectSession(request, onData, onEvent)`、`terminalWrite`、`terminalResize`、`disconnectTerminal`
 - `ConnectSessionRequest/Result`, `TerminalEvent`, `TerminalCloseCause` TS types.
 

@@ -532,17 +532,21 @@ git commit -m "feat(ui): open real SSH terminals in workspace tabs"
 - Create: `src/terminal/search.test.ts`（纯 helper）
 - Modify: `src/terminal/xterm-view.ts`
 - Modify: `src/terminal/terminal-session.ts`
+- Modify: `src/workspace/store.ts`（closeCause/exitStatus/closeReason）
 - Modify: `src/workspace/workspace.ts`
 - Modify: `src/styles/views/workspace.css`
 - Modify: `src/styles/views/session-editor.css`（如果共享搜索样式）
 - Modify: `src/lib/theme.ts`
+- Modify: `src/main.ts`（settings 订阅）
+- Modify: `src/views/session-manager.ts`（删除会话先关闭 tab）
 
 **Interfaces:**
 - `TerminalSearch` open/next/prev/close; `SearchAddon`
 - `isCopyShortcut(event)`, `isPasteShortcut(event)` 纯 helper
-- `fitActiveTerminal()`
-- `applyAppearanceToTerminals()` 订阅 `onAppearanceChanged`
-- 断线横幅状态：`disconnected | exited | error`，重连按钮。
+- `fitActiveTerminal()`；`resizeTerminalToPane(tabId)`
+- `TerminalController.applySettings(settings: AppSettings)`（字体/字号/行高/光标/scrollback）
+- `applyAppearanceToTerminals()` 订阅 `onAppearanceChanged`；`main.ts` 另订阅 AppStore settings
+- 断线横幅状态：`disconnected | exited | error`，原因/退出码、重连按钮、自动重连计数；`exited` 显示“重新打开”。
 
 - [ ] **Step 1: 写失败的搜索/剪贴板纯函数测试**
 
@@ -565,12 +569,13 @@ Expected: FAIL。
 
 - [ ] **Step 3: 实现交互**
 
-- FitAddon + `ResizeObserver`；tab 激活/窗口 resize 后 fit；`term.onResize` 发 `terminal_resize`。
-- xterm `onData` → `terminal_write`；Ctrl+C 不拦截；Ctrl+Shift+C 复制选中，Ctrl+Shift+V 粘贴。
-- Ctrl+F 搜索浮层；Enter/Shift+Enter；Esc 关闭；SearchAddon。
-- `onAppearanceChanged` → 所有 terminal set theme/options/fit。
-- 断线横幅：原因、重连按钮、自动重连计数；`exited` 显示“重新打开”。
-- 关闭确认使用 `settings.confirmClose`。
+- FitAddon + `ResizeObserver` 观察每个 pane；tab 激活/窗口 resize/字体变化后 fit；`term.onResize` 仅在 connected 时发 `terminal_resize`，避免隐藏 pane 的 0 尺寸与反馈环。
+- xterm `onData` 已由 Task 6 接线；Ctrl+C 不拦截；Ctrl+Shift+C 复制选中，Ctrl+Shift+V 粘贴（`navigator.clipboard`，失败静默/提示，不回退 `document.execCommand`）。
+- Ctrl+F 搜索浮层（语义 token）：Enter 下一个、Shift+Enter 上一个、Esc/关闭按钮关闭；SearchAddon 清理 disposed listener。
+- 主题：`onAppearanceChanged` → 所有 terminal `setTheme(buildTerminalTheme())`。字体/字号/行高/光标/scrollback：`main.ts` 订阅 AppStore，settings 变化时 `controller.applySettings(settings)` → 所有 view `setSettings` 后 fit 当前 tab。终端在 home 隐藏时也必须更新。
+- 断线横幅：store 记录 `closeCause/exitStatus/closeReason`；`disconnected | exited | error` 时在 pane 内显示原因、退出码、自动重连计数与按钮。`exited` 文案“重新打开”，`network/unknown` 文案“重新连接”；按钮调用 `controller.reconnect(tabId)`，连接中禁用。横幅不得遮挡/破坏 xterm 尺寸。
+- 删除会话：若存在对应 tab，先走关闭流程（不弹关闭确认），再删除会话，避免残留 tab。
+- 关闭确认使用 `settings.confirmClose`（Task 6 已实现，回归测试即可）。
 
 - [ ] **Step 4: 运行检查**
 
@@ -584,8 +589,9 @@ Run: `npm run build`
 - `tail -f` 滚动，Ctrl+C；
 - 窗口 resize 后 `stty size`；
 - Ctrl+F 搜索、复制粘贴；
-- 深/浅/强调色/字体切换，终端即时更新；
-- 断网/停 sshd → 横幅 → 重连。
+- 深/浅/强调色/字体/字号切换，终端即时更新；
+- 断网/停 sshd → 横幅 → 手动重连；`exit` → “重新打开”。
+- 删除带打开 tab 的会话 → tab 关闭、manager 清空。
 
 - [ ] **Step 6: Commit**
 

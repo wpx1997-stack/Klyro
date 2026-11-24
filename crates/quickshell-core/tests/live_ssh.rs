@@ -161,6 +161,64 @@ async fn exec_preserves_binary_bytes_and_exit_status() {
 
 #[tokio::test]
 #[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn terminal_reports_remote_exit_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+
+    let client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+    let session = client
+        .open_terminal(80, 24)
+        .await
+        .expect("terminal should open");
+    let (mut reader, writer) = session.split();
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    writer
+        .write(b"echo READY\r".to_vec())
+        .await
+        .expect("terminal write should succeed");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let next = tokio::time::timeout(remaining, reader.next_output())
+            .await
+            .expect("output before timeout")
+            .expect("terminal read");
+        match next {
+            Some(TerminalOutput::Data(data)) => {
+                if data.windows(5).any(|window| window == b"READY") {
+                    break;
+                }
+            }
+            Some(TerminalOutput::ExitStatus(_)) => {}
+            None => panic!("closed before READY"),
+        }
+    }
+    writer
+        .write(b"exit 7\r".to_vec())
+        .await
+        .expect("terminal write should succeed");
+
+    let mut status = None;
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            match reader.next_output().await.expect("terminal read") {
+                Some(TerminalOutput::Data(_)) => {}
+                Some(TerminalOutput::ExitStatus(value)) => status = Some(value),
+                None => return,
+            }
+        }
+    })
+    .await;
+
+    assert!(closed.is_ok(), "terminal should end after exit");
+    assert_eq!(status, Some(7), "exit status should be reported");
+    drop(client);
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
 async fn sftp_lists_root_and_reports_missing_dir() {
     let dir = tempfile::tempdir().unwrap();
     let config = password_config(&env("QS_TEST_SSH_PASSWORD"));

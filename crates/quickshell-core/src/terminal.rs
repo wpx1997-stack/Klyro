@@ -13,6 +13,8 @@ const MAX_TERMINAL_SIZE: u32 = 500;
 const TERMINAL_NAME: &str = "xterm-256color";
 const TERMINAL_HANDSHAKE_REPLIES: u32 = 2;
 const TERMINAL_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bounded wait for `exit-status`/`close` after the server sends EOF.
+const EOF_EXIT_GRACE: Duration = Duration::from_secs(2);
 
 /// Clamps a requested terminal size to the range the PTY layer supports.
 pub fn normalize_terminal_size(cols: u32, rows: u32) -> (u32, u32) {
@@ -83,9 +85,12 @@ impl fmt::Debug for TerminalReader {
 impl TerminalReader {
     /// Waits for the next terminal output.
     ///
-    /// Returns `Ok(None)` once the remote side ends the channel (EOF, close,
-    /// or a channel failure), or after the writer closed the terminal locally.
+    /// Returns `Ok(None)` once the remote side closes the channel (close,
+    /// failure, or a dropped sender), after the writer closed the terminal
+    /// locally, or when an exit status is unavailable after EOF. EOF alone is
+    /// not terminal: OpenSSH sends `exit-status` afterwards.
     pub async fn next_output(&mut self) -> Result<Option<TerminalOutput>, CoreError> {
+        let mut eof_seen = false;
         loop {
             if let Some(output) = self.pending.pop_front() {
                 return Ok(Some(output));
@@ -96,7 +101,18 @@ impl TerminalReader {
             }
 
             tokio::select! {
-                msg = self.read.wait() => {
+                msg = async {
+                    if eof_seen {
+                        // Give a well-behaved server time to deliver the
+                        // `exit-status` that follows EOF. A server that never
+                        // closes still cannot hang the reader forever.
+                        tokio::time::timeout(EOF_EXIT_GRACE, self.read.wait())
+                            .await
+                            .unwrap_or(None)
+                    } else {
+                        self.read.wait().await
+                    }
+                } => {
                     match msg {
                         Some(ChannelMsg::Data { data }) => {
                             return Ok(Some(TerminalOutput::Data(data.to_vec())));
@@ -107,7 +123,13 @@ impl TerminalReader {
                         Some(ChannelMsg::ExitStatus { exit_status }) => {
                             return Ok(Some(TerminalOutput::ExitStatus(exit_status)));
                         }
-                        Some(ChannelMsg::Eof | ChannelMsg::Close | ChannelMsg::Failure) | None => {
+                        // OpenSSH sends EOF before `exit-status` and `close`.
+                        // Keep reading so a normal shell exit is classified as
+                        // `remote_exit` instead of `network`.
+                        Some(ChannelMsg::Eof) => {
+                            eof_seen = true;
+                        }
+                        Some(ChannelMsg::Close | ChannelMsg::Failure) | None => {
                             return Ok(None);
                         }
                         Some(_) => {}

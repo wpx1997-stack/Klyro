@@ -7,8 +7,9 @@
  * `renderShell` hides it while a workspace tab is active.
  */
 
-import type { Session } from "../ipc/types";
+import type { Session, TerminalCloseCause } from "../ipc/types";
 import { el, icon } from "../lib/dom";
+import { MAX_RECONNECT_ATTEMPTS } from "../terminal/reconnect";
 import {
   HOME_TAB_ID,
   WorkspaceStore,
@@ -29,6 +30,8 @@ export interface WorkspaceViewOptions {
    * is required in the app shell; tests and isolated views may omit it.
    */
   onCloseTab?: (tabId: string) => void;
+  /** Manual reconnect from a disconnect/exited/error banner. */
+  onReconnectTab?: (tabId: string) => void;
 }
 
 const STATUS_LABELS: Record<TabStatus, string> = {
@@ -37,6 +40,13 @@ const STATUS_LABELS: Record<TabStatus, string> = {
   disconnected: "已断开",
   error: "错误",
   exited: "已退出",
+};
+
+const CLOSE_CAUSE_LABELS: Record<TerminalCloseCause, string> = {
+  user: "用户已关闭",
+  remote_exit: "远端已退出",
+  network: "网络连接中断",
+  unknown: "连接异常中断",
 };
 
 const AUTH_LABELS: Record<Session["authType"], string> = {
@@ -54,9 +64,12 @@ export class WorkspaceView {
   private readonly tabbarTabs: HTMLElement;
   private readonly empty: HTMLElement;
   private readonly panes = new Map<string, HTMLElement>();
+  private readonly bannerKeys = new Map<string, string>();
+  private readonly tabNodes = new Map<string, HTMLElement>();
   private readonly unsubscribeWorkspace: () => void;
   private readonly unsubscribeSessions: () => void;
-  private tabbarKey = "";
+  private tabbarIds = "\u0000uninitialized";
+  private homeNode: HTMLElement | null = null;
 
   constructor(
     private readonly workspaceStore: WorkspaceStore,
@@ -100,20 +113,53 @@ export class WorkspaceView {
     return this.panes.get(tabId) ?? null;
   }
 
-  /** Rebuilds the tab bar from the current store snapshot. */
+  /**
+   * Rebuilds the tab bar only when tabs are added/removed. Status-only changes
+   * update the existing dots in place, so focus survives connect/disconnect.
+   */
   updateTabbar(): void {
     const { tabs, activeTabId } = this.workspaceStore.snapshot();
-    const key = JSON.stringify([
-      activeTabId,
-      tabs.map((tab) => [tab.id, tab.title, tab.status]),
-    ]);
-    if (key === this.tabbarKey) {
-      return;
+    const ids = tabs.map((tab) => tab.id).join("\u0000");
+    if (ids !== this.tabbarIds) {
+      this.tabbarIds = ids;
+      this.homeNode = this.createHomeTab(false);
+      this.tabNodes.clear();
+      for (const tab of tabs) {
+        this.tabNodes.set(tab.id, this.createTab(tab, false));
+      }
+      this.tabbarTabs.replaceChildren(
+        this.homeNode,
+        ...this.tabNodes.values(),
+      );
     }
-    this.tabbarKey = key;
 
-    const home = this.createHomeTab(activeTabId === HOME_TAB_ID);
-    this.tabbarTabs.replaceChildren(home, ...tabs.map((tab) => this.createTab(tab, tab.id === activeTabId)));
+    this.updateTabbarState(tabs, activeTabId);
+  }
+
+  /** Applies active/status state without replacing tab nodes. */
+  private updateTabbarState(tabs: WorkspaceTab[], activeTabId: string): void {
+    if (this.homeNode) {
+      const homeActive = activeTabId === HOME_TAB_ID;
+      this.homeNode.classList.toggle("is-active", homeActive);
+      this.homeNode.setAttribute("aria-selected", String(homeActive));
+    }
+
+    for (const tab of tabs) {
+      const node = this.tabNodes.get(tab.id);
+      if (!node) {
+        continue;
+      }
+      const active = tab.id === activeTabId;
+      const statusLabel = STATUS_LABELS[tab.status];
+      node.classList.toggle("is-active", active);
+      node.setAttribute("aria-selected", String(active));
+      node.setAttribute("title", `${tab.title} · ${statusLabel}`);
+      const dot = node.querySelector<HTMLElement>(".qs-status-dot");
+      if (dot) {
+        dot.className = `qs-status-dot is-${tab.status}`;
+        dot.setAttribute("aria-label", statusLabel);
+      }
+    }
   }
 
   dispose(): void {
@@ -208,6 +254,7 @@ export class WorkspaceView {
       if (!open.has(id)) {
         pane.remove();
         this.panes.delete(id);
+        this.bannerKeys.delete(id);
       }
     }
     for (const tab of tabs) {
@@ -215,6 +262,13 @@ export class WorkspaceView {
         const pane = el("div", "qs-workspace-pane");
         pane.dataset.tabId = tab.id;
         this.panes.set(tab.id, pane);
+      }
+    }
+
+    for (const tab of tabs) {
+      const pane = this.panes.get(tab.id);
+      if (pane) {
+        this.updateBanner(pane, tab);
       }
     }
 
@@ -228,6 +282,42 @@ export class WorkspaceView {
       }
       pane.hidden = id !== activeTabId;
     }
+  }
+
+  /** Adds/removes the per-pane close banner without touching xterm's host. */
+  private updateBanner(pane: HTMLElement, tab: WorkspaceTab): void {
+    const show =
+      tab.status === "disconnected" ||
+      tab.status === "exited" ||
+      tab.status === "error";
+    const existing = pane.querySelector<HTMLElement>(".qs-terminal-banner");
+
+    if (!show) {
+      if (existing) {
+        existing.remove();
+      }
+      this.bannerKeys.delete(tab.id);
+      return;
+    }
+
+    const key = JSON.stringify([
+      tab.status,
+      tab.closeCause,
+      tab.exitStatus,
+      tab.closeReason,
+      tab.reconnectAttempt,
+      tab.autoReconnect,
+    ]);
+    if (existing && this.bannerKeys.get(tab.id) === key) {
+      return;
+    }
+    existing?.remove();
+
+    const banner = createCloseBanner(tab, () => {
+      this.options.onReconnectTab?.(tab.id);
+    });
+    pane.prepend(banner);
+    this.bannerKeys.set(tab.id, key);
   }
 
   private renderStatusbar(): void {
@@ -293,4 +383,75 @@ function statusDot(status: TabStatus): HTMLElement {
   const dot = el("span", `qs-status-dot is-${status}`);
   dot.setAttribute("aria-label", STATUS_LABELS[status]);
   return dot;
+}
+
+function closeBannerTitle(tab: WorkspaceTab): string {
+  switch (tab.status) {
+    case "exited":
+      return "终端已退出";
+    case "error":
+      return "终端出错";
+    default:
+      return "连接已断开";
+  }
+}
+
+function closeBannerAction(tab: WorkspaceTab): {
+  label: string;
+  iconId: string;
+} {
+  switch (tab.status) {
+    case "exited":
+      return { label: "重新打开", iconId: "i-play" };
+    case "error":
+      return { label: "重试", iconId: "i-refresh" };
+    default:
+      return { label: "重新连接", iconId: "i-refresh" };
+  }
+}
+
+/** Builds the close/exited/error banner that sits above a pane's xterm host. */
+function createCloseBanner(
+  tab: WorkspaceTab,
+  onReconnect: () => void,
+): HTMLElement {
+  const action = closeBannerAction(tab);
+  const iconId = tab.status === "exited" ? "i-terminal" : "i-alert-triangle";
+
+  const details: string[] = [];
+  if (tab.closeCause) {
+    details.push(CLOSE_CAUSE_LABELS[tab.closeCause]);
+  }
+  if (tab.exitStatus !== null) {
+    details.push(`退出码 ${tab.exitStatus}`);
+  }
+  if (tab.closeReason) {
+    details.push(tab.closeReason);
+  }
+  if (tab.reconnectAttempt > 0) {
+    details.push(
+      `自动重连 ${tab.reconnectAttempt}/${MAX_RECONNECT_ATTEMPTS}`,
+    );
+  }
+
+  const button = el("button", "qs-btn qs-btn-sm qs-btn-secondary", [
+    icon(action.iconId),
+    action.label,
+  ]);
+  button.type = "button";
+  button.addEventListener("click", onReconnect);
+
+  const banner = el("div", `qs-terminal-banner is-${tab.status}`, [
+    el("span", "qs-terminal-banner-icon", [icon(iconId)]),
+    el("div", "qs-terminal-banner-main", [
+      el("div", "qs-terminal-banner-title", [closeBannerTitle(tab)]),
+      el("div", "qs-terminal-banner-detail", [
+        details.join(" · ") || "连接已经结束",
+      ]),
+    ]),
+    button,
+  ]);
+  banner.setAttribute("role", "status");
+  banner.setAttribute("aria-live", "polite");
+  return banner;
 }

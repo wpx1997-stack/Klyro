@@ -1,0 +1,165 @@
+/**
+ * Terminal keyboard shortcuts and the in-terminal search overlay.
+ *
+ * The shortcut predicates are pure so they can be unit-tested without xterm or
+ * a DOM. `createTerminalSearch` owns only the overlay chrome; searching is
+ * delegated to xterm's `SearchAddon` (design §8.2 / §9.1).
+ *
+ * Plain Ctrl+C is deliberately not a shortcut: it must keep reaching the PTY as
+ * SIGINT. Copy/paste require Ctrl+Shift+C / Ctrl+Shift+V. Meta is accepted as a
+ * substitute for Ctrl for future macOS builds.
+ */
+
+import { el, icon } from "../lib/dom";
+
+/** The subset of xterm's `SearchAddon` the overlay needs. */
+export interface SearchAddonLike {
+  findNext(term: string): boolean;
+  findPrevious(term: string): boolean;
+  clearDecorations?(): void;
+}
+
+export interface TerminalSearchOptions {
+  /** The `.qs-terminal-host`; the overlay is positioned inside it. */
+  host: HTMLElement;
+  addon: SearchAddonLike;
+  /** Called after the overlay closes (used to restore xterm focus). */
+  onClose?: () => void;
+}
+
+export interface TerminalSearch {
+  readonly element: HTMLElement;
+  readonly input: HTMLInputElement;
+  readonly closeButton: HTMLButtonElement;
+  open(): void;
+  close(): void;
+  /** True when a key event originated inside the overlay. */
+  containsTarget(target: EventTarget | null): boolean;
+  dispose(): void;
+}
+
+function modifierPressed(event: KeyboardEvent): boolean {
+  return (event.ctrlKey || event.metaKey) && !event.altKey;
+}
+
+/** Ctrl+F / ⌘F. */
+export function isSearchShortcut(event: KeyboardEvent): boolean {
+  return modifierPressed(event) && event.key.toLowerCase() === "f";
+}
+
+/** Ctrl+Shift+C / ⌘⇧C. Plain Ctrl+C is not intercepted. */
+export function isCopyShortcut(event: KeyboardEvent): boolean {
+  return (
+    modifierPressed(event) &&
+    event.shiftKey &&
+    event.key.toLowerCase() === "c"
+  );
+}
+
+/** Ctrl+Shift+V / ⌘⇧V. */
+export function isPasteShortcut(event: KeyboardEvent): boolean {
+  return (
+    modifierPressed(event) &&
+    event.shiftKey &&
+    event.key.toLowerCase() === "v"
+  );
+}
+
+/**
+ * Builds the per-terminal search overlay. It is hidden until `open()` and is
+ * removed by `dispose()` (the terminal view calls this on teardown).
+ */
+export function createTerminalSearch(
+  options: TerminalSearchOptions,
+): TerminalSearch {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "qs-terminal-search-input";
+  input.placeholder = "搜索终端…";
+  input.setAttribute("aria-label", "搜索终端");
+  input.spellcheck = false;
+
+  const previousButton = searchButton("i-chevron-up", "上一个匹配");
+  const nextButton = searchButton("i-chevron-down", "下一个匹配");
+  const closeButton = searchButton("i-x", "关闭搜索");
+  closeButton.classList.add("qs-terminal-search-close");
+
+  const element = el("div", "qs-terminal-search", [
+    input,
+    previousButton,
+    nextButton,
+    closeButton,
+  ]);
+  element.hidden = true;
+  element.setAttribute("role", "search");
+  element.setAttribute("aria-label", "终端搜索");
+
+  function run(direction: "next" | "previous"): void {
+    const term = input.value;
+    if (term === "") {
+      options.addon.clearDecorations?.();
+      return;
+    }
+    if (direction === "previous") {
+      options.addon.findPrevious(term);
+    } else {
+      options.addon.findNext(term);
+    }
+  }
+
+  function open(): void {
+    element.hidden = false;
+    input.focus();
+    input.select();
+  }
+
+  function close(): void {
+    const wasOpen = !element.hidden;
+    element.hidden = true;
+    if (wasOpen) {
+      options.onClose?.();
+    }
+  }
+
+  input.addEventListener("input", () => run("next"));
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      run(event.shiftKey ? "previous" : "next");
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+  });
+  previousButton.addEventListener("click", () => run("previous"));
+  nextButton.addEventListener("click", () => run("next"));
+  closeButton.addEventListener("click", () => close());
+
+  options.host.append(element);
+
+  return {
+    element,
+    input,
+    closeButton,
+    open,
+    close,
+    containsTarget(target: EventTarget | null): boolean {
+      return target instanceof Node && element.contains(target);
+    },
+    dispose(): void {
+      element.remove();
+    },
+  };
+}
+
+function searchButton(iconId: string, label: string): HTMLButtonElement {
+  const button = el("button", "qs-terminal-search-btn", [icon(iconId)]);
+  button.type = "button";
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  return button;
+}

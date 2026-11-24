@@ -52,7 +52,10 @@ function tab(overrides: Partial<WorkspaceTab> & Pick<WorkspaceTab, "id" | "sessi
     cols: overrides.cols ?? 120,
     rows: overrides.rows ?? 32,
     autoReconnect: false,
-    reconnectAttempt: 0,
+    reconnectAttempt: overrides.reconnectAttempt ?? 0,
+    closeCause: overrides.closeCause ?? null,
+    exitStatus: overrides.exitStatus ?? null,
+    closeReason: overrides.closeReason ?? null,
   };
 }
 
@@ -155,6 +158,98 @@ describe("workspace view", () => {
     workspaceStore.setStatus("t1", "disconnected");
     expect(view.element.querySelector(".qs-tab-terminal .qs-status-dot.is-disconnected")).not.toBeNull();
     expect(view.statusbar.textContent).toContain("已断开");
+  });
+
+  it("shows a localized disconnect banner and reconnects from its action", () => {
+    const onReconnectTab = vi.fn();
+    const { view, workspaceStore } = mount({ onReconnectTab });
+    workspaceStore.addTab(
+      tab({
+        id: "t1",
+        sessionId: "s1",
+        status: "disconnected",
+        closeCause: "network",
+        closeReason: "connection reset",
+        reconnectAttempt: 2,
+      }),
+    );
+
+    const banner = view
+      .paneFor("t1")!
+      .querySelector<HTMLElement>(".qs-terminal-banner");
+    expect(banner).not.toBeNull();
+    expect(banner?.classList.contains("is-disconnected")).toBe(true);
+    expect(banner?.textContent).toContain("连接已断开");
+    expect(banner?.textContent).toContain("网络连接中断");
+    expect(banner?.textContent).toContain("connection reset");
+    expect(banner?.textContent).toContain("自动重连 2/3");
+
+    const action = banner!.querySelector<HTMLButtonElement>("button")!;
+    expect(action.textContent).toContain("重新连接");
+    action.click();
+    expect(onReconnectTab).toHaveBeenCalledWith("t1");
+  });
+
+  it("labels an exited terminal with 重新打开 and its exit code", () => {
+    const { view, workspaceStore } = mount();
+    workspaceStore.addTab(
+      tab({
+        id: "t1",
+        sessionId: "s1",
+        status: "exited",
+        closeCause: "remote_exit",
+        exitStatus: 0,
+      }),
+    );
+
+    const banner = view.paneFor("t1")!.querySelector(".qs-terminal-banner");
+    expect(banner?.classList.contains("is-exited")).toBe(true);
+    expect(banner?.textContent).toContain("终端已退出");
+    expect(banner?.textContent).toContain("退出码 0");
+    expect(banner?.querySelector("button")?.textContent).toContain("重新打开");
+  });
+
+  it("labels error banners with 重试 and hides banners while connecting/connected", () => {
+    const { view, workspaceStore } = mount();
+    workspaceStore.addTab(
+      tab({
+        id: "t1",
+        sessionId: "s1",
+        status: "error",
+        closeCause: "unknown",
+        closeReason: "boom",
+      }),
+    );
+
+    const pane = view.paneFor("t1")!;
+    const banner = pane.querySelector(".qs-terminal-banner");
+    expect(banner?.classList.contains("is-error")).toBe(true);
+    expect(banner?.textContent).toContain("终端出错");
+    expect(banner?.textContent).toContain("boom");
+    expect(banner?.querySelector("button")?.textContent).toContain("重试");
+
+    workspaceStore.setStatus("t1", "connecting");
+    expect(pane.querySelector(".qs-terminal-banner")).toBeNull();
+
+    workspaceStore.setStatus("t1", "connected");
+    expect(pane.querySelector(".qs-terminal-banner")).toBeNull();
+
+    workspaceStore.setStatus("t1", "disconnected");
+    expect(pane.querySelector(".qs-terminal-banner")).not.toBeNull();
+  });
+
+  it("keeps tab nodes when only the status changes", () => {
+    const { view, workspaceStore } = mount();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    const before = view.element.querySelector<HTMLElement>(
+      ".qs-tab-terminal",
+    );
+    workspaceStore.setStatus("t1", "disconnected");
+    const after = view.element.querySelector<HTMLElement>(".qs-tab-terminal");
+
+    expect(after).toBe(before);
+    expect(after?.querySelector(".qs-status-dot.is-disconnected")).not.toBeNull();
   });
 
   it("routes close button and middle click through onCloseTab", () => {

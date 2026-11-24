@@ -30,7 +30,12 @@ import { hostKeyInfoFromError, type HostKeyInfo } from "../lib/connection-flow";
 import { el, showToast, type ToastKind } from "../lib/dom";
 import { DEFAULT_SETTINGS } from "../lib/settings-draft";
 import { confirmUnknownHostKey } from "../views/host-key-dialog";
-import type { TabStatus, WorkspaceStore, WorkspaceTab } from "../workspace/store";
+import {
+  HOME_TAB_ID,
+  type TabStatus,
+  type WorkspaceStore,
+  type WorkspaceTab,
+} from "../workspace/store";
 import { reconnectDelayMs, shouldAutoReconnect } from "./reconnect";
 import { startupCommands } from "./startup";
 
@@ -48,12 +53,17 @@ export interface TerminalViewLike {
     readonly cols: number;
     readonly rows: number;
     onData(listener: (data: string) => void): { dispose(): void };
+    onResize(
+      listener: (size: { cols: number; rows: number }) => void,
+    ): { dispose(): void };
     focus(): void;
   };
   write(data: ArrayBuffer): void;
   fit(): void;
   focus(): void;
   dispose(): void;
+  setSettings(settings: AppSettings): void;
+  setTheme(): void;
 }
 
 export interface WorkspacePaneSource {
@@ -113,8 +123,11 @@ interface ConnectBridge {
   startupSent: boolean;
   closed: boolean;
   closeCause: TerminalCloseCause | null;
+  closeExitStatus: number | null;
+  closeReason: string | null;
   connectedSize: { cols: number; rows: number } | null;
   input: { dispose(): void } | null;
+  resize: { dispose(): void } | null;
   disposed: boolean;
   ioErrorNotified: boolean;
 }
@@ -166,6 +179,8 @@ export class TerminalController {
 
   /** Live tab id → current connect bridge. */
   private readonly bridges = new Map<string, ConnectBridge>();
+  /** Every live xterm (including a hidden pre-connect view). */
+  private readonly views = new Set<TerminalViewLike>();
   /** Monotonic generation per tab id; bumping invalidates stale callbacks. */
   private readonly generations = new Map<string, number>();
   /** Generation per session while the first tab is still being connected. */
@@ -173,6 +188,8 @@ export class TerminalController {
   private readonly timers = new Map<string, TimerId>();
   /** Tabs currently running close teardown; second clicks are no-ops. */
   private readonly closingTabs = new Set<string>();
+  private readonly unsubscribeWorkspace: () => void;
+  private lastActiveTabId: string;
   private disposed = false;
 
   constructor(options: TerminalControllerOptions) {
@@ -192,6 +209,11 @@ export class TerminalController {
     this.cancel = options.cancel ?? ((timerId) => window.clearTimeout(timerId));
     this.createTabId =
       options.createTabId ?? ((result) => `tab-${result.terminalId}`);
+
+    this.lastActiveTabId = this.workspaceStore.activeTabId;
+    this.unsubscribeWorkspace = this.workspaceStore.subscribe(() => {
+      this.handleActiveTabChange();
+    });
   }
 
   /** True when this session already has a workspace tab (open or exited). */
@@ -276,6 +298,8 @@ export class TerminalController {
 
     previous.input?.dispose();
     previous.input = null;
+    previous.resize?.dispose();
+    previous.resize = null;
     previous.disposed = true;
 
     const bridge = this.createBridge(
@@ -290,6 +314,7 @@ export class TerminalController {
 
     this.workspaceStore.setStatus(tabId, "connecting");
     this.workspaceStore.setTerminalId(tabId, null);
+    this.workspaceStore.clearCloseInfo(tabId);
     if (!options.auto) {
       this.workspaceStore.setReconnectAttempt(tabId, 0);
     }
@@ -323,14 +348,26 @@ export class TerminalController {
         const cause = bridge.closeCause ?? "unknown";
         this.workspaceStore.setTerminalId(tabId, null);
         this.workspaceStore.setStatus(tabId, statusForCloseCause(cause));
+        this.workspaceStore.setCloseInfo(tabId, {
+          cause,
+          exitStatus: bridge.closeExitStatus,
+          reason: bridge.closeReason,
+        });
         this.scheduleAutoReconnect(tabId, cause);
         return;
       }
 
       this.workspaceStore.setStatus(tabId, "connected");
       this.workspaceStore.setReconnectAttempt(tabId, 0);
+      this.workspaceStore.clearCloseInfo(tabId);
       this.writeViewText(previous.view, "\r\n[已重新连接]\r\n");
       this.fitAndResize(tabId, bridge);
+      // A hidden tab may have been fitted while reconnecting; the new PTY must
+      // receive the current size even when xterm emitted no fresh onResize.
+      const viewSize = bridge.view.terminal;
+      if (viewSize.cols >= 2 && viewSize.rows >= 2) {
+        this.sendResize(bridge, viewSize.cols, viewSize.rows);
+      }
       previous.view.focus();
       // The first output may have arrived while terminalId was still unknown.
       this.sendStartup(bridge);
@@ -346,6 +383,11 @@ export class TerminalController {
         tabId,
         options.auto ? "disconnected" : "error",
       );
+      this.workspaceStore.setCloseInfo(tabId, {
+        cause: options.auto ? "network" : "unknown",
+        exitStatus: null,
+        reason: ipcError.message,
+      });
 
       const retryable =
         options.auto === true &&
@@ -363,15 +405,25 @@ export class TerminalController {
    * Closes a tab: confirmation, disconnect, dispose xterm, remove the tab.
    * Teardown follows the mandated order so a throw in the view/host teardown
    * can never leave the SSH/PTY connected. Repeat clicks are ignored.
+   *
+   * `confirm: false` is used by session deletion, which already asked the user
+   * to delete the session (and must not stack a second close confirmation).
    */
-  async closeTab(tabId: string): Promise<void> {
+  async closeTab(
+    tabId: string,
+    options: { confirm?: boolean } = {},
+  ): Promise<void> {
     const tab = this.workspaceStore.tabForId(tabId);
     if (!tab || this.closingTabs.has(tabId)) {
       return;
     }
     this.closingTabs.add(tabId);
     try {
-      if (this.settings().confirmClose && tab.status === "connected") {
+      if (
+        options.confirm !== false &&
+        this.settings().confirmClose &&
+        tab.status === "connected"
+      ) {
         const confirmed = await this.confirmClose(tab);
         if (!confirmed) {
           return;
@@ -391,6 +443,9 @@ export class TerminalController {
         bridge.disposed = true;
         bridge.input?.dispose();
         bridge.input = null;
+        bridge.resize?.dispose();
+        bridge.resize = null;
+        this.views.delete(bridge.view);
       }
 
       const terminalId =
@@ -404,6 +459,25 @@ export class TerminalController {
       }
     } finally {
       this.closingTabs.delete(tabId);
+    }
+  }
+
+  /**
+   * Closes the tab belonging to a session without a second close prompt.
+   * Used before deleting a session so no orphan tab survives the deletion.
+   */
+  async closeSession(sessionId: string): Promise<void> {
+    const tab = this.workspaceStore.tabForSession(sessionId);
+    if (tab) {
+      await this.closeTab(tab.id, { confirm: false });
+    }
+
+    // A first connect may still be in flight (no tab exists yet). Invalidate it
+    // so a late result cannot recreate a tab for a deleted session.
+    if (this.openGenerations.has(sessionId)) {
+      this.bumpOpenGeneration(sessionId);
+      this.openGenerations.delete(sessionId);
+      this.workspaceStore.endConnect(sessionId);
     }
   }
 
@@ -461,12 +535,44 @@ export class TerminalController {
     return bridge.view;
   }
 
+  /**
+   * Applies terminal font/cursor/scrollback settings to every live view,
+   * including hidden tabs while home is visible, then refits the active tab.
+   * The resulting xterm `onResize` event is what informs the PTY.
+   */
+  applySettings(settings: AppSettings): void {
+    for (const view of [...this.views]) {
+      view.setSettings(settings);
+    }
+    this.fitActiveTerminal();
+  }
+
+  /** Rebuilds the xterm theme from the current CSS tokens for every view. */
+  applyTheme(): void {
+    for (const view of [...this.views]) {
+      view.setTheme();
+    }
+  }
+
+  /** Re-measures the currently active terminal, if any. */
+  fitActiveTerminal(): void {
+    const tabId = this.workspaceStore.activeTabId;
+    if (tabId === HOME_TAB_ID) {
+      return;
+    }
+    const bridge = this.bridges.get(tabId);
+    if (bridge && this.isBridgeCurrent(bridge)) {
+      this.fitAndResize(tabId, bridge);
+    }
+  }
+
   /** Disposes every terminal and invalidates all in-flight work. */
   dispose(): void {
     if (this.disposed) {
       return;
     }
     this.disposed = true;
+    this.unsubscribeWorkspace();
 
     for (const sessionId of [...this.openGenerations.keys()]) {
       this.bumpOpenGeneration(sessionId);
@@ -479,6 +585,8 @@ export class TerminalController {
       bridge.disposed = true;
       bridge.input?.dispose();
       bridge.input = null;
+      bridge.resize?.dispose();
+      bridge.resize = null;
       const terminalId =
         this.workspaceStore.tabForId(tabId)?.terminalId ?? bridge.terminalId;
       if (terminalId) {
@@ -488,6 +596,7 @@ export class TerminalController {
       bridge.host.remove();
     }
     this.bridges.clear();
+    this.views.clear();
     this.generations.clear();
 
     for (const timerId of this.timers.values()) {
@@ -520,17 +629,24 @@ export class TerminalController {
       startupSent: false,
       closed: false,
       closeCause: null,
+      closeExitStatus: null,
+      closeReason: null,
       connectedSize: null,
       input: null,
+      resize: null,
       disposed: false,
       ioErrorNotified: false,
     };
 
+    this.views.add(view);
     bridge.input = view.terminal.onData((data) => {
       if (bridge.tabId === null) {
         return;
       }
       this.write(bridge.tabId, data);
+    });
+    bridge.resize = view.terminal.onResize(({ cols, rows }) => {
+      this.handleTerminalResize(bridge, cols, rows);
     });
 
     return bridge;
@@ -606,6 +722,7 @@ export class TerminalController {
       ) {
         const tab = this.workspaceStore.tabForId(bridge.tabId);
         this.workspaceStore.setStatus(bridge.tabId, "connected");
+        this.workspaceStore.clearCloseInfo(bridge.tabId);
         // Once mounted, the fitted xterm size is authoritative; `Connected`
         // still reports the pre-mount request size and must not shrink it.
         if (!tab || tab.terminalId === null) {
@@ -620,30 +737,49 @@ export class TerminalController {
     }
 
     if (event.type === "closed") {
-      this.handleClosed(bridge, event.payload.cause);
+      this.handleClosed(bridge, event.payload);
       return;
     }
 
     // M2 never emits `error`; keep a defensive path for later milestones.
     bridge.closed = true;
     bridge.closeCause = "unknown";
+    bridge.closeReason = event.payload.message;
     bridge.startupSent = true;
     if (bridge.tabId !== null) {
       this.workspaceStore.setTerminalId(bridge.tabId, null);
       this.workspaceStore.setStatus(bridge.tabId, "error");
+      this.workspaceStore.setCloseInfo(bridge.tabId, {
+        cause: "unknown",
+        exitStatus: null,
+        reason: event.payload.message,
+      });
     }
   }
 
-  private handleClosed(bridge: ConnectBridge, cause: TerminalCloseCause): void {
+  private handleClosed(
+    bridge: ConnectBridge,
+    payload: { cause: TerminalCloseCause; exitStatus?: number | null; reason?: string | null },
+  ): void {
     bridge.closed = true;
-    bridge.closeCause = cause;
+    bridge.closeCause = payload.cause;
+    bridge.closeExitStatus = payload.exitStatus ?? null;
+    bridge.closeReason = payload.reason ?? null;
     bridge.startupSent = true;
     if (bridge.tabId === null) {
       return;
     }
     this.workspaceStore.setTerminalId(bridge.tabId, null);
-    this.workspaceStore.setStatus(bridge.tabId, statusForCloseCause(cause));
-    this.scheduleAutoReconnect(bridge.tabId, cause);
+    this.workspaceStore.setStatus(
+      bridge.tabId,
+      statusForCloseCause(payload.cause),
+    );
+    this.workspaceStore.setCloseInfo(bridge.tabId, {
+      cause: payload.cause,
+      exitStatus: payload.exitStatus,
+      reason: payload.reason,
+    });
+    this.scheduleAutoReconnect(bridge.tabId, payload.cause);
   }
 
   /** Adds the tab for a successful first connect and mounts the buffered view. */
@@ -684,6 +820,9 @@ export class TerminalController {
       rows: size.rows,
       autoReconnect: bridge.session.autoReconnect,
       reconnectAttempt: 0,
+      closeCause: bridge.closed ? (bridge.closeCause ?? "unknown") : null,
+      exitStatus: bridge.closed ? bridge.closeExitStatus : null,
+      closeReason: bridge.closed ? bridge.closeReason : null,
     });
 
     const pane = this.workspaceView.paneFor(tabId);
@@ -747,35 +886,88 @@ export class TerminalController {
     if (!this.isBridgeCurrent(bridge) || bridge.tabId === null) {
       return;
     }
+    const message = toIpcError(error).message;
     bridge.closed = true;
+    bridge.closeCause = "network";
+    bridge.closeReason = message;
     this.workspaceStore.setTerminalId(bridge.tabId, null);
     this.workspaceStore.setStatus(bridge.tabId, "disconnected");
+    this.workspaceStore.setCloseInfo(bridge.tabId, {
+      cause: "network",
+      exitStatus: null,
+      reason: message,
+    });
     if (!bridge.ioErrorNotified) {
       bridge.ioErrorNotified = true;
-      this.notify("error", "终端连接已断开", toIpcError(error).message);
+      this.notify("error", "终端连接已断开", message);
     }
     this.scheduleAutoReconnect(bridge.tabId, "network");
   }
 
-  /** Measures the mounted view and informs the PTY of the real size. */
+  /**
+   * `term.onResize` is the single source for PTY columns/rows: every fit (mount,
+   * tab activation, ResizeObserver, font change) ends here. Sizes below the
+   * backend's minimum are ignored so a hidden 0×0 pane never reaches the PTY.
+   */
+  private handleTerminalResize(
+    bridge: ConnectBridge,
+    cols: number,
+    rows: number,
+  ): void {
+    if (!this.isBridgeCurrent(bridge) || bridge.tabId === null) {
+      return;
+    }
+    if (cols < 2 || rows < 2) {
+      return;
+    }
+    this.workspaceStore.setSize(bridge.tabId, cols, rows);
+    const tab = this.workspaceStore.tabForId(bridge.tabId);
+    if (!tab || tab.status !== "connected" || tab.terminalId === null) {
+      return;
+    }
+    this.sendResize(bridge, cols, rows);
+  }
+
+  /** Measures the mounted view; the resulting `onResize` updates the PTY. */
   private fitAndResize(tabId: string, bridge: ConnectBridge): void {
     bridge.view.fit();
     const { cols, rows } = bridge.view.terminal;
     if (cols >= 2 && rows >= 2) {
       this.workspaceStore.setSize(tabId, cols, rows);
-      if (this.isBridgeCurrent(bridge)) {
-        this.sendResize(bridge, cols, rows);
-      }
     }
   }
 
   private focusTab(tabId: string): void {
+    const alreadyActive = this.workspaceStore.activeTabId === tabId;
     this.workspaceStore.focusTab(tabId);
     const bridge = this.bridges.get(tabId);
-    if (bridge) {
-      this.fitAndResize(tabId, bridge);
-      bridge.view.focus();
+    if (!bridge) {
+      return;
     }
+    if (alreadyActive) {
+      // Focusing an already active tab does not emit a store change, so do the
+      // measure/focus here; tab switches are handled by the store subscription.
+      this.fitAndResize(tabId, bridge);
+    }
+    bridge.view.focus();
+  }
+
+  /** Fits the newly active tab after the workspace view has made it visible. */
+  private handleActiveTabChange(): void {
+    const next = this.workspaceStore.activeTabId;
+    if (next === this.lastActiveTabId) {
+      return;
+    }
+    this.lastActiveTabId = next;
+    if (next === HOME_TAB_ID) {
+      return;
+    }
+    const bridge = this.bridges.get(next);
+    if (!bridge || !this.isBridgeCurrent(bridge)) {
+      return;
+    }
+    this.fitAndResize(next, bridge);
+    bridge.view.focus();
   }
 
   private writeViewText(view: TerminalViewLike, text: string): void {
@@ -882,6 +1074,9 @@ export class TerminalController {
     bridge.disposed = true;
     bridge.input?.dispose();
     bridge.input = null;
+    bridge.resize?.dispose();
+    bridge.resize = null;
+    this.views.delete(bridge.view);
     bridge.view.dispose();
     bridge.host.remove();
     void this.safeDisconnect(terminalId);
@@ -891,6 +1086,9 @@ export class TerminalController {
     bridge.disposed = true;
     bridge.input?.dispose();
     bridge.input = null;
+    bridge.resize?.dispose();
+    bridge.resize = null;
+    this.views.delete(bridge.view);
     bridge.view.dispose();
     bridge.host.remove();
   }

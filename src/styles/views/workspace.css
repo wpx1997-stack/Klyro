@@ -216,9 +216,10 @@
 
   /* ---- Terminal host (wired in Task 6) ---- */
   .qs-terminal-host {
+    position: relative;
+    flex: 1;
     display: flex;
     flex-direction: column;
-    height: 100%;
     min-height: 0;
     overflow: hidden;
     background: var(--qs-term-bg);
@@ -237,5 +238,120 @@
     background: var(--qs-term-bg);
     scrollbar-color: var(--qs-color-border-strong) transparent;
     scrollbar-width: thin;
+  }
+
+  /* ---- Disconnect / exited / error banner ---- */
+  .qs-terminal-banner {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-2);
+    padding: 6px var(--qs-space-3);
+    border-bottom: 1px solid var(--qs-color-border);
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text);
+    font-size: var(--qs-fs-md);
+  }
+  .qs-terminal-banner.is-disconnected {
+    background: var(--qs-color-warning-soft);
+    border-bottom-color: var(--qs-color-warning);
+  }
+  .qs-terminal-banner.is-error {
+    background: var(--qs-color-danger-soft);
+    border-bottom-color: var(--qs-color-danger);
+  }
+  .qs-terminal-banner.is-exited {
+    background: var(--qs-color-surface-2);
+  }
+  .qs-terminal-banner-icon {
+    flex: none;
+    display: inline-flex;
+    color: var(--qs-color-warning);
+  }
+  .qs-terminal-banner.is-error .qs-terminal-banner-icon {
+    color: var(--qs-color-danger);
+  }
+  .qs-terminal-banner.is-exited .qs-terminal-banner-icon {
+    color: var(--qs-color-text-faint);
+  }
+  .qs-terminal-banner-icon .qs-icon {
+    width: 15px;
+    height: 15px;
+  }
+  .qs-terminal-banner-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .qs-terminal-banner-title {
+    font-weight: 600;
+  }
+  .qs-terminal-banner-detail {
+    color: var(--qs-color-text-muted);
+    font-size: var(--qs-fs-xs);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qs-terminal-banner .qs-btn {
+    flex: none;
+  }
+
+  /* ---- Ctrl+F search overlay ---- */
+  .qs-terminal-search {
+    position: absolute;
+    top: var(--qs-space-2);
+    right: var(--qs-space-4);
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px 5px;
+    border: 1px solid var(--qs-color-border-strong);
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-bg-elevated);
+    color: var(--qs-color-text);
+    box-shadow: var(--qs-shadow-2);
+  }
+  .qs-terminal-search[hidden] {
+    display: none;
+  }
+  .qs-terminal-search:focus-within {
+    border-color: var(--qs-color-accent);
+  }
+  .qs-terminal-search-input {
+    width: 190px;
+    height: 22px;
+    padding: 0 var(--qs-space-1);
+    border: none;
+    background: transparent;
+    color: var(--qs-color-text);
+    font-family: var(--qs-font-mono);
+    font-size: var(--qs-fs-md);
+    outline: none;
+  }
+  .qs-terminal-search-input::placeholder {
+    color: var(--qs-color-text-faint);
+  }
+  .qs-terminal-search-btn {
+    width: 22px;
+    height: 22px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--qs-radius-xs);
+    color: var(--qs-color-text-muted);
+    transition: background var(--qs-t-fast), color var(--qs-t-fast);
+  }
+  .qs-terminal-search-btn:hover {
+    background: var(--qs-color-hover);
+    color: var(--qs-color-text);
+  }
+  .qs-terminal-search-btn .qs-icon {
+    width: 13px;
+    height: 13px;
   }
 }

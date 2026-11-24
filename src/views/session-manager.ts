@@ -37,6 +37,8 @@ const FILTER_UNGROUPED = "ungrouped";
 export interface SessionTerminalActions {
   open(session: Session): void | Promise<void>;
   isOpen(sessionId: string): boolean;
+  /** Closes a session's tab (without a second close prompt) before deletion. */
+  close?(sessionId: string): Promise<void>;
   /** Fires when tabs open/close so the primary button says 切换. */
   subscribe?(listener: () => void): () => void;
 }
@@ -120,7 +122,7 @@ export function renderSessionManager(
     onDuplicate: (session) => void duplicateSession(store, session),
     onToggleFavorite: (session) => void toggleFavorite(store, session),
     onRequestMove: (session, anchor) => openMoveMenu(store, session, anchor),
-    onDelete: (session) => void confirmDeleteSession(store, session),
+    onDelete: (session) => void confirmDeleteSession(store, session, terminal),
     onMoveToFolder: (sessionId, folderId) => void moveToFolder(store, sessionId, folderId),
   };
 
@@ -756,7 +758,11 @@ async function toggleFavorite(store: AppStore, session: Session): Promise<void> 
   }
 }
 
-async function confirmDeleteSession(store: AppStore, session: Session): Promise<void> {
+async function confirmDeleteSession(
+  store: AppStore,
+  session: Session,
+  terminal?: SessionTerminalActions,
+): Promise<void> {
   const confirmed = await confirmDialog({
     title: "删除会话",
     message: `会话「${session.name}」将被删除。`,
@@ -769,6 +775,10 @@ async function confirmDeleteSession(store: AppStore, session: Session): Promise<
     return;
   }
   try {
+    // The deletion confirmation already covers the open terminal; close the
+    // tab without stacking a second "close terminal" dialog. If deleting the
+    // session then fails, the tab may stay closed (documented behaviour).
+    await terminal?.close?.(session.id);
     await store.deleteSession(session.id);
     showToast("success", "会话已删除", session.name);
   } catch (error) {

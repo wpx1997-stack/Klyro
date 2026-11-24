@@ -1,8 +1,14 @@
 import { renderBootError, renderShell } from "./app";
 import { api } from "./ipc/commands";
 import { toIpcError } from "./ipc/errors";
-import { applyAppearance, watchSystemTheme, type AppearanceSettings } from "./lib/theme";
+import {
+  applyAppearance,
+  onAppearanceChanged,
+  watchSystemTheme,
+  type AppearanceSettings,
+} from "./lib/theme";
 import { AppStore } from "./store/app-store";
+import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
 import { TerminalController } from "./terminal/terminal-session";
 import { createTerminalView } from "./terminal/xterm-view";
 import { WorkspaceStore } from "./workspace/store";
@@ -48,6 +54,9 @@ async function boot(): Promise<void> {
       onCloseTab: (tabId) => {
         void controller?.closeTab(tabId);
       },
+      onReconnectTab: (tabId) => {
+        void controller?.reconnect(tabId);
+      },
     });
 
     controller = new TerminalController({
@@ -58,9 +67,28 @@ async function boot(): Promise<void> {
       createView: createTerminalView,
     });
 
+    // xterm cannot consume CSS variables: rebuild its theme after every
+    // appearance application (including previews and system-theme changes).
+    onAppearanceChanged(() => controller?.applyTheme());
+
+    // Terminal font/cursor/scrollback settings are not part of the appearance
+    // attributes; apply them only when one of those fields actually changed.
+    let appliedSettings = store.snapshot().settings;
+    store.subscribe(() => {
+      const next = store.snapshot().settings;
+      if (!needsTerminalSettingsUpdate(appliedSettings, next)) {
+        return;
+      }
+      appliedSettings = next;
+      if (next) {
+        controller?.applySettings(next);
+      }
+    });
+
     const home = renderSessionManager(store, {
       open: (session) => controller!.openSession(session),
       isOpen: (sessionId) => controller!.isSessionOpen(sessionId),
+      close: (sessionId) => controller!.closeSession(sessionId),
       subscribe: (listener) => workspaceStore.subscribe(listener),
     });
 

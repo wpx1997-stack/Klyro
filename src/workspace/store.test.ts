@@ -14,6 +14,9 @@ function tab(
     rows: partial.rows ?? 24,
     autoReconnect: partial.autoReconnect ?? false,
     reconnectAttempt: partial.reconnectAttempt ?? 0,
+    closeCause: partial.closeCause ?? null,
+    exitStatus: partial.exitStatus ?? null,
+    closeReason: partial.closeReason ?? null,
   };
 }
 
@@ -109,6 +112,31 @@ describe("WorkspaceStore", () => {
     expect(after.terminalId).toBe("term-1");
     expect(after.cols).toBe(132);
     expect(after.rows).toBe(43);
+  });
+
+  it("stores and clears structured close information", () => {
+    const store = new WorkspaceStore();
+    store.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    store.setCloseInfo("t1", {
+      cause: "network",
+      exitStatus: 255,
+      reason: "connection reset",
+    });
+
+    expect(store.tabForId("t1")).toMatchObject({
+      closeCause: "network",
+      exitStatus: 255,
+      closeReason: "connection reset",
+    });
+
+    store.clearCloseInfo("t1");
+
+    expect(store.tabForId("t1")).toMatchObject({
+      closeCause: null,
+      exitStatus: null,
+      closeReason: null,
+    });
   });
 
   it("notifies subscribers on changes and supports unsubscribe", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
+  AppSettings,
   ConnectSessionRequest,
   ConnectSessionResult,
   Session,
@@ -101,9 +102,16 @@ function createApi() {
 
 function createFakeView() {
   let listener: ((data: string) => void) | null = null;
+  const resizeListeners = new Set<
+    (size: { cols: number; rows: number }) => void
+  >();
   let disposed = false;
   let fits = 0;
+  let fitCols = 120;
+  let fitRows = 32;
   const writes: string[] = [];
+  const settings: unknown[] = [];
+  let themeUpdates = 0;
   const terminal = {
     cols: 100,
     rows: 30,
@@ -117,8 +125,28 @@ function createFakeView() {
         },
       };
     },
+    onResize(next: (size: { cols: number; rows: number }) => void) {
+      resizeListeners.add(next);
+      return {
+        dispose() {
+          resizeListeners.delete(next);
+        },
+      };
+    },
     focus() {},
   };
+
+  function applySize(cols: number, rows: number): void {
+    if (terminal.cols === cols && terminal.rows === rows) {
+      return;
+    }
+    terminal.cols = cols;
+    terminal.rows = rows;
+    for (const notify of [...resizeListeners]) {
+      notify({ cols, rows });
+    }
+  }
+
   const view: TerminalViewLike = {
     terminal,
     write(data: ArrayBuffer) {
@@ -126,24 +154,39 @@ function createFakeView() {
     },
     fit() {
       fits += 1;
-      terminal.cols = 120;
-      terminal.rows = 32;
+      applySize(fitCols, fitRows);
     },
     focus() {},
     dispose() {
       disposed = true;
+      resizeListeners.clear();
+    },
+    setSettings(next: AppSettings) {
+      settings.push(next);
+    },
+    setTheme() {
+      themeUpdates += 1;
     },
   };
   return {
     view,
     writes,
     terminal,
+    settings,
     emitInput: (data: string) => listener?.(data),
+    emitResize: (cols: number, rows: number) => applySize(cols, rows),
+    setFitSize(cols: number, rows: number) {
+      fitCols = cols;
+      fitRows = rows;
+    },
     get disposed() {
       return disposed;
     },
     get fits() {
       return fits;
+    },
+    get themeUpdates() {
+      return themeUpdates;
     },
   };
 }
@@ -469,6 +512,156 @@ describe("TerminalController input and tabs", () => {
   });
 });
 
+describe("TerminalController settings and close metadata", () => {
+  it("applies terminal settings to every live view and refits the active tab", async () => {
+    const { controller, api, views } = setup();
+    const first = controller.openSession(session({ id: "s1" }));
+    api.calls[0].resolve(result("term-1", { sessionId: "s1" }));
+    await first;
+
+    const second = controller.openSession(session({ id: "s2" }));
+    api.calls[1].resolve(result("term-2", { sessionId: "s2" }));
+    await second;
+
+    api.api.terminalResize.mockClear();
+    views[1].setFitSize(140, 40);
+    const next = { ...DEFAULT_SETTINGS, terminalFontSize: 18 };
+
+    controller.applySettings(next);
+
+    expect(views[0].settings).toEqual([next]);
+    expect(views[1].settings).toEqual([next]);
+    expect(api.api.terminalResize).toHaveBeenCalledWith("term-2", 140, 40);
+  });
+
+  it("applies the rebuilt theme to every live view even from home", async () => {
+    const { controller, workspaceStore, api, views } = setup();
+    const first = controller.openSession(session({ id: "s1" }));
+    api.calls[0].resolve(result("term-1", { sessionId: "s1" }));
+    await first;
+    const second = controller.openSession(session({ id: "s2" }));
+    api.calls[1].resolve(result("term-2", { sessionId: "s2" }));
+    await second;
+
+    workspaceStore.focusTab("home");
+    controller.applyTheme();
+
+    expect(views[0].themeUpdates).toBe(1);
+    expect(views[1].themeUpdates).toBe(1);
+  });
+
+  it("stores the full close payload and clears it on reconnect", async () => {
+    const { controller, workspaceStore, api } = setup();
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    api.calls[0].onEvent({
+      type: "closed",
+      payload: { cause: "network", exitStatus: 3, reason: "broken pipe" },
+    });
+
+    expect(workspaceStore.tabForId(tabId)).toMatchObject({
+      status: "disconnected",
+      closeCause: "network",
+      exitStatus: 3,
+      closeReason: "broken pipe",
+    });
+
+    const reconnecting = controller.reconnect(tabId);
+    expect(workspaceStore.tabForId(tabId)).toMatchObject({
+      status: "connecting",
+      closeCause: null,
+      exitStatus: null,
+      closeReason: null,
+    });
+
+    await flush();
+    api.calls[1].resolve(result("term-2"));
+    await reconnecting;
+
+    expect(workspaceStore.tabForId(tabId)).toMatchObject({
+      status: "connected",
+      closeCause: null,
+      exitStatus: null,
+      closeReason: null,
+    });
+  });
+
+  it("resets the auto-reconnect attempt count on manual reconnect", async () => {
+    const { controller, workspaceStore, api, scheduled, cancelled } = setup();
+    const opening = controller.openSession(session({ autoReconnect: true }));
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    api.calls[0].onEvent({
+      type: "closed",
+      payload: { cause: "network", exitStatus: null, reason: null },
+    });
+    expect(workspaceStore.tabForId(tabId)?.reconnectAttempt).toBe(1);
+    expect(scheduled).toHaveLength(1);
+
+    const reconnecting = controller.reconnect(tabId);
+
+    expect(cancelled).toContain(scheduled[0].id);
+    expect(workspaceStore.tabForId(tabId)?.reconnectAttempt).toBe(0);
+    await flush();
+    api.calls[1].resolve(result("term-2"));
+    await reconnecting;
+  });
+
+  it("closes a session tab without a second confirmation", async () => {
+    const confirmClose = vi.fn(async () => true);
+    const { controller, workspaceStore, api } = setup({ confirmClose });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+
+    await controller.closeSession("s1");
+
+    expect(confirmClose).not.toHaveBeenCalled();
+    expect(workspaceStore.tabForSession("s1")).toBeUndefined();
+    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-1");
+  });
+
+  it("invalidates an in-flight open when its session is deleted", async () => {
+    const { controller, workspaceStore, api } = setup();
+    const opening = controller.openSession(session());
+
+    await controller.closeSession("s1");
+    api.calls[0].resolve(result("late-term"));
+    await opening;
+
+    expect(workspaceStore.snapshot().tabs).toHaveLength(0);
+    expect(workspaceStore.snapshot().connectingSessions.size).toBe(0);
+    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("late-term");
+  });
+
+  it("updates the stored size from onResize without resizing a disconnected PTY", async () => {
+    const { controller, workspaceStore, api, views } = setup();
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    api.calls[0].onEvent({
+      type: "closed",
+      payload: { cause: "network", exitStatus: null, reason: null },
+    });
+    api.api.terminalResize.mockClear();
+
+    views[0].emitResize(90, 20);
+
+    expect(workspaceStore.tabForId(tabId)).toMatchObject({
+      cols: 90,
+      rows: 20,
+    });
+    expect(api.api.terminalResize).not.toHaveBeenCalled();
+  });
+});
+
 describe("TerminalController.reconnect", () => {
   it("keeps the xterm, swaps terminalId and repeats only defaultPath", async () => {
     const { controller, workspaceStore, api, views } = setup();
@@ -505,6 +698,7 @@ describe("TerminalController.reconnect", () => {
       status: "connected",
     });
     expect(views[0].writes).toContain("\r\n[已重新连接]\r\n");
+    expect(api.api.terminalResize).toHaveBeenCalledWith("term-2", 120, 32);
     expect(api.api.terminalWrite.mock.calls).toEqual([
       ["term-2", Array.from(new TextEncoder().encode("cd -- '/srv/app'\r"))],
     ]);

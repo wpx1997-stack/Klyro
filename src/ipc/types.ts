@@ -160,8 +160,8 @@ export type TerminalEvent =
       type: "closed";
       payload: {
         cause: TerminalCloseCause;
-        exitStatus?: number;
-        reason?: string;
+        exitStatus?: number | null;
+        reason?: string | null;
       };
     }
   | { type: "error"; payload: { message: string } };

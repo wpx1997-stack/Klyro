@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { buildTerminalTheme } from "./terminal-theme";
+import { buildTerminalTheme, readTerminalLinkColor } from "./terminal-theme";
 
 const root = document.documentElement;
 
@@ -13,22 +13,22 @@ function setVar(name: string, value: string): void {
 }
 
 const ANSI_TOKENS = [
-  ["--qs-term-black", "black"],
-  ["--qs-term-red", "darkred"],
-  ["--qs-term-green", "darkgreen"],
-  ["--qs-term-yellow", "olive"],
-  ["--qs-term-blue", "navy"],
-  ["--qs-term-magenta", "purple"],
-  ["--qs-term-cyan", "teal"],
-  ["--qs-term-white", "silver"],
-  ["--qs-term-bright-black", "gray"],
-  ["--qs-term-bright-red", "red"],
-  ["--qs-term-bright-green", "lime"],
-  ["--qs-term-bright-yellow", "yellow"],
-  ["--qs-term-bright-blue", "blue"],
-  ["--qs-term-bright-magenta", "fuchsia"],
-  ["--qs-term-bright-cyan", "aqua"],
-  ["--qs-term-bright-white", "white"],
+  ["--qs-term-black", "black", "black"],
+  ["--qs-term-red", "darkred", "red"],
+  ["--qs-term-green", "darkgreen", "green"],
+  ["--qs-term-yellow", "olive", "yellow"],
+  ["--qs-term-blue", "navy", "blue"],
+  ["--qs-term-magenta", "purple", "magenta"],
+  ["--qs-term-cyan", "teal", "cyan"],
+  ["--qs-term-white", "silver", "white"],
+  ["--qs-term-bright-black", "gray", "brightBlack"],
+  ["--qs-term-bright-red", "red", "brightRed"],
+  ["--qs-term-bright-green", "lime", "brightGreen"],
+  ["--qs-term-bright-yellow", "yellow", "brightYellow"],
+  ["--qs-term-bright-blue", "blue", "brightBlue"],
+  ["--qs-term-bright-magenta", "fuchsia", "brightMagenta"],
+  ["--qs-term-bright-cyan", "aqua", "brightCyan"],
+  ["--qs-term-bright-white", "white", "brightWhite"],
 ] as const;
 
 afterEach(() => {
@@ -60,22 +60,9 @@ describe("buildTerminalTheme", () => {
 
     const theme = buildTerminalTheme();
 
-    expect(theme.black).toBe("black");
-    expect(theme.red).toBe("darkred");
-    expect(theme.green).toBe("darkgreen");
-    expect(theme.yellow).toBe("olive");
-    expect(theme.blue).toBe("navy");
-    expect(theme.magenta).toBe("purple");
-    expect(theme.cyan).toBe("teal");
-    expect(theme.white).toBe("silver");
-    expect(theme.brightBlack).toBe("gray");
-    expect(theme.brightRed).toBe("red");
-    expect(theme.brightGreen).toBe("lime");
-    expect(theme.brightYellow).toBe("yellow");
-    expect(theme.brightBlue).toBe("blue");
-    expect(theme.brightMagenta).toBe("fuchsia");
-    expect(theme.brightCyan).toBe("aqua");
-    expect(theme.brightWhite).toBe("white");
+    for (const [, value, key] of ANSI_TOKENS) {
+      expect(theme[key]).toBe(value);
+    }
   });
 
   it("maps accent cursor and selection tokens", () => {
@@ -92,20 +79,25 @@ describe("buildTerminalTheme", () => {
     expect(theme.black).toBe("black");
   });
 
-  it("does not let the accent change the ANSI palette", () => {
+  it("keeps ANSI colors fixed when accent-derived tokens change", () => {
     for (const [token, value] of ANSI_TOKENS) {
       setVar(token, value);
     }
-
-    root.dataset.accent = "amber";
-    root.dataset.theme = "light";
+    setVar("--qs-term-cursor", "rebeccapurple");
+    setVar("--qs-term-selection", "thistle");
     const first = buildTerminalTheme();
 
-    root.dataset.accent = "cyan";
-    root.dataset.theme = "dark";
+    setVar("--qs-term-cursor", "darkcyan");
+    setVar("--qs-term-selection", "lightblue");
     const second = buildTerminalTheme();
 
-    expect(second).toEqual(first);
+    expect(second.cursor).toBe("darkcyan");
+    expect(second.selectionBackground).toBe("lightblue");
+    expect(second.cursor).not.toBe(first.cursor);
+    expect(second.selectionBackground).not.toBe(first.selectionBackground);
+    for (const [, , key] of ANSI_TOKENS) {
+      expect(second[key]).toBe(first[key]);
+    }
   });
 
   it("falls back to semantic tokens when terminal tokens are empty", () => {
@@ -128,5 +120,17 @@ describe("buildTerminalTheme", () => {
 
     expect(theme.cursor).toBe("#4f8cff");
     expect(theme.selectionBackground).toBe("rgba(79, 140, 255, 0.3)");
+  });
+
+  it("exposes the accent-derived link color for owned terminal UI", () => {
+    setVar("--qs-term-link", "hotpink");
+
+    expect(readTerminalLinkColor()).toBe("hotpink");
+  });
+
+  it("falls back to the accent for the link color", () => {
+    setVar("--qs-color-accent", "linktext");
+
+    expect(readTerminalLinkColor()).toBe("linktext");
   });
 });

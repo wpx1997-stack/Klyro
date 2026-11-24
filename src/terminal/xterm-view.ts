@@ -18,7 +18,10 @@ export interface TerminalView {
   fit(): void;
   focus(): void;
   dispose(): void;
-  /** Applies font, size, line-height, cursor and scrollback changes. */
+  /**
+   * Applies font, size, line-height, cursor and scrollback changes.
+   * Font-size/line-height changes require the caller to `fit()` afterwards.
+   */
   setSettings(settings: AppSettings): void;
   /** Applies a theme; defaults to rebuilding it from the current CSS tokens. */
   setTheme(theme?: ITheme): void;

@@ -96,8 +96,6 @@ export function buildTerminalTheme(root: HTMLElement = document.documentElement)
   const background = read("--qs-term-bg") || read("--qs-color-bg");
   const foreground = read("--qs-term-fg") || read("--qs-color-text");
   const cursor = read("--qs-term-cursor") || read("--qs-color-accent");
-  // `--qs-term-link` is exposed for owned UI (for example the search layer);
-  // xterm 6's ITheme has no link slot.
   const selection = read("--qs-term-selection") || withAlpha(cursor, 0.3);
 
   const theme: ITheme = {
@@ -116,4 +114,19 @@ export function buildTerminalTheme(root: HTMLElement = document.documentElement)
   }
 
   return theme;
+}
+
+/**
+ * Reads the accent-derived link color for owned terminal UI.
+ *
+ * xterm 6's `ITheme` has no link slot, so this accessor is the single hook for
+ * Task 7's search/hyperlink chrome. Returns an empty string when neither the
+ * terminal link token nor the accent token is available.
+ */
+export function readTerminalLinkColor(root: HTMLElement = document.documentElement): string {
+  const styles = computedStyleFor(root);
+  return (
+    styles.getPropertyValue("--qs-term-link").trim() ||
+    styles.getPropertyValue("--qs-color-accent").trim()
+  );
 }

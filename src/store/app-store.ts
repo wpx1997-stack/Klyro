@@ -7,11 +7,15 @@
  */
 
 import { api as defaultApi, type AppApi } from "../ipc/commands";
-import { toIpcError, type IpcError } from "../ipc/errors";
+import { IpcError, toIpcError } from "../ipc/errors";
 import type { AppSettings, Folder, Session, SessionForm } from "../ipc/types";
+import { formStateFromSession, toSessionFormDto } from "../lib/session-form";
 
-/** Reserved filter values; any other string is treated as a folder id. */
-export type ViewFilter = "all" | "recent" | "favorites" | string;
+/**
+ * Reserved filter values (`all`, `recent`, `favorites`, `ungrouped`); any
+ * other string is treated as a folder id.
+ */
+export type ViewFilter = "all" | "recent" | "favorites" | "ungrouped" | string;
 export type ViewMode = "grid" | "list";
 export type ConnectionStatus = "idle" | "testing" | "success" | "error";
 
@@ -126,10 +130,140 @@ export class AppStore {
     }
   }
 
+  /** Creates a folder and inserts it into the in-memory list. */
+  async createFolder(name: string): Promise<Folder> {
+    try {
+      const folder = await this.api.createFolder(name);
+      this.setFolders([...this.state.folders, folder]);
+      return folder;
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
+  /** Renames a folder and replaces it in the in-memory list. */
+  async renameFolder(id: string, name: string): Promise<Folder> {
+    try {
+      const folder = await this.api.renameFolder(id, name);
+      this.setFolders(
+        this.state.folders.map((item) => (item.id === id ? folder : item)),
+      );
+      return folder;
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
+  /**
+   * Deletes a folder. The backend sets its sessions back to ungrouped; the
+   * local list mirrors that without a full reload.
+   */
+  async deleteFolder(id: string): Promise<void> {
+    try {
+      await this.api.deleteFolder(id);
+      const sessions = this.state.sessions.map((session) =>
+        session.folderId === id ? { ...session, folderId: null } : session,
+      );
+      const folders = this.state.folders.filter((folder) => folder.id !== id);
+      const filter = this.state.filter === id ? "all" : this.state.filter;
+      this.patch({
+        sessions,
+        folders,
+        filter,
+        credentialWarning: hasUnavailableCredential(sessions),
+      });
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
+  /** Deletes a session and removes it from the in-memory list. */
+  async deleteSession(id: string): Promise<void> {
+    try {
+      await this.api.deleteSession(id);
+      this.setSessions(this.state.sessions.filter((session) => session.id !== id));
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
+  /** Duplicates a session (credentials included) and adds the copy locally. */
+  async duplicateSession(id: string): Promise<Session> {
+    try {
+      const copy = await this.api.duplicateSession(id);
+      this.setSessions([...this.state.sessions, copy]);
+      return copy;
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
+  /**
+   * Toggles a session's favorite flag optimistically. The submitted form is a
+   * full `SessionForm` with only `favorite` changed and blank secrets, so the
+   * backend preserves any stored password/passphrase.
+   */
+  async toggleFavorite(id: string): Promise<Session> {
+    const current = this.requireSession(id);
+    const previous = current;
+    this.replaceSession({ ...current, favorite: !current.favorite });
+    try {
+      const updated = await this.api.updateSession(
+        id,
+        buildSessionForm(current, { favorite: !current.favorite }),
+      );
+      this.replaceSession(updated);
+      return updated;
+    } catch (error) {
+      this.replaceSession(previous);
+      throw toIpcError(error);
+    }
+  }
+
+  /**
+   * Moves a session to a folder optimistically. The submitted form is full
+   * (built from the current session) with only `folderId` changed; on failure
+   * the previous folder is restored and the `IpcError` is rethrown for a toast.
+   */
+  async moveSession(id: string, folderId: string | null): Promise<Session> {
+    const current = this.requireSession(id);
+    const previous = current;
+    this.replaceSession({ ...current, folderId });
+    try {
+      const updated = await this.api.updateSession(
+        id,
+        buildSessionForm(current, { folderId }),
+      );
+      this.replaceSession(updated);
+      return updated;
+    } catch (error) {
+      this.replaceSession(previous);
+      throw toIpcError(error);
+    }
+  }
+
+  private requireSession(id: string): Session {
+    const session = this.state.sessions.find((item) => item.id === id);
+    if (!session) {
+      throw new IpcError("not_found", "会话不存在，可能已被删除");
+    }
+    return session;
+  }
+
+  private replaceSession(session: Session): void {
+    this.setSessions(
+      this.state.sessions.map((item) => (item.id === session.id ? session : item)),
+    );
+  }
+
+  private setFolders(folders: Folder[]): void {
+    this.patch({ folders: [...folders].sort(compareFolders) });
+  }
+
   private setSessions(sessions: Session[]): void {
     this.patch({
       sessions,
-      credentialWarning: sessions.some((session) => session.credentialState === "unavailable"),
+      credentialWarning: hasUnavailableCredential(sessions),
     });
   }
 
@@ -139,4 +273,27 @@ export class AppStore {
       listener();
     }
   }
+}
+
+function hasUnavailableCredential(sessions: readonly Session[]): boolean {
+  return sessions.some((session) => session.credentialState === "unavailable");
+}
+
+/** Mirrors the backend's `sort_order, name` ordering for local inserts. */
+function compareFolders(a: Folder, b: Folder): number {
+  return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
+}
+
+/**
+ * Builds a complete update form from the current session, changing only the
+ * provided fields. Secrets stay blank so the backend preserves stored values.
+ */
+function buildSessionForm(
+  session: Session,
+  overrides: Partial<Pick<SessionForm, "folderId" | "favorite">>,
+): SessionForm {
+  return toSessionFormDto({
+    ...formStateFromSession(session),
+    ...overrides,
+  });
 }

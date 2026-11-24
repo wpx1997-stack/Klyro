@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AppApi } from "../ipc/commands";
-import type { AppSettings, Folder, Session } from "../ipc/types";
+import { IpcError } from "../ipc/errors";
+import type { AppSettings, Folder, Session, SessionForm } from "../ipc/types";
 import { AppStore } from "./app-store";
 
 function settings(overrides: Partial<AppSettings> = {}): AppSettings {
@@ -195,5 +196,178 @@ describe("AppStore", () => {
     await expect(
       failing.updateSession("s-1", form),
     ).rejects.toMatchObject({ code: "validation", message: "名称已存在" });
+  });
+
+  it("adds a created folder without reloading everything", async () => {
+    const createFolder = vi.fn(async (name: string) => makeFolder("f-new", name));
+    const api = makeApi({ createFolder });
+    const store = new AppStore(api);
+
+    const created = await store.createFolder("测试");
+
+    expect(created.name).toBe("测试");
+    expect(store.snapshot().folders.map((folder) => folder.name)).toContain("测试");
+    expect(api.listFolders).not.toHaveBeenCalled();
+    expect(api.listSessions).not.toHaveBeenCalled();
+  });
+
+  it("renames a folder in place", async () => {
+    const api = makeApi({
+      listFolders: vi.fn(async () => [makeFolder("f-1", "生产")]),
+      renameFolder: vi.fn(async (id: string, name: string) => makeFolder(id, name)),
+    });
+    const store = new AppStore(api);
+    await store.loadAll();
+
+    await store.renameFolder("f-1", "生产环境");
+
+    expect(store.snapshot().folders).toEqual([makeFolder("f-1", "生产环境")]);
+    expect(api.renameFolder).toHaveBeenCalledWith("f-1", "生产环境");
+  });
+
+  it("deletes a folder locally and moves its sessions back to ungrouped", async () => {
+    const api = makeApi({
+      listFolders: vi.fn(async () => [makeFolder("f-1", "生产"), makeFolder("f-2", "测试")]),
+      listSessions: vi.fn(async () => [
+        makeSession({ id: "s-1", folderId: "f-1" }),
+        makeSession({ id: "s-2", folderId: "f-2" }),
+      ]),
+      deleteFolder: vi.fn(async () => {}),
+    });
+    const store = new AppStore(api);
+    await store.loadAll();
+    store.setFilter("f-1");
+
+    await store.deleteFolder("f-1");
+
+    const snap = store.snapshot();
+    expect(snap.folders.map((folder) => folder.id)).toEqual(["f-2"]);
+    expect(snap.sessions.find((session) => session.id === "s-1")?.folderId).toBeNull();
+    expect(snap.sessions.find((session) => session.id === "s-2")?.folderId).toBe("f-2");
+    expect(snap.filter).toBe("all");
+  });
+
+  it("sends a full session form when moving and rolls back on failure", async () => {
+    const existing = makeSession({
+      id: "s-1",
+      name: "prod",
+      folderId: "f-1",
+      host: "10.0.0.5",
+      port: 2222,
+      user: "deploy",
+      tags: ["web"],
+      note: "生产",
+    });
+    const updateSession = vi.fn(async () => {
+      throw new IpcError("database", "失败");
+    });
+    const api = makeApi({
+      listSessions: vi.fn(async () => [existing]),
+      updateSession,
+    });
+    const store = new AppStore(api);
+    await store.loadAll();
+
+    await expect(store.moveSession("s-1", "f-2")).rejects.toMatchObject({
+      code: "database",
+      message: "失败",
+    });
+    expect(store.snapshot().sessions[0].folderId).toBe("f-1");
+
+    const [, form] = updateSession.mock.calls[0] as unknown as [string, SessionForm];
+    expect(form).toMatchObject({
+      name: "prod",
+      folderId: "f-2",
+      host: "10.0.0.5",
+      port: 2222,
+      user: "deploy",
+      tags: ["web"],
+      note: "生产",
+    });
+    expect(form).not.toHaveProperty("password");
+    expect(form).not.toHaveProperty("passphrase");
+    expect(form.clearPassword).toBe(false);
+  });
+
+  it("applies a successful move and replaces the returned session", async () => {
+    const existing = makeSession({ id: "s-1", folderId: null, favorite: false });
+    const updateSession = vi.fn(async (_id: string, form: SessionForm) => ({
+      ...existing,
+      folderId: form.folderId,
+      favorite: form.favorite,
+    }));
+    const store = new AppStore(makeApi({
+      listSessions: vi.fn(async () => [existing]),
+      updateSession,
+    }));
+    await store.loadAll();
+
+    await store.moveSession("s-1", "f-9");
+
+    expect(store.snapshot().sessions[0].folderId).toBe("f-9");
+    expect(updateSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles favorite through a full form and rolls back on failure", async () => {
+    const existing = makeSession({ id: "s-1", favorite: false, host: "web.internal" });
+    const updateSession = vi.fn(async (_id: string, form: SessionForm) => ({
+      ...existing,
+      favorite: form.favorite,
+    }));
+    const store = new AppStore(makeApi({
+      listSessions: vi.fn(async () => [existing]),
+      updateSession,
+    }));
+    await store.loadAll();
+
+    await store.toggleFavorite("s-1");
+    expect(store.snapshot().sessions[0].favorite).toBe(true);
+
+    const [, form] = updateSession.mock.calls[0] as unknown as [string, SessionForm];
+    expect(form.favorite).toBe(true);
+    expect(form.host).toBe("web.internal");
+    expect(form).not.toHaveProperty("password");
+
+    const failing = new AppStore(makeApi({
+      listSessions: vi.fn(async () => [existing]),
+      updateSession: vi.fn(async () => {
+        throw new IpcError("database", "失败");
+      }),
+    }));
+    await failing.loadAll();
+    await expect(failing.toggleFavorite("s-1")).rejects.toMatchObject({ code: "database" });
+    expect(failing.snapshot().sessions[0].favorite).toBe(false);
+  });
+
+  it("duplicates a session into the local list", async () => {
+    const existing = makeSession({ id: "s-1", name: "prod", credentialState: "present" });
+    const copy = makeSession({ id: "s-copy", name: "prod 副本", credentialState: "present" });
+    const duplicateSession = vi.fn(async () => copy);
+    const store = new AppStore(makeApi({
+      listSessions: vi.fn(async () => [existing]),
+      duplicateSession,
+    }));
+    await store.loadAll();
+
+    const created = await store.duplicateSession("s-1");
+
+    expect(created).toBe(copy);
+    expect(store.snapshot().sessions.map((session) => session.id)).toEqual(["s-1", "s-copy"]);
+    expect(duplicateSession).toHaveBeenCalledWith("s-1");
+  });
+
+  it("removes a deleted session locally", async () => {
+    const existing = makeSession({ id: "s-1" });
+    const deleteSession = vi.fn(async () => {});
+    const store = new AppStore(makeApi({
+      listSessions: vi.fn(async () => [existing]),
+      deleteSession,
+    }));
+    await store.loadAll();
+
+    await store.deleteSession("s-1");
+
+    expect(store.snapshot().sessions).toEqual([]);
+    expect(deleteSession).toHaveBeenCalledWith("s-1");
   });
 });

@@ -88,7 +88,13 @@ describe("selectors", () => {
   });
 
   it("counts sessions per folder", () => {
-    expect(folderCounts(storeState())).toEqual({ all: 2, recent: 2, favorites: 1, "f-prod": 1 });
+    expect(folderCounts(storeState())).toEqual({
+      all: 2,
+      recent: 2,
+      favorites: 1,
+      ungrouped: 1,
+      "f-prod": 1,
+    });
   });
 
   it("searches case-insensitively", () => {
@@ -128,5 +134,9 @@ describe("selectors", () => {
 
   it("visibleSessions favorites filter returns favorites only", () => {
     expect(visibleSessions(storeState({ filter: "favorites" })).map((s) => s.id)).toEqual(["s-1"]);
+  });
+
+  it("visibleSessions ungrouped filter returns sessions without a folder", () => {
+    expect(visibleSessions(storeState({ filter: "ungrouped" })).map((s) => s.id)).toEqual(["s-2"]);
   });
 });

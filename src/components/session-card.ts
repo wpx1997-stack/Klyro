@@ -2,12 +2,30 @@
  * Session card (grid) and session row (list) components.
  *
  * Double-clicking a card/row or pressing Enter (while it is focused) opens the
- * editor; the more menu currently exposes only "编辑". Test-connection and the
- * remaining menu actions stay disabled until later tasks.
+ * editor. The more menu exposes edit / duplicate / favorite / move / delete.
+ * Cards are HTML5 drag sources and drop targets: dropping a session onto a card
+ * moves it into that card's folder. The test-connection button stays disabled
+ * until the connection task wires it up.
  */
 
 import { el, icon } from "../lib/dom";
 import type { Session } from "../ipc/types";
+import { openMenu, type MenuEntry } from "./menu";
+
+/** MIME type used to carry a dragged session id between cards and the tree. */
+export const SESSION_DRAG_TYPE = "application/x-quickshell-session";
+
+/** True when the drag in progress started from a session card/row. */
+export function isSessionDrag(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types;
+  return types !== undefined && Array.from(types).includes(SESSION_DRAG_TYPE);
+}
+
+/** Reads the dragged session id, or `null` when the drag is unrelated. */
+export function readDraggedSessionId(event: DragEvent): string | null {
+  const value = event.dataTransfer?.getData(SESSION_DRAG_TYPE);
+  return value ? value : null;
+}
 
 const TINT_COLORS = new Set(["blue", "purple", "green", "amber", "cyan", "gray"]);
 
@@ -89,9 +107,138 @@ export interface SessionCardActions {
    * action, captured before any menu is removed so focus can be restored.
    */
   onEdit?: (session: Session, trigger?: HTMLElement) => void;
+  onDuplicate?: (session: Session) => void;
+  onToggleFavorite?: (session: Session) => void;
+  /** Opens the caller-owned folder picker anchored to the more button. */
+  onRequestMove?: (session: Session, anchor: HTMLElement) => void;
+  onDelete?: (session: Session) => void;
+  /** Moves a session dropped on this card into the card's folder. */
+  onMoveToFolder?: (sessionId: string, folderId: string | null) => void;
 }
 
-function attachEditInteractions(
+function hasMenuActions(actions: SessionCardActions): boolean {
+  return Boolean(
+    actions.onEdit ||
+      actions.onDuplicate ||
+      actions.onToggleFavorite ||
+      actions.onRequestMove ||
+      actions.onDelete,
+  );
+}
+
+function menuEntries(
+  session: Session,
+  actions: SessionCardActions,
+  root: HTMLElement,
+  moreButton: HTMLButtonElement,
+): MenuEntry[] {
+  const entries: MenuEntry[] = [];
+  if (actions.onEdit) {
+    entries.push({
+      label: "编辑",
+      iconId: "i-pencil",
+      onSelect: () => actions.onEdit?.(session, root),
+    });
+  }
+  if (actions.onDuplicate) {
+    entries.push({
+      label: "复制会话",
+      iconId: "i-copy",
+      onSelect: () => actions.onDuplicate?.(session),
+    });
+  }
+  if (actions.onToggleFavorite) {
+    entries.push({
+      label: session.favorite ? "取消收藏" : "收藏",
+      iconId: "i-star",
+      onSelect: () => actions.onToggleFavorite?.(session),
+    });
+  }
+  if (actions.onRequestMove) {
+    entries.push({
+      label: "移动到分组",
+      iconId: "i-move",
+      onSelect: () => actions.onRequestMove?.(session, moreButton),
+    });
+  }
+  if (actions.onDelete) {
+    if (entries.length > 0) {
+      entries.push({ separator: true });
+    }
+    entries.push({
+      label: "删除会话",
+      iconId: "i-trash",
+      danger: true,
+      onSelect: () => actions.onDelete?.(session),
+    });
+  }
+  return entries;
+}
+
+function focusTargetFor(session: Session, root: HTMLElement): () => HTMLElement | null {
+  return () => {
+    if (root.isConnected) {
+      return root;
+    }
+    return document.querySelector<HTMLElement>(`[data-session-id="${session.id}"]`);
+  };
+}
+
+function attachDragInteractions(
+  root: HTMLElement,
+  session: Session,
+  actions: SessionCardActions,
+): void {
+  if (!actions.onMoveToFolder) {
+    return;
+  }
+
+  root.draggable = true;
+  root.addEventListener("dragstart", (event) => {
+    if (!event.dataTransfer) {
+      return;
+    }
+    event.dataTransfer.setData(SESSION_DRAG_TYPE, session.id);
+    event.dataTransfer.effectAllowed = "move";
+    root.classList.add("is-dragging");
+  });
+  root.addEventListener("dragend", () => {
+    root.classList.remove("is-dragging");
+    root.classList.remove("is-drop-target");
+  });
+  root.addEventListener("dragover", (event) => {
+    if (!isSessionDrag(event)) {
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "move";
+    }
+    root.classList.add("is-drop-target");
+  });
+  root.addEventListener("dragleave", (event) => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && root.contains(next)) {
+      return;
+    }
+    root.classList.remove("is-drop-target");
+  });
+  root.addEventListener("drop", (event) => {
+    if (!isSessionDrag(event)) {
+      return;
+    }
+    const draggedId = readDraggedSessionId(event);
+    root.classList.remove("is-drop-target");
+    if (!draggedId || draggedId === session.id) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    actions.onMoveToFolder?.(draggedId, session.folderId);
+  });
+}
+
+function attachInteractions(
   root: HTMLElement,
   session: Session,
   actions: SessionCardActions,
@@ -117,60 +264,22 @@ function attachEditInteractions(
     }
   });
 
-  if (!onEdit) {
+  if (!hasMenuActions(actions)) {
     moreButton.disabled = true;
     return;
   }
 
-  let menu: HTMLElement | null = null;
-  let closeMenu: (() => void) | null = null;
-
   moreButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    if (menu) {
-      closeMenu?.();
-      return;
-    }
-
-    menu = el("div", "qs-card-menu");
-    menu.setAttribute("role", "menu");
-    const editItem = el("button", "qs-card-menu__item", [icon("i-pencil"), "编辑"]);
-    editItem.type = "button";
-    editItem.setAttribute("role", "menuitem");
-    editItem.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const trigger = root;
-      closeMenu?.();
-      onEdit(session, trigger);
-    });
-    menu.append(editItem);
-    root.append(menu);
-
-    const onPointerDown = (event: PointerEvent): void => {
-      const target = event.target as Node | null;
-      if (target && (menu?.contains(target) || moreButton.contains(target))) {
-        return;
-      }
-      closeMenu?.();
-    };
-    const onKeydown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        closeMenu?.();
-      }
-    };
-
-    closeMenu = (): void => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeydown);
-      menu?.remove();
-      menu = null;
-      closeMenu = null;
-      moreButton.setAttribute("aria-expanded", "false");
-    };
-
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeydown);
     moreButton.setAttribute("aria-expanded", "true");
+    openMenu({
+      entries: menuEntries(session, actions, root, moreButton),
+      anchor: moreButton,
+      align: "end",
+      ariaLabel: "会话操作",
+      returnFocus: focusTargetFor(session, root),
+      onClose: () => moreButton.setAttribute("aria-expanded", "false"),
+    });
   });
 }
 
@@ -214,7 +323,8 @@ export function createSessionCard(
   test.disabled = true;
 
   card.append(header, meta, el("div", "qs-session-card__footer", [test]));
-  attachEditInteractions(card, session, actions, more);
+  attachDragInteractions(card, session, actions);
+  attachInteractions(card, session, actions, more);
   return card;
 }
 
@@ -228,10 +338,6 @@ export function createSessionRow(
   row.dataset.sessionId = session.id;
   const more = moreButton();
 
-  if (!actions.onEdit) {
-    more.disabled = true;
-  }
-
   row.append(
     el("div", "qs-session-row__icon", [icon("i-server")]),
     el("span", "qs-session-row__name", [session.name]),
@@ -243,6 +349,7 @@ export function createSessionRow(
     disabledIconButton("i-zap", "测试连接"),
     more,
   );
-  attachEditInteractions(row, session, actions, more);
+  attachDragInteractions(row, session, actions);
+  attachInteractions(row, session, actions, more);
   return row;
 }

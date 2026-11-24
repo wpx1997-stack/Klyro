@@ -95,6 +95,38 @@
     border-top: 1px solid var(--qs-color-border);
     background: var(--qs-color-bg-elevated);
   }
+
+  /* ---- Confirm dialog ---- */
+  .qs-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 2px;
+  }
+  .qs-confirm__message {
+    font-size: 12px;
+    color: var(--qs-color-text);
+    line-height: 1.65;
+  }
+  .qs-confirm__detail {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 8px 10px;
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-surface-2);
+    border: 1px solid var(--qs-color-border);
+    color: var(--qs-color-text-faint);
+    font-size: 10.5px;
+    line-height: 1.55;
+  }
+  .qs-confirm__detail .qs-icon {
+    width: 13px;
+    height: 13px;
+    margin-top: 1px;
+    flex: none;
+    color: var(--qs-color-text-faint);
+  }
 }
 
 /* Shared component animations (kept in the components layer). */

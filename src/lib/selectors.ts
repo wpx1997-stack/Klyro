@@ -48,6 +48,8 @@ export function visibleSessions(state: Readonly<AppState>): Session[] {
       return byRecentDesc(matched);
     case "favorites":
       return matched.filter((session) => session.favorite);
+    case "ungrouped":
+      return matched.filter((session) => session.folderId === null);
     case "all":
       return matched;
     default:
@@ -61,6 +63,7 @@ export function folderCounts(state: Readonly<AppState>): Record<string, number> 
     all: state.sessions.length,
     recent: byRecentDesc(state.sessions).length,
     favorites: favoriteSessions(state).length,
+    ungrouped: state.sessions.filter((session) => session.folderId === null).length,
   };
   for (const folder of state.folders) {
     counts[folder.id] = state.sessions.filter((s) => s.folderId === folder.id).length;

@@ -62,6 +62,43 @@
     color: var(--qs-color-accent);
   }
 
+  /* ---- Folder rows: more button + drag/drop target ---- */
+  .qs-tree-row {
+    position: relative;
+  }
+  .qs-tree-row.has-actions .qs-tree-item {
+    padding-right: 30px;
+  }
+  .qs-tree-item-count {
+    transition: opacity var(--qs-t-fast);
+  }
+  .qs-tree-more {
+    position: absolute;
+    right: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    opacity: 0;
+    background: var(--qs-color-bg-elevated);
+  }
+  .qs-tree-row:hover .qs-tree-more,
+  .qs-tree-more:focus-visible {
+    opacity: 1;
+  }
+  .qs-tree-row.has-actions:hover .qs-tree-item-count {
+    opacity: 0;
+  }
+  .qs-tree-row.is-drop-target .qs-tree-item {
+    background: var(--qs-color-accent-soft);
+    color: var(--qs-color-text);
+    box-shadow: inset 0 0 0 1px var(--qs-color-accent-border);
+  }
+  .qs-tree-row.is-drop-target .qs-tree-item-icon {
+    color: var(--qs-color-accent);
+  }
+  .qs-tree-row.is-drop-target .qs-tree-item-count {
+    opacity: 0;
+  }
+
   /* ---- View toggle (grid / list) ---- */
   .qs-view-toggle {
     display: inline-flex;
@@ -404,43 +441,21 @@
     background: color-mix(in srgb, var(--qs-color-tint-gray) 14%, transparent);
   }
 
-  /* ---- Card more menu ---- */
-  .qs-card-menu {
-    position: absolute;
-    right: 8px;
-    top: 46px;
-    z-index: var(--qs-z-tooltip);
-    min-width: 132px;
-    padding: 4px;
-    background: var(--qs-color-surface-2);
-    border: 1px solid var(--qs-color-border-strong);
-    border-radius: 8px;
-    box-shadow: var(--qs-shadow-2);
+  /* ---- Drag source + drop target ---- */
+  .qs-session-card.is-dragging,
+  .qs-session-row.is-dragging {
+    opacity: 0.45;
   }
-  .qs-session-row .qs-card-menu {
-    top: 36px;
+  .qs-session-card.is-drop-target,
+  .qs-session-row.is-drop-target {
+    border-color: var(--qs-color-accent);
+    background: var(--qs-color-accent-softer);
+    box-shadow: 0 0 0 2px var(--qs-color-accent-soft);
   }
-  .qs-card-menu__item {
-    width: 100%;
-    height: 30px;
-    padding: 0 8px;
-    border-radius: 6px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--qs-color-text-muted);
-    font-size: 11px;
-    text-align: left;
-    transition: background var(--qs-t-fast), color var(--qs-t-fast);
-  }
-  .qs-card-menu__item:hover {
-    background: var(--qs-color-hover);
-    color: var(--qs-color-text);
-  }
-  .qs-card-menu__item .qs-icon {
-    width: 13px;
-    height: 13px;
-    color: var(--qs-color-text-faint);
+
+  /* ---- Folder name prompt ---- */
+  .qs-folder-prompt {
+    padding-top: 2px;
   }
 
   /* ---- Loading state ---- */

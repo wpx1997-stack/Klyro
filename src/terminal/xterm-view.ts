@@ -3,8 +3,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
-// Vendor exception (design §9.1): xterm ships its own structural CSS.
-import "@xterm/xterm/css/xterm.css";
+// xterm's structural CSS is imported by `styles/index.css` into the vendor
+// layer so semantic app styles can override it (see the layer order there).
 import type { AppSettings } from "../ipc/types";
 import {
   copyTerminalSelection,

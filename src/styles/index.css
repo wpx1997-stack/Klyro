@@ -2,15 +2,19 @@
  * QuickShell — single stylesheet entry point.
  *
  * Cascade layer order is fixed here and must not change:
- *   reset < tokens < theme < base < components < views < utilities
+ *   reset < tokens < theme < base < components < vendor < views < utilities
+ *
+ * Vendor CSS (xterm) is layered before views so the app can override its
+ * structural defaults (e.g. the black xterm-viewport) with semantic tokens.
  *
  * Only `tokens.css` may contain color literals (`#hex` / `rgb()` / `hsl()`).
  * Only `themes.css` may use `[data-theme=...]` selectors. Components and views
  * consume `--qs-*` semantic variables exclusively.
  */
 
-@layer reset, tokens, theme, base, components, views, utilities;
+@layer reset, tokens, theme, base, components, vendor, views, utilities;
 
+@import "@xterm/xterm/css/xterm.css" layer(vendor);
 @import "./tokens.css" layer(tokens);
 @import "./themes.css" layer(theme);
 @import "./base.css" layer(base);

@@ -232,10 +232,11 @@
     height: 100%;
     min-height: 0;
     padding: var(--qs-space-2) var(--qs-space-3);
+    background: var(--qs-term-bg);
   }
 
-  .qs-terminal-host .xterm-viewport {
-    background: var(--qs-term-bg);
+  .qs-terminal-host .xterm .xterm-viewport {
+    background-color: var(--qs-term-bg);
     scrollbar-color: var(--qs-color-border-strong) transparent;
     scrollbar-width: thin;
   }

@@ -58,6 +58,7 @@ impl CommandError {
             CoreError::Key(_) => CommandError::new("key", "私钥错误"),
             CoreError::Ssh(_) => CommandError::new("ssh", "SSH 连接错误"),
             CoreError::Sftp(_) => CommandError::new("ssh", "SFTP 连接错误"),
+            CoreError::Terminal(_) => CommandError::new("ssh", "终端错误"),
             CoreError::Io(_) => CommandError::new("io", "网络错误"),
             CoreError::InvalidConfig(_) => CommandError::new("invalid_input", "输入无效"),
         }

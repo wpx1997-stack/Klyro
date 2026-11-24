@@ -10,12 +10,11 @@
 
 import { el, icon, showToast } from "./lib/dom";
 import type { AppStore } from "./store/app-store";
-import { openQuickConnect } from "./views/quick-connect";
 import { openSettingsDialog } from "./views/settings-dialog";
 import { HOME_TAB_ID, type WorkspaceStore } from "./workspace/store";
 import type { WorkspaceView } from "./workspace/workspace";
 
-/** Builds the topbar: brand, search trigger, quick-connect, settings. */
+/** Builds the topbar: brand, search trigger and settings. */
 function buildTopbar(store: AppStore): HTMLElement {
   const brand = el("div", "qs-brand", [
     el("div", "qs-brand-mark", ["Q"]),
@@ -32,25 +31,12 @@ function buildTopbar(store: AppStore): HTMLElement {
     showToast("info", "命令面板", "将在 M4 接入"),
   );
 
-  const quickConnectButton = el("button", "qs-btn qs-btn-secondary", [
-    icon("i-zap"),
-    "快速连接",
-  ]);
-  quickConnectButton.type = "button";
-  quickConnectButton.addEventListener("click", () =>
-    openQuickConnect({ returnFocus: quickConnectButton }),
-  );
-
   const settingsButton = el("button", "qs-icon-btn", [icon("i-settings")]);
   settingsButton.type = "button";
   settingsButton.setAttribute("aria-label", "设置");
   settingsButton.addEventListener("click", () => openSettingsDialog(store));
 
-  const actions = el("div", "qs-topbar-actions", [
-    quickConnectButton,
-    el("div", "qs-topbar-divider"),
-    settingsButton,
-  ]);
+  const actions = el("div", "qs-topbar-actions", [settingsButton]);
 
   return el("header", "qs-topbar", [el("div", "qs-topbar-inner", [brand, commandTrigger, actions])]);
 }

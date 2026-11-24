@@ -95,6 +95,9 @@ describe("workspace view", () => {
     expect(home.hidden).toBe(false);
     expect(view.element.textContent).toContain("打开一个会话开始");
     expect(view.statusbar.textContent).not.toContain("ms");
+    expect(root.querySelector(".qs-topbar")?.textContent).not.toContain(
+      "快速连接",
+    );
   });
 
   it("activates a tab, hides home, and shows session details in the status bar", () => {

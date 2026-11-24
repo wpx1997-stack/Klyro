@@ -119,23 +119,6 @@ function openLabel(session: Session, actions: SessionCardActions): string {
   return "打开终端";
 }
 
-/** Wires the primary open-terminal button. */
-function attachOpenAction(
-  button: HTMLButtonElement,
-  session: Session,
-  actions: SessionCardActions,
-  root: HTMLElement,
-): void {
-  if (!actions.onOpen || actions.isSessionConnecting?.(session.id)) {
-    button.disabled = true;
-    return;
-  }
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    actions.onOpen?.(session, root);
-  });
-}
-
 function hasMenuActions(actions: SessionCardActions): boolean {
   return Boolean(
     actions.onOpen ||
@@ -168,6 +151,7 @@ function menuEntries(
     entries.push({
       label: openLabel(session, actions),
       iconId: "i-terminal",
+      disabled: actions.isSessionConnecting?.(session.id) === true,
       onSelect: () => actions.onOpen?.(session, root),
     });
     if (hasSecondaryMenuActions(actions)) {
@@ -311,23 +295,26 @@ function attachInteractions(
   actions: SessionCardActions,
   moreButton: HTMLButtonElement,
 ): void {
-  const onEdit = actions.onEdit;
-  root.tabIndex = 0;
-  root.title = onEdit ? "双击打开编辑器" : "";
-  root.addEventListener("dblclick", (event) => {
-    if (!onEdit) {
+  const onOpen = actions.onOpen;
+  const openTerminal = (): void => {
+    if (!onOpen || actions.isSessionConnecting?.(session.id)) {
       return;
     }
+    onOpen(session, root);
+  };
+  root.tabIndex = 0;
+  root.title = onOpen ? "双击打开终端" : "";
+  root.addEventListener("dblclick", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("button")) {
       return;
     }
-    onEdit(session, root);
+    openTerminal();
   });
   root.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && event.target === root && onEdit) {
+    if (event.key === "Enter" && event.target === root) {
       event.preventDefault();
-      onEdit(session, root);
+      openTerminal();
     }
   });
 
@@ -380,20 +367,25 @@ export function createSessionCard(
     more,
   ]);
 
-  const meta = el("div", "qs-session-card__meta", [
-    authBadge(session),
-    tagChips(session.tags),
-    el("span", "qs-session-card__time", [formatRecentTime(session.lastConnectedAt)]),
-  ]);
+  const connecting = actions.isSessionConnecting?.(session.id) === true;
+  const metaChildren: Node[] = [authBadge(session), tagChips(session.tags)];
+  if (connecting) {
+    metaChildren.push(
+      el("span", "qs-session-card__connecting", [icon("i-refresh", "qs-icon"), "连接中…"]),
+    );
+  }
+  metaChildren.push(
+    el("span", "qs-session-card__time", [
+      formatRecentTime(session.lastConnectedAt),
+    ]),
+  );
+  const meta = el("div", "qs-session-card__meta", metaChildren);
+  if (connecting) {
+    card.classList.add("is-connecting");
+    card.setAttribute("aria-busy", "true");
+  }
 
-  const open = el("button", "qs-btn qs-btn-primary qs-btn-sm", [
-    icon("i-play"),
-    openLabel(session, actions),
-  ]);
-  open.type = "button";
-  attachOpenAction(open, session, actions, card);
-
-  card.append(header, meta, el("div", "qs-session-card__footer", [open]));
+  card.append(header, meta);
   attachDragInteractions(card, session, actions);
   attachInteractions(card, session, actions, more);
   return card;
@@ -408,12 +400,11 @@ export function createSessionRow(
   row.dataset.color = tintColor(session.color);
   row.dataset.sessionId = session.id;
   const more = moreButton();
-  const open = el("button", "qs-btn qs-btn-primary qs-btn-sm", [
-    icon("i-play"),
-    openLabel(session, actions),
-  ]);
-  open.type = "button";
-  attachOpenAction(open, session, actions, row);
+  const connecting = actions.isSessionConnecting?.(session.id) === true;
+  if (connecting) {
+    row.classList.add("is-connecting");
+    row.setAttribute("aria-busy", "true");
+  }
 
   row.append(
     el("div", "qs-session-row__icon", [icon("i-server")]),
@@ -421,9 +412,16 @@ export function createSessionRow(
     el("span", "qs-session-row__host", [endpoint(session)]),
     authBadge(session),
     tagChips(session.tags),
+    ...(connecting
+      ? [
+          el("span", "qs-session-row__connecting", [
+            icon("i-refresh", "qs-icon"),
+            "连接中…",
+          ]),
+        ]
+      : []),
     el("span", "qs-session-row__time", [formatRecentTime(session.lastConnectedAt)]),
     favoriteStar(session.favorite),
-    open,
     more,
   );
   attachDragInteractions(row, session, actions);

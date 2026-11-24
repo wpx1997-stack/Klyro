@@ -343,9 +343,29 @@
     color: var(--qs-color-text-faint);
     white-space: nowrap;
   }
-  .qs-session-card__footer {
-    display: flex;
-    justify-content: flex-end;
+  .qs-session-card__connecting,
+  .qs-session-row__connecting {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 9.5px;
+    color: var(--qs-color-accent);
+    white-space: nowrap;
+  }
+  .qs-session-card__connecting .qs-icon,
+  .qs-session-row__connecting .qs-icon {
+    width: 11px;
+    height: 11px;
+    animation: qs-terminal-connecting 1.2s linear infinite;
+  }
+  .qs-session-card.is-connecting,
+  .qs-session-row.is-connecting {
+    border-color: var(--qs-color-accent-border);
+  }
+  @keyframes qs-terminal-connecting {
+    to {
+      transform: rotate(360deg);
+    }
   }
 
   /* ---- Session list + row ---- */

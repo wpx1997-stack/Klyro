@@ -41,23 +41,35 @@ afterEach(() => {
 });
 
 describe("session card terminal entry", () => {
-  it("shows a primary open-terminal button instead of a test button", () => {
+  it("opens the terminal on double-click instead of editing", () => {
     const onOpen = vi.fn();
-    const card = createSessionCard(session(), { onOpen });
+    const onEdit = vi.fn();
+    const card = createSessionCard(session(), { onOpen, onEdit });
     document.body.append(card);
 
-    const buttons = Array.from(card.querySelectorAll("button"));
-    expect(buttons.some((button) => button.textContent?.includes("测试连接"))).toBe(false);
-    const open = buttons.find((button) => button.textContent?.includes("打开终端"));
-    expect(open).toBeDefined();
-    expect(open?.classList.contains("qs-btn-primary")).toBe(true);
+    expect(card.textContent).not.toContain("打开终端");
+    card.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
 
-    open!.click();
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(onOpen.mock.calls[0][0]).toMatchObject({ id: "s1" });
+    expect(onEdit).not.toHaveBeenCalled();
   });
 
-  it("disables the primary button while the session is connecting", () => {
+  it("opens the terminal with the keyboard Enter key", () => {
+    const onOpen = vi.fn();
+    const onEdit = vi.fn();
+    const card = createSessionCard(session(), { onOpen, onEdit });
+    document.body.append(card);
+
+    card.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it("marks the card busy while the session is connecting", () => {
     const onOpen = vi.fn();
     const card = createSessionCard(session(), {
       onOpen,
@@ -65,12 +77,10 @@ describe("session card terminal entry", () => {
     });
     document.body.append(card);
 
-    const open = Array.from(card.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("连接中"),
-    );
-    expect(open).toBeDefined();
-    expect(open?.disabled).toBe(true);
-    open!.click();
+    expect(card.classList.contains("is-connecting")).toBe(true);
+    expect(card.getAttribute("aria-busy")).toBe("true");
+    expect(card.textContent).toContain("连接中");
+    card.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(onOpen).not.toHaveBeenCalled();
   });
 
@@ -90,15 +100,13 @@ describe("session card terminal entry", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("replaces the row test icon with an open-terminal action", () => {
+  it("opens a row terminal on double-click without a separate button", () => {
     const onOpen = vi.fn();
     const row = createSessionRow(session(), { onOpen });
 
     expect(row.querySelector('[aria-label="测试连接"]')).toBeNull();
-    const open = Array.from(row.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("打开终端"),
-    );
-    open!.click();
+    expect(row.textContent).not.toContain("打开终端");
+    row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 });

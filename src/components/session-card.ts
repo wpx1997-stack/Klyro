@@ -96,8 +96,6 @@ function favoriteStar(favorite: boolean): HTMLElement {
 export interface SessionCardActions {
   /** Opens a terminal (or focuses its existing tab). */
   onOpen?: (session: Session, trigger?: HTMLElement) => void;
-  /** Drives the primary button label: 打开终端 vs 切换. */
-  isSessionOpen?: (sessionId: string) => boolean;
   /** True while the first connect is in flight; disables the primary button. */
   isSessionConnecting?: (sessionId: string) => boolean;
   /**
@@ -118,7 +116,7 @@ function openLabel(session: Session, actions: SessionCardActions): string {
   if (actions.isSessionConnecting?.(session.id)) {
     return "连接中…";
   }
-  return actions.isSessionOpen?.(session.id) ? "切换" : "打开终端";
+  return "打开终端";
 }
 
 /** Wires the primary open-terminal button. */

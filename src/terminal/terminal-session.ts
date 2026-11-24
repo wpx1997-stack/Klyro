@@ -244,13 +244,9 @@ export class TerminalController {
     });
   }
 
-  /** True when this session already has a workspace tab (open or exited). */
-  isSessionOpen(sessionId: string): boolean {
-    return this.workspaceStore.tabForSession(sessionId) !== undefined;
-  }
-
   /**
-   * Opens a terminal for a saved session, or focuses its existing tab.
+   * Opens a new terminal for a saved session. A saved connection profile can
+   * back several independent terminal tabs.
    * Failures (including a rejected fingerprint) leave no tab behind.
    */
   async openSession(session: Session): Promise<void> {
@@ -258,11 +254,6 @@ export class TerminalController {
       return;
     }
 
-    const existing = this.workspaceStore.tabForSession(session.id);
-    if (existing) {
-      this.focusTab(existing.id);
-      return;
-    }
     if (this.workspaceStore.connectingSessions.has(session.id)) {
       return;
     }
@@ -516,7 +507,7 @@ export class TerminalController {
    * await it and retry if it was rejected, instead of silently returning early.
    */
   async closeSession(sessionId: string): Promise<void> {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (let guard = 0; guard < 100; guard += 1) {
       const tab = this.workspaceStore.tabForSession(sessionId);
       if (!tab) {
         break;
@@ -528,9 +519,9 @@ export class TerminalController {
         } catch {
           // Teardown already ran safeDisconnect; retry/continue below.
         }
-        continue;
+      } else {
+        await this.closeTab(tab.id, { confirm: false });
       }
-      await this.closeTab(tab.id, { confirm: false });
     }
 
     // A first connect may still be in flight (no tab exists yet). Invalidate it
@@ -855,13 +846,6 @@ export class TerminalController {
   ): void {
     const tabId = this.createTabId(result);
 
-    // A tab appeared while the promise was in flight (defensive; the
-    // connecting-session guard should prevent it). Discard this terminal.
-    if (this.workspaceStore.tabForSession(result.sessionId)) {
-      this.abandonBridge(bridge, result.terminalId);
-      return;
-    }
-
     const generation = this.bumpGeneration(tabId);
     bridge.tabId = tabId;
     bridge.generation = generation;
@@ -1003,21 +987,6 @@ export class TerminalController {
       const size = normalizeTerminalSize(cols, rows);
       this.workspaceStore.setSize(tabId, size.cols, size.rows);
     }
-  }
-
-  private focusTab(tabId: string): void {
-    const alreadyActive = this.workspaceStore.activeTabId === tabId;
-    this.workspaceStore.focusTab(tabId);
-    const bridge = this.bridges.get(tabId);
-    if (!bridge) {
-      return;
-    }
-    if (alreadyActive) {
-      // Focusing an already active tab does not emit a store change, so do the
-      // measure/focus here; tab switches are handled by the store subscription.
-      this.fitAndResize(tabId, bridge);
-    }
-    bridge.view.focus();
   }
 
   /** Fits the newly active tab after the workspace view has made it visible. */

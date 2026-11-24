@@ -36,7 +36,6 @@ const FILTER_UNGROUPED = "ungrouped";
 /** Terminal entry points exposed to the session cards by the app shell. */
 export interface SessionTerminalActions {
   open(session: Session): void | Promise<void>;
-  isOpen(sessionId: string): boolean;
   /** True while a first connect for this session is still in flight. */
   isConnecting?(sessionId: string): boolean;
   /** Closes a session's tab (without a second close prompt) before deletion. */
@@ -119,7 +118,6 @@ export function renderSessionManager(
 
   const cardActions: SessionCardActions = {
     onOpen: terminal ? (session) => void terminal.open(session) : undefined,
-    isSessionOpen: terminal ? (sessionId) => terminal.isOpen(sessionId) : undefined,
     isSessionConnecting: terminal?.isConnecting
       ? (sessionId) => terminal.isConnecting!(sessionId)
       : undefined,
@@ -131,28 +129,24 @@ export function renderSessionManager(
     onMoveToFolder: (sessionId, folderId) => void moveToFolder(store, sessionId, folderId),
   };
 
-  let openTabsKey = "";
+  let entryStateKey = "";
 
-  /** Open/connecting ids; drives the 切换 / 连接中 label. */
-  function openTabsKeyFor(): string {
-    if (!terminal) {
+  /** Connecting ids; drives the 连接中 label without re-rendering on tab ticks. */
+  function entryStateKeyFor(): string {
+    if (!terminal?.isConnecting) {
       return "";
     }
-    const state = store.snapshot();
-    const open = state.sessions
-      .filter((session) => terminal.isOpen(session.id))
-      .map((session) => `open:${session.id}`);
-    const connecting = terminal.isConnecting
-      ? state.sessions
-          .filter((session) => terminal.isConnecting!(session.id))
-          .map((session) => `connecting:${session.id}`)
-      : [];
-    return [...open, ...connecting].sort().join("\u0000");
+    return store
+      .snapshot()
+      .sessions.filter((session) => terminal.isConnecting!(session.id))
+      .map((session) => session.id)
+      .sort()
+      .join("\u0000");
   }
 
   function update(): void {
     const state = store.snapshot();
-    openTabsKey = openTabsKeyFor();
+    entryStateKey = entryStateKeyFor();
     renderSidebar(sidebarScroll, state, store);
     updateSubtitle(subtitle, state);
     updateWarning(warning, state);
@@ -162,9 +156,9 @@ export function renderSessionManager(
 
   update();
   // Terminal tab changes do not touch the app store; re-render cards only when
-  // the set of open sessions actually changes (not on every status/size tick).
+  // a session starts/stops connecting (not on every status/size tick).
   terminal?.subscribe?.(() => {
-    if (openTabsKeyFor() !== openTabsKey) {
+    if (entryStateKeyFor() !== entryStateKey) {
       update();
     }
   });

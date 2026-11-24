@@ -65,15 +65,14 @@ async function boot(): Promise<void> {
       onReconnectTab: (tabId) => {
         void controller?.reconnect(tabId);
       },
-      onDuplicateSession: (sessionId) => {
-        void (async () => {
-          try {
-            const copy = await store.duplicateSession(sessionId);
-            await controller?.openSession(copy);
-          } catch (error) {
-            showToast("error", "复制会话失败", toIpcError(error).message);
-          }
-        })();
+      onDuplicateTab: (tabId) => {
+        const tab = workspaceStore.tabForId(tabId);
+        const session = tab
+          ? store.snapshot().sessions.find((item) => item.id === tab.sessionId)
+          : undefined;
+        if (session) {
+          void controller?.openSession(session);
+        }
       },
     });
 
@@ -111,7 +110,6 @@ async function boot(): Promise<void> {
 
     const home = renderSessionManager(store, {
       open: (session) => controller!.openSession(session),
-      isOpen: (sessionId) => controller!.isSessionOpen(sessionId),
       isConnecting: (sessionId) =>
         workspaceStore.connectingSessions.has(sessionId),
       close: (sessionId) => controller!.closeSession(sessionId),

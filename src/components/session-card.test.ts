@@ -57,16 +57,6 @@ describe("session card terminal entry", () => {
     expect(onOpen.mock.calls[0][0]).toMatchObject({ id: "s1" });
   });
 
-  it("labels an already open session as 切换", () => {
-    const card = createSessionCard(session(), {
-      onOpen: () => {},
-      isSessionOpen: () => true,
-    });
-
-    expect(card.textContent).toContain("切换");
-    expect(card.textContent).not.toContain("打开终端");
-  });
-
   it("disables the primary button while the session is connecting", () => {
     const onOpen = vi.fn();
     const card = createSessionCard(session(), {

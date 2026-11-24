@@ -321,6 +321,40 @@ describe("TerminalController.openSession", () => {
     });
   });
 
+  it("opens a new tab for every openSession call", async () => {
+    const { controller, workspaceStore, api } = setup();
+
+    const first = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await first;
+
+    const second = controller.openSession(session());
+    api.calls[1].resolve(result("term-2"));
+    await second;
+
+    expect(workspaceStore.snapshot().tabs).toMatchObject([
+      { id: "tab-term-1", sessionId: "s1", terminalId: "term-1" },
+      { id: "tab-term-2", sessionId: "s1", terminalId: "term-2" },
+    ]);
+    expect(workspaceStore.snapshot().activeTabId).toBe("tab-term-2");
+  });
+
+  it("closes every tab belonging to a session", async () => {
+    const { controller, workspaceStore, api } = setup();
+    const first = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await first;
+    const second = controller.openSession(session());
+    api.calls[1].resolve(result("term-2"));
+    await second;
+
+    await controller.closeSession("s1");
+
+    expect(workspaceStore.snapshot().tabs).toHaveLength(0);
+    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-1");
+    expect(api.api.disconnectTerminal).toHaveBeenCalledWith("term-2");
+  });
+
   it("sends startup commands after the first output only once", async () => {    const { controller, api } = setup();
     const current = session({ defaultPath: "/srv/app", startCommand: "tmux" });
 

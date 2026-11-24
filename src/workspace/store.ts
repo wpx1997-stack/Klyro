@@ -92,17 +92,12 @@ export class WorkspaceStore {
   }
 
   /**
-   * Opens a tab and activates it. A second open for the same session focuses
-   * the existing tab instead of creating a duplicate.
+   * Opens a tab and activates it. A saved session may back several terminal
+   * tabs; each tab is an independent SSH channel.
    */
   addTab(tab: WorkspaceTab): WorkspaceTab {
     if (tab.id === HOME_TAB_ID) {
       throw new Error('Workspace tab id "home" is reserved');
-    }
-    const existing = this.tabForSession(tab.sessionId);
-    if (existing) {
-      this.focusTab(existing.id);
-      return existing;
     }
 
     const next: WorkspaceTab = { ...tab };
@@ -207,9 +202,14 @@ export class WorkspaceStore {
     return this.state.tabs.find((tab) => tab.id === tabId);
   }
 
-  /** Returns the open tab for a persisted session id, if any. */
+  /** Returns the first open tab for a persisted session id, if any. */
   tabForSession(sessionId: string): WorkspaceTab | undefined {
     return this.state.tabs.find((tab) => tab.sessionId === sessionId);
+  }
+
+  /** Returns every terminal tab backed by the same saved session. */
+  tabsForSession(sessionId: string): WorkspaceTab[] {
+    return this.state.tabs.filter((tab) => tab.sessionId === sessionId);
   }
 
   private updateTab(tabId: string, partial: Partial<WorkspaceTab>): void {

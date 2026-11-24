@@ -33,8 +33,8 @@ export interface WorkspaceViewOptions {
   onCloseTab?: (tabId: string) => void;
   /** Manual reconnect from a disconnect/exited/error banner. */
   onReconnectTab?: (tabId: string) => void;
-  /** Duplicates the saved session and opens a terminal for the copy. */
-  onDuplicateSession?: (sessionId: string) => void;
+  /** Opens another terminal tab for the same saved connection profile. */
+  onDuplicateTab?: (tabId: string) => void;
 }
 
 const STATUS_LABELS: Record<TabStatus, string> = {
@@ -249,13 +249,12 @@ export class WorkspaceView {
             iconId: "i-x",
             onSelect: () => this.requestClose(tab.id),
           },
-          ...(this.options.onDuplicateSession
+          ...(this.options.onDuplicateTab
             ? [
                 {
                   label: "复制新会话",
                   iconId: "i-copy",
-                  onSelect: () =>
-                    this.options.onDuplicateSession?.(tab.sessionId),
+                  onSelect: () => this.options.onDuplicateTab?.(tab.id),
                 },
               ]
             : []),

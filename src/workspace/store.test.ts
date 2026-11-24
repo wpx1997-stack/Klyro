@@ -44,15 +44,24 @@ describe("WorkspaceStore", () => {
     );
   });
 
-  it("focuses the existing tab when the same session is opened again", () => {
+  it("allows multiple terminal tabs for the same saved session", () => {
     const store = new WorkspaceStore();
     store.addTab(tab({ id: "t1", sessionId: "s1" }));
     store.addTab(tab({ id: "t2", sessionId: "s2" }));
-    const duplicate = store.addTab(tab({ id: "t3", sessionId: "s1" }));
+    const second = store.addTab(tab({ id: "t3", sessionId: "s1" }));
 
-    expect(duplicate.id).toBe("t1");
-    expect(store.snapshot().tabs).toHaveLength(2);
-    expect(store.snapshot().activeTabId).toBe("t1");
+    expect(second.id).toBe("t3");
+    expect(store.snapshot().tabs.map((item) => item.id)).toEqual([
+      "t1",
+      "t2",
+      "t3",
+    ]);
+    expect(store.snapshot().activeTabId).toBe("t3");
+    expect(store.tabForSession("s1")?.id).toBe("t1");
+    expect(store.tabsForSession("s1").map((item) => item.id)).toEqual([
+      "t1",
+      "t3",
+    ]);
   });
 
   it("closes active tab and falls back to home", () => {

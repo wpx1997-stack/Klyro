@@ -282,10 +282,10 @@ describe("workspace view", () => {
 
   it("shows only close and duplicate actions on a terminal tab context menu", () => {
     const onCloseTab = vi.fn();
-    const onDuplicateSession = vi.fn();
+    const onDuplicateTab = vi.fn();
     const { root, workspaceStore } = mount({
       onCloseTab,
-      onDuplicateSession,
+      onDuplicateTab,
     });
     workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
     const tabNode = root.querySelector<HTMLElement>(".qs-tab-terminal")!;
@@ -313,7 +313,7 @@ describe("workspace view", () => {
 
     items = openMenu();
     items[1].click();
-    expect(onDuplicateSession).toHaveBeenCalledWith("s1");
+    expect(onDuplicateTab).toHaveBeenCalledWith("t1");
   });
 
   it("does not hijack keyboard activation of a tab's close button", () => {

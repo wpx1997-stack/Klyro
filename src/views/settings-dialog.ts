@@ -452,7 +452,7 @@ export function openSettingsDialog(store: AppStore): void {
 
   const terminalPanel = el("div", "qs-settings__panel", [
     settingsSection("终端偏好", [terminalGrid]),
-    settingsNote("i-terminal", "终端参数会立即应用到已打开的终端；点击“保存”后持久化。"),
+    settingsNote("i-terminal", "终端参数保存后立即应用到已打开的终端。"),
   ]);
   terminalPanel.id = "qs-settings-panel-terminal";
 

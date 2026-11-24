@@ -77,6 +77,13 @@ export async function installWindowCloseGuard(
 ): Promise<() => void> {
   let inFlight = false;
   let closing = false;
+  const report = (error: unknown): void => {
+    try {
+      options.onError?.(error);
+    } catch {
+      // Reporting must never prevent the window from closing.
+    }
+  };
 
   return options.onCloseRequested(async (event) => {
     if (closing) {
@@ -102,13 +109,19 @@ export async function installWindowCloseGuard(
       }
 
       closing = true;
-      options.dispose?.();
+      // Dispose is best-effort: a controller teardown error must not leave the
+      // window open after the user confirmed exit.
+      try {
+        options.dispose?.();
+      } catch (error) {
+        report(error);
+      }
       await options.destroy();
     } catch (error) {
       // Keep the guard usable after a failed confirmation or destroy.
       inFlight = false;
       closing = false;
-      options.onError?.(error);
+      report(error);
     } finally {
       if (!closing) {
         inFlight = false;

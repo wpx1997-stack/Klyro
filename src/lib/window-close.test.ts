@@ -60,9 +60,10 @@ describe("installWindowCloseGuard", () => {
     confirmed?: boolean;
     confirmImpl?: () => Promise<boolean>;
     destroyImpl?: () => Promise<void>;
+    disposeImpl?: () => void;
   }) {
     const destroy = vi.fn(options.destroyImpl ?? (async () => {}));
-    const dispose = vi.fn();
+    const dispose = vi.fn(options.disposeImpl ?? (() => {}));
     const confirm = vi.fn(
       options.confirmImpl ?? (async () => options.confirmed ?? true),
     );
@@ -177,6 +178,24 @@ describe("installWindowCloseGuard", () => {
 
     expect(second.prevented).toBe(false);
     expect(guard.confirm).toHaveBeenCalledTimes(1);
+    expect(guard.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("still destroys the window when dispose throws", async () => {
+    const guard = await setup({
+      tabs: [tab("connected")],
+      confirmClose: true,
+      confirmed: true,
+      disposeImpl: () => {
+        throw new Error("dispose failed");
+      },
+    });
+
+    const closeEvent = await guard.invoke();
+
+    expect(closeEvent.prevented).toBe(true);
+    expect(guard.dispose).toHaveBeenCalledTimes(1);
+    expect(guard.onError).toHaveBeenCalledTimes(1);
     expect(guard.destroy).toHaveBeenCalledTimes(1);
   });
 

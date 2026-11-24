@@ -426,4 +426,39 @@ describe("AppStore", () => {
     expect(store.snapshot().sessions).toEqual([]);
     expect(deleteSession).toHaveBeenCalledWith("s-1");
   });
+
+  it("persists settings and caches the backend-sanitized snapshot", async () => {
+    const updateSettings = vi.fn(async (next: AppSettings) =>
+      settings({ ...next, terminalFontSize: 20 }),
+    );
+    const store = new AppStore(makeApi({
+      getSettings: vi.fn(async () => settings()),
+      updateSettings,
+    }));
+    await store.loadAll();
+
+    await store.saveSettings(settings({ theme: "light", terminalFontSize: 99 }));
+
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(store.snapshot().settings).toMatchObject({
+      theme: "light",
+      terminalFontSize: 20,
+    });
+  });
+
+  it("rethrows IpcError when saving settings fails", async () => {
+    const store = new AppStore(makeApi({
+      getSettings: vi.fn(async () => settings()),
+      updateSettings: vi.fn(async () => {
+        throw new IpcError("database", "写入失败");
+      }),
+    }));
+    await store.loadAll();
+
+    await expect(store.saveSettings(settings({ theme: "light" }))).rejects.toMatchObject({
+      code: "database",
+      message: "写入失败",
+    });
+    expect(store.snapshot().settings?.theme).toBe("dark");
+  });
 });

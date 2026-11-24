@@ -1,6 +1,6 @@
 import { renderBootError, renderShell } from "./app";
 import { toIpcError } from "./ipc/errors";
-import { applyAppearance, type AppearanceSettings } from "./lib/theme";
+import { applyAppearance, watchSystemTheme, type AppearanceSettings } from "./lib/theme";
 import { AppStore } from "./store/app-store";
 import { renderSessionManager } from "./views/session-manager";
 
@@ -25,7 +25,19 @@ async function boot(): Promise<void> {
     // flashes with the wrong theme; fall back to dark defaults on first run.
     applyAppearance(snapshot.settings ?? DEFAULT_APPEARANCE);
 
-    renderShell(root, renderSessionManager(store));
+    // Follow OS color-scheme changes while the persisted setting is `system`.
+    // The settings dialog installs its own draft watcher during preview.
+    void watchSystemTheme(
+      () => store.snapshot().settings?.theme ?? "dark",
+      () => {
+        const settings = store.snapshot().settings;
+        if (settings) {
+          applyAppearance(settings);
+        }
+      },
+    );
+
+    renderShell(root, renderSessionManager(store), store);
   } catch (error) {
     renderBootError(root, toIpcError(error).message);
   }

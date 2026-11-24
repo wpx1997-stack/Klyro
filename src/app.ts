@@ -2,24 +2,17 @@
  * QuickShell application shell (topbar + tabbar) and boot-error screen.
  *
  * The session-manager body (sidebar + main) is provided by
- * `src/views/session-manager.ts`; `main.ts` assembles the two. Placeholder
- * actions surface a "将在下一步接入" toast until their features land.
+ * `src/views/session-manager.ts`; `main.ts` assembles the two. Actions that
+ * land in later milestones surface a "将在下一步接入" toast.
  */
 
 import { el, icon, showToast } from "./lib/dom";
+import type { AppStore } from "./store/app-store";
 import { openQuickConnect } from "./views/quick-connect";
-
-/** Creates an icon-only button that reports "将在下一步接入". */
-function pendingIconButton(iconId: string, label: string): HTMLButtonElement {
-  const button = el("button", "qs-icon-btn", [icon(iconId)]);
-  button.type = "button";
-  button.setAttribute("aria-label", label);
-  button.addEventListener("click", () => showToast("info", label, "将在下一步接入"));
-  return button;
-}
+import { openSettingsDialog } from "./views/settings-dialog";
 
 /** Builds the topbar: brand, search trigger, quick-connect, settings. */
-function buildTopbar(): HTMLElement {
+function buildTopbar(store: AppStore): HTMLElement {
   const brand = el("div", "qs-brand", [
     el("div", "qs-brand-mark", ["Q"]),
     el("div", "qs-brand-name", ["QuickShell", el("span", "qs-brand-badge", ["M1"])]),
@@ -42,10 +35,15 @@ function buildTopbar(): HTMLElement {
     openQuickConnect({ returnFocus: quickConnectButton }),
   );
 
+  const settingsButton = el("button", "qs-icon-btn", [icon("i-settings")]);
+  settingsButton.type = "button";
+  settingsButton.setAttribute("aria-label", "设置");
+  settingsButton.addEventListener("click", () => openSettingsDialog(store));
+
   const actions = el("div", "qs-topbar-actions", [
     quickConnectButton,
     el("div", "qs-topbar-divider"),
-    pendingIconButton("i-settings", "设置"),
+    settingsButton,
   ]);
 
   return el("header", "qs-topbar", [el("div", "qs-topbar-inner", [brand, commandTrigger, actions])]);
@@ -62,8 +60,8 @@ function buildTabbar(): HTMLElement {
 }
 
 /** Renders the QuickShell shell (topbar + tabbar + provided body) into `root`. */
-export function renderShell(root: HTMLElement, home: HTMLElement): void {
-  root.replaceChildren(buildTopbar(), buildTabbar(), home);
+export function renderShell(root: HTMLElement, home: HTMLElement, store: AppStore): void {
+  root.replaceChildren(buildTopbar(store), buildTabbar(), home);
 }
 
 /** Renders a fatal boot error into `root`. */

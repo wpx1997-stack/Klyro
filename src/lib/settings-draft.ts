@@ -1,0 +1,72 @@
+/**
+ * Settings draft state for the settings dialog.
+ *
+ * The dialog edits a copy of the saved `AppSettings`. Appearance changes are
+ * previewed immediately through `applyAppearance(draft.draft)`; nothing is
+ * persisted until the user saves. Cancel/close calls `revert()` and re-applies
+ * `base`, so the shell returns to the saved appearance.
+ */
+
+import type { AppSettings } from "../ipc/types";
+
+/** Mirrors the backend `AppSettings::default()` values. */
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: "dark",
+  accent: "blue",
+  density: "compact",
+  terminalFont: "Cascadia Code, SF Mono, Menlo, JetBrains Mono, monospace",
+  terminalFontSize: 14,
+  terminalLineHeight: 1.4,
+  terminalCursor: "block",
+  terminalCursorBlink: true,
+  scrollback: 10000,
+  confirmClose: true,
+};
+
+function cloneSettings(settings: AppSettings): AppSettings {
+  return { ...settings };
+}
+
+function settingsEqual(a: AppSettings, b: AppSettings): boolean {
+  return (
+    a.theme === b.theme &&
+    a.accent === b.accent &&
+    a.density === b.density &&
+    a.terminalFont === b.terminalFont &&
+    a.terminalFontSize === b.terminalFontSize &&
+    a.terminalLineHeight === b.terminalLineHeight &&
+    a.terminalCursor === b.terminalCursor &&
+    a.terminalCursorBlink === b.terminalCursorBlink &&
+    a.scrollback === b.scrollback &&
+    a.confirmClose === b.confirmClose
+  );
+}
+
+/**
+ * A saved settings snapshot plus an editable draft. `base` always holds the
+ * last persisted values; `draft` is what the dialog reads and previews.
+ */
+export class SettingsDraft {
+  readonly base: AppSettings;
+  draft: AppSettings;
+
+  constructor(saved: AppSettings) {
+    this.base = cloneSettings(saved);
+    this.draft = cloneSettings(saved);
+  }
+
+  /** True when the draft differs from the saved snapshot. */
+  isDirty(): boolean {
+    return !settingsEqual(this.base, this.draft);
+  }
+
+  /** Applies a partial update to the draft. `base` is never mutated. */
+  set(patch: Partial<AppSettings>): void {
+    this.draft = { ...this.draft, ...patch };
+  }
+
+  /** Discards draft edits, restoring the saved snapshot. */
+  revert(): void {
+    this.draft = cloneSettings(this.base);
+  }
+}

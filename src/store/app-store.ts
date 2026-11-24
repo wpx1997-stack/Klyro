@@ -213,6 +213,20 @@ export class AppStore {
   }
 
   /**
+   * Persists global settings and replaces the cached snapshot with the
+   * backend-sanitized result. Rejects with `IpcError` so the settings dialog
+   * can roll back its preview and stay open.
+   */
+  async saveSettings(settings: AppSettings): Promise<void> {
+    try {
+      const saved = await this.api.updateSettings(settings);
+      this.patch({ settings: saved });
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
+  /**
    * Toggles a session's favorite flag optimistically. The submitted form is a
    * full `SessionForm` with only `favorite` changed and blank secrets, so the
    * backend preserves any stored password/passphrase.

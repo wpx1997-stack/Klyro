@@ -18,8 +18,10 @@
 @import "./components/button.css" layer(components);
 @import "./components/field.css" layer(components);
 @import "./components/dialog.css" layer(components);
+@import "./components/tabs.css" layer(components);
 @import "./components/menu.css" layer(components);
 @import "./components/toast.css" layer(components);
 @import "./views/session-manager.css" layer(views);
 @import "./views/session-editor.css" layer(views);
 @import "./views/quick-connect.css" layer(views);
+@import "./views/settings.css" layer(views);

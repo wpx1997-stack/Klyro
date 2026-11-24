@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import { WorkspaceStore, type WorkspaceTab } from "./store";
+
+function tab(
+  partial: Partial<WorkspaceTab> & Pick<WorkspaceTab, "id" | "sessionId">,
+): WorkspaceTab {
+  return {
+    id: partial.id,
+    sessionId: partial.sessionId,
+    terminalId: partial.terminalId ?? null,
+    title: partial.title ?? partial.sessionId,
+    status: partial.status ?? "connected",
+    cols: partial.cols ?? 80,
+    rows: partial.rows ?? 24,
+    autoReconnect: partial.autoReconnect ?? false,
+    reconnectAttempt: partial.reconnectAttempt ?? 0,
+  };
+}
+
+describe("WorkspaceStore", () => {
+  it("keeps home fixed and focuses an existing session tab", () => {
+    const store = new WorkspaceStore();
+    store.addTab(tab({ id: "t1", sessionId: "s1" }));
+    store.addTab(tab({ id: "t2", sessionId: "s2" }));
+    store.focusTab("t1");
+    expect(store.snapshot().activeTabId).toBe("t1");
+    expect(store.tabForSession("s1")?.id).toBe("t1");
+  });
+
+  it("cannot close or replace the fixed home tab", () => {
+    const store = new WorkspaceStore();
+    store.addTab(tab({ id: "t1", sessionId: "s1" }));
+    store.focusTab("home");
+
+    expect(store.snapshot().activeTabId).toBe("home");
+    expect(store.removeTab("home")).toBeNull();
+    expect(store.snapshot().activeTabId).toBe("home");
+    expect(store.snapshot().tabs).toHaveLength(1);
+    expect(() => store.addTab(tab({ id: "home", sessionId: "s2" }))).toThrow(
+      /reserved/,
+    );
+  });
+
+  it("focuses the existing tab when the same session is opened again", () => {
+    const store = new WorkspaceStore();
+    store.addTab(tab({ id: "t1", sessionId: "s1" }));
+    store.addTab(tab({ id: "t2", sessionId: "s2" }));
+    const duplicate = store.addTab(tab({ id: "t3", sessionId: "s1" }));
+
+    expect(duplicate.id).toBe("t1");
+    expect(store.snapshot().tabs).toHaveLength(2);
+    expect(store.snapshot().activeTabId).toBe("t1");
+  });
+
+  it("closes active tab and falls back to home", () => {
+    const store = new WorkspaceStore();
+    store.addTab(tab({ id: "t1", sessionId: "s1" }));
+    store.focusTab("t1");
+    store.removeTab("t1");
+    expect(store.snapshot().activeTabId).toBe("home");
+    expect(store.snapshot().tabs).toHaveLength(0);
+  });
+
+  it("falls back to the previous tab when closing an active middle tab", () => {
+    const store = new WorkspaceStore();
+    store.addTab(tab({ id: "t1", sessionId: "s1" }));
+    store.addTab(tab({ id: "t2", sessionId: "s2" }));
+    store.addTab(tab({ id: "t3", sessionId: "s3" }));
+    store.focusTab("t2");
+
+    store.removeTab("t2");
+
+    expect(store.snapshot().activeTabId).toBe("t1");
+    expect(store.snapshot().tabs.map((item) => item.id)).toEqual(["t1", "t3"]);
+  });
+
+  it("keeps the active tab when closing an inactive tab", () => {
+    const store = new WorkspaceStore();
+    store.addTab(tab({ id: "t1", sessionId: "s1" }));
+    store.addTab(tab({ id: "t2", sessionId: "s2" }));
+    store.focusTab("t2");
+
+    store.removeTab("t1");
+
+    expect(store.snapshot().activeTabId).toBe("t2");
+    expect(store.snapshot().tabs).toHaveLength(1);
+  });
+
+  it("tracks connecting sessions outside tabs", () => {
+    const store = new WorkspaceStore();
+    store.beginConnect("s1");
+    expect(store.snapshot().connectingSessions.has("s1")).toBe(true);
+    store.endConnect("s1");
+    expect(store.snapshot().connectingSessions.has("s1")).toBe(false);
+  });
+
+  it("updates tab status, terminal id and size immutably", () => {
+    const store = new WorkspaceStore();
+    store.addTab(tab({ id: "t1", sessionId: "s1", status: "connecting" }));
+    const before = store.snapshot().tabs[0];
+
+    store.setStatus("t1", "connected");
+    store.setTerminalId("t1", "term-1");
+    store.setSize("t1", 132, 43);
+
+    const after = store.snapshot().tabs[0];
+    expect(after).not.toBe(before);
+    expect(after.status).toBe("connected");
+    expect(after.terminalId).toBe("term-1");
+    expect(after.cols).toBe(132);
+    expect(after.rows).toBe(43);
+  });
+
+  it("notifies subscribers on changes and supports unsubscribe", () => {
+    const store = new WorkspaceStore();
+    let calls = 0;
+    const unsubscribe = store.subscribe(() => {
+      calls += 1;
+    });
+
+    store.addTab(tab({ id: "t1", sessionId: "s1" }));
+    store.setStatus("t1", "disconnected");
+    unsubscribe();
+    store.setStatus("t1", "connected");
+
+    expect(calls).toBe(2);
+  });
+});

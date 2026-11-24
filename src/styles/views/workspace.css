@@ -1,12 +1,220 @@
 /*
  * QuickShell — workspace view.
  *
- * Initial M2 layout: the terminal occupies the full workspace content area.
- * Task 5 adds tab/status chrome; M3 adds the 1/4 file tree column. All colors
- * come from semantic theme variables.
+ * Dynamic tab bar, workspace content area and status bar. The terminal
+ * occupies the full workspace content area (M3 adds the 1/4 file tree column).
+ * All colors come from semantic theme variables.
  */
 
 @layer views {
+  /* ---- Workspace shell ---- */
+  .qs-workspace-view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--qs-color-bg);
+  }
+  /* On home only the tab bar remains; the home screen fills the rest. */
+  .qs-workspace-view.is-home {
+    flex: none;
+  }
+  .qs-workspace-view.is-home .qs-workspace-body {
+    display: none;
+  }
+  .qs-home[hidden] {
+    display: none;
+  }
+
+  /* ---- Dynamic tab bar ---- */
+  .qs-workspace-view .qs-tabbar-inner {
+    gap: 2px;
+  }
+  .qs-tabbar-tabs {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .qs-tabbar-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .qs-tab {
+    cursor: pointer;
+    user-select: none;
+  }
+  .qs-tab-terminal {
+    max-width: 210px;
+    padding-right: 3px;
+  }
+  .qs-tab-title {
+    min-width: 0;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qs-tab-close {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--qs-radius-xs);
+    color: inherit;
+    opacity: 0;
+    transition: background var(--qs-t-fast), opacity var(--qs-t-fast);
+  }
+  .qs-tab:hover .qs-tab-close,
+  .qs-tab.is-active .qs-tab-close,
+  .qs-tab-close:focus-visible {
+    opacity: 0.7;
+  }
+  .qs-tab-close:hover {
+    background: var(--qs-color-hover);
+    opacity: 1;
+  }
+  .qs-tab-close .qs-icon {
+    width: 11px;
+    height: 11px;
+  }
+
+  /* ---- Status dots ---- */
+  .qs-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--qs-color-text-faint);
+  }
+  .qs-status-dot.is-connecting {
+    background: var(--qs-color-warning);
+  }
+  .qs-status-dot.is-connected {
+    background: var(--qs-color-success);
+  }
+  .qs-status-dot.is-disconnected {
+    background: var(--qs-color-text-faint);
+  }
+  .qs-status-dot.is-error {
+    background: var(--qs-color-danger);
+  }
+  .qs-status-dot.is-exited {
+    background: var(--qs-color-warning);
+  }
+
+  /* ---- Workspace content ---- */
+  .qs-workspace-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .qs-workspace {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+    background: var(--qs-term-bg);
+    color: var(--qs-term-fg);
+  }
+  .qs-workspace-pane {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .qs-workspace-pane[hidden] {
+    display: none;
+  }
+  .qs-workspace-empty {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--qs-space-2);
+    padding: var(--qs-space-6);
+    text-align: center;
+    color: var(--qs-color-text-faint);
+  }
+  .qs-workspace-empty[hidden] {
+    display: none;
+  }
+  .qs-workspace-empty-icon {
+    width: 54px;
+    height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--qs-radius-lg);
+    background: var(--qs-color-surface);
+    border: 1px solid var(--qs-color-border);
+    color: var(--qs-color-text-faint);
+  }
+  .qs-workspace-empty-icon .qs-icon {
+    width: 24px;
+    height: 24px;
+  }
+  .qs-workspace-empty-title {
+    margin-top: var(--qs-space-1);
+    font-size: var(--qs-fs-base);
+    font-weight: 600;
+    color: var(--qs-color-text-muted);
+  }
+  .qs-workspace-empty-desc {
+    max-width: 320px;
+    font-size: var(--qs-fs-md);
+    line-height: 1.5;
+  }
+
+  /* ---- Status bar ---- */
+  .qs-statusbar {
+    flex: none;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-3);
+    padding: 0 var(--qs-space-3);
+    background: var(--qs-color-bg-elevated);
+    border-top: 1px solid var(--qs-color-border);
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .qs-statusbar-group {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .qs-statusbar-name {
+    color: var(--qs-color-text-muted);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .qs-statusbar-icon {
+    width: 12px;
+    height: 12px;
+    flex: none;
+  }
+  .qs-statusbar-spacer {
+    flex: 1;
+  }
+  .qs-statusbar-size {
+    font-family: var(--qs-font-mono);
+    color: var(--qs-color-text-muted);
+  }
+
+  /* ---- Terminal host (wired in Task 6) ---- */
   .qs-terminal-host {
     display: flex;
     flex-direction: column;

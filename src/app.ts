@@ -1,15 +1,19 @@
 /**
- * QuickShell application shell (topbar + tabbar) and boot-error screen.
+ * QuickShell application shell (topbar + workspace tab bar) and boot-error
+ * screen.
  *
  * The session-manager body (sidebar + main) is provided by
- * `src/views/session-manager.ts`; `main.ts` assembles the two. Actions that
- * land in later milestones surface a "将在下一步接入" toast.
+ * `src/views/session-manager.ts`; the dynamic tab bar/workspace/status bar is
+ * provided by `src/workspace/workspace.ts`. `main.ts` assembles them. Actions
+ * that land in later milestones surface a "将在下一步接入" toast.
  */
 
 import { el, icon, showToast } from "./lib/dom";
 import type { AppStore } from "./store/app-store";
 import { openQuickConnect } from "./views/quick-connect";
 import { openSettingsDialog } from "./views/settings-dialog";
+import { HOME_TAB_ID, type WorkspaceStore } from "./workspace/store";
+import type { WorkspaceView } from "./workspace/workspace";
 
 /** Builds the topbar: brand, search trigger, quick-connect, settings. */
 function buildTopbar(store: AppStore): HTMLElement {
@@ -49,19 +53,23 @@ function buildTopbar(store: AppStore): HTMLElement {
   return el("header", "qs-topbar", [el("div", "qs-topbar-inner", [brand, commandTrigger, actions])]);
 }
 
-/** Builds the tabbar with the single fixed "会话管理" tab. */
-function buildTabbar(): HTMLElement {
-  const tab = el("button", "qs-tab qs-tab-home is-active", [icon("i-home"), "会话管理"]);
-  tab.type = "button";
-  const inner = el("div", "qs-tabbar-inner", [tab, el("div", "qs-tabbar-spacer")]);
-  const nav = el("nav", "qs-tabbar", [inner]);
-  nav.setAttribute("aria-label", "会话标签");
-  return nav;
-}
+/** Renders the QuickShell shell (topbar + workspace + provided home body). */
+export function renderShell(
+  root: HTMLElement,
+  home: HTMLElement,
+  workspaceView: WorkspaceView,
+  appStore: AppStore,
+  workspaceStore: WorkspaceStore,
+): void {
+  // Keep the session-manager DOM mounted at all times; switching tabs only
+  // hides it so search/filter state and focus survive.
+  const syncHome = (): void => {
+    home.hidden = workspaceStore.snapshot().activeTabId !== HOME_TAB_ID;
+  };
+  workspaceStore.subscribe(syncHome);
+  syncHome();
 
-/** Renders the QuickShell shell (topbar + tabbar + provided body) into `root`. */
-export function renderShell(root: HTMLElement, home: HTMLElement, store: AppStore): void {
-  root.replaceChildren(buildTopbar(store), buildTabbar(), home);
+  root.replaceChildren(buildTopbar(appStore), workspaceView.element, home);
 }
 
 /** Renders a fatal boot error into `root`. */

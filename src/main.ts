@@ -2,6 +2,8 @@ import { renderBootError, renderShell } from "./app";
 import { toIpcError } from "./ipc/errors";
 import { applyAppearance, watchSystemTheme, type AppearanceSettings } from "./lib/theme";
 import { AppStore } from "./store/app-store";
+import { WorkspaceStore } from "./workspace/store";
+import { createWorkspaceView } from "./workspace/workspace";
 import { renderSessionManager } from "./views/session-manager";
 
 const DEFAULT_APPEARANCE: AppearanceSettings = {
@@ -37,7 +39,14 @@ async function boot(): Promise<void> {
       },
     );
 
-    renderShell(root, renderSessionManager(store), store);
+    const workspaceStore = new WorkspaceStore();
+    renderShell(
+      root,
+      renderSessionManager(store),
+      createWorkspaceView(workspaceStore, store),
+      store,
+      workspaceStore,
+    );
   } catch (error) {
     renderBootError(root, toIpcError(error).message);
   }

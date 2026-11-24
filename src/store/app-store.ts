@@ -8,7 +8,7 @@
 
 import { api as defaultApi, type AppApi } from "../ipc/commands";
 import { IpcError, toIpcError } from "../ipc/errors";
-import type { AppSettings, Folder, Session, SessionForm } from "../ipc/types";
+import type { AppInfo, AppSettings, Folder, Session, SessionForm } from "../ipc/types";
 import { formStateFromSession, toSessionFormDto } from "../lib/session-form";
 
 /**
@@ -221,6 +221,15 @@ export class AppStore {
     try {
       const saved = await this.api.updateSettings(settings);
       this.patch({ settings: saved });
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
+  /** Reads application metadata (version and app data directory). */
+  async getAppInfo(): Promise<AppInfo> {
+    try {
+      return await this.api.getAppInfo();
     } catch (error) {
       throw toIpcError(error);
     }

@@ -9,9 +9,8 @@
 
 import { openDialog } from "../components/dialog";
 import { createField } from "../components/field";
-import { api } from "../ipc/commands";
 import { toIpcError } from "../ipc/errors";
-import type { AppInfo, AppSettings, CursorStyle } from "../ipc/types";
+import type { AppSettings, CursorStyle } from "../ipc/types";
 import { el, icon, showToast } from "../lib/dom";
 import { DEFAULT_SETTINGS, SettingsDraft } from "../lib/settings-draft";
 import { resolveTabNavigation } from "../lib/tab-navigation";
@@ -104,6 +103,16 @@ function readNumberInput(
   }
   const value = Number(raw);
   return Number.isFinite(value) ? clampNumber(value, min, max) : fallback;
+}
+
+/** Reads a clamped integer for backend fields typed as Rust `i32`. */
+function readIntegerInput(
+  input: HTMLInputElement,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  return Math.round(readNumberInput(input, min, max, fallback));
 }
 
 function numberInput(
@@ -349,7 +358,7 @@ export function openSettingsDialog(store: AppStore): void {
   fontSizeInput.addEventListener("input", () => {
     const value = Number(fontSizeInput.value);
     if (fontSizeInput.value.trim() !== "" && Number.isFinite(value)) {
-      draft.set({ terminalFontSize: value });
+      draft.set({ terminalFontSize: Math.round(clampNumber(value, 10, 24)) });
     }
   });
 
@@ -406,7 +415,7 @@ export function openSettingsDialog(store: AppStore): void {
   scrollbackInput.addEventListener("input", () => {
     const value = Number(scrollbackInput.value);
     if (scrollbackInput.value.trim() !== "" && Number.isFinite(value)) {
-      draft.set({ scrollback: value });
+      draft.set({ scrollback: Math.round(clampNumber(value, 1000, 100000)) });
     }
   });
 
@@ -624,7 +633,7 @@ export function openSettingsDialog(store: AppStore): void {
     const font = fontInput.value.trim();
     draft.set({
       terminalFont: font === "" ? DEFAULT_SETTINGS.terminalFont : font,
-      terminalFontSize: readNumberInput(
+      terminalFontSize: readIntegerInput(
         fontSizeInput,
         10,
         24,
@@ -636,8 +645,11 @@ export function openSettingsDialog(store: AppStore): void {
         1.8,
         DEFAULT_SETTINGS.terminalLineHeight,
       ),
-      scrollback: Math.round(
-        readNumberInput(scrollbackInput, 1000, 100000, DEFAULT_SETTINGS.scrollback),
+      scrollback: readIntegerInput(
+        scrollbackInput,
+        1000,
+        100000,
+        DEFAULT_SETTINGS.scrollback,
       ),
     });
     syncTerminalControls();
@@ -645,7 +657,7 @@ export function openSettingsDialog(store: AppStore): void {
 
   async function loadAppInfo(): Promise<void> {
     try {
-      const info: AppInfo = await api.getAppInfo();
+      const info = await store.getAppInfo();
       if (!isOpen) {
         return;
       }

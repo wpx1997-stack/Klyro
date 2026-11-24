@@ -461,4 +461,16 @@ describe("AppStore", () => {
     });
     expect(store.snapshot().settings?.theme).toBe("dark");
   });
+
+  it("delegates getAppInfo to the injected API", async () => {
+    const info = {
+      version: "1.2.3",
+      appDataDir: "C:\\Users\\test\\AppData\\Roaming\\quickshell",
+    };
+    const getAppInfo = vi.fn(async () => info);
+    const store = new AppStore(makeApi({ getAppInfo }));
+
+    await expect(store.getAppInfo()).resolves.toBe(info);
+    expect(getAppInfo).toHaveBeenCalledTimes(1);
+  });
 });

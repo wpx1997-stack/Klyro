@@ -107,5 +107,52 @@
     --qs-l-shadow-1: rgba(15, 23, 42, 0.08);
     --qs-l-shadow-2: rgba(15, 23, 42, 0.16);
     --qs-l-shadow-3: rgba(15, 23, 42, 0.22);
+
+    /* ---- Terminal ANSI primitives: dark ---- */
+    --qs-d-term-black: #1b2029;
+    --qs-d-term-red: #f7768e;
+    --qs-d-term-green: #9ece6a;
+    --qs-d-term-yellow: #e0af68;
+    --qs-d-term-blue: #7aa2f7;
+    --qs-d-term-magenta: #bb9af7;
+    --qs-d-term-cyan: #7dcfff;
+    --qs-d-term-white: #c0caf5;
+    --qs-d-term-bright-black: #414868;
+    --qs-d-term-bright-red: #ff9e9e;
+    --qs-d-term-bright-green: #b9f27c;
+    --qs-d-term-bright-yellow: #ffd089;
+    --qs-d-term-bright-blue: #9ab8ff;
+    --qs-d-term-bright-magenta: #d0b9ff;
+    --qs-d-term-bright-cyan: #a4e4ff;
+    --qs-d-term-bright-white: #ffffff;
+
+    /* ---- Terminal ANSI primitives: light ---- */
+    --qs-l-term-black: #24292f;
+    --qs-l-term-red: #cf222e;
+    --qs-l-term-green: #116329;
+    --qs-l-term-yellow: #7d4e00;
+    --qs-l-term-blue: #0550ae;
+    --qs-l-term-magenta: #8250df;
+    --qs-l-term-cyan: #0f6b7a;
+    --qs-l-term-white: #6e7781;
+    --qs-l-term-bright-black: #57606a;
+    --qs-l-term-bright-red: #a40e26;
+    --qs-l-term-bright-green: #1a7f37;
+    --qs-l-term-bright-yellow: #9a6700;
+    --qs-l-term-bright-blue: #0969da;
+    --qs-l-term-bright-magenta: #a475f9;
+    --qs-l-term-bright-cyan: #1b7c83;
+    --qs-l-term-bright-white: #8c959f;
+
+    /*
+     * Terminal selection tints, one per accent. These stay concrete rgba()
+     * values because xterm parses theme colors itself and does not understand
+     * `color-mix()`; custom properties are not resolved to a final color.
+     */
+    --qs-accent-selection-blue: rgba(79, 140, 255, 0.3);
+    --qs-accent-selection-cyan: rgba(34, 195, 221, 0.3);
+    --qs-accent-selection-purple: rgba(167, 139, 250, 0.3);
+    --qs-accent-selection-green: rgba(63, 185, 80, 0.3);
+    --qs-accent-selection-amber: rgba(210, 153, 34, 0.3);
   }
 }

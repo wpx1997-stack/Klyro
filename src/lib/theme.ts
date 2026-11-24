@@ -18,6 +18,26 @@ export interface AppearanceSettings {
   density: Density;
 }
 
+export type AppearanceListener = (settings: AppearanceSettings) => void;
+
+const appearanceListeners = new Set<AppearanceListener>();
+
+/**
+ * Subscribes to successful appearance applications (theme / accent / density).
+ *
+ * `applyAppearance` notifies listeners after writing the root attributes, so
+ * consumers that cannot use CSS variables directly — most notably xterm —
+ * can rebuild their own theme from the freshly computed tokens.
+ *
+ * Returns an unsubscribe function.
+ */
+export function onAppearanceChanged(listener: AppearanceListener): () => void {
+  appearanceListeners.add(listener);
+  return () => {
+    appearanceListeners.delete(listener);
+  };
+}
+
 /** Resolves a `system` setting into a concrete dark/light value. Pure. */
 export function resolveTheme(setting: ThemeSetting, prefersDark: boolean): ResolvedTheme {
   if (setting === "system") {
@@ -46,6 +66,11 @@ export function applyAppearance(settings: AppearanceSettings, doc: Document = do
   root.dataset.theme = resolveTheme(settings.theme, prefersDark);
   root.dataset.accent = settings.accent;
   root.dataset.density = settings.density;
+
+  // Copy the list first so listeners may unsubscribe (or subscribe) safely.
+  for (const listener of [...appearanceListeners]) {
+    listener({ ...settings });
+  }
 }
 
 /**

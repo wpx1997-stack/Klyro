@@ -25,3 +25,4 @@
 @import "./views/session-editor.css" layer(views);
 @import "./views/quick-connect.css" layer(views);
 @import "./views/settings.css" layer(views);
+@import "./views/workspace.css" layer(views);

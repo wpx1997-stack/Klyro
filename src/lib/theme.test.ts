@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { applyAppearance, resolveTheme } from "./theme";
+import {
+  applyAppearance,
+  onAppearanceChanged,
+  resolveTheme,
+  type AppearanceSettings,
+} from "./theme";
 
 describe("theme", () => {
   beforeEach(() => {
@@ -20,5 +25,34 @@ describe("theme", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(document.documentElement.dataset.accent).toBe("purple");
     expect(document.documentElement.dataset.density).toBe("comfortable");
+  });
+
+  it("notifies appearance listeners after applying", () => {
+    const seen: AppearanceSettings[] = [];
+    const unsubscribe = onAppearanceChanged((settings) => {
+      seen.push(settings);
+    });
+
+    const first: AppearanceSettings = {
+      theme: "light",
+      accent: "purple",
+      density: "comfortable",
+    };
+    applyAppearance(first);
+
+    expect(seen).toEqual([first]);
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    const second: AppearanceSettings = {
+      theme: "dark",
+      accent: "green",
+      density: "compact",
+    };
+    applyAppearance(second);
+    expect(seen).toEqual([first, second]);
+
+    unsubscribe();
+    applyAppearance(first);
+    expect(seen).toHaveLength(2);
   });
 });

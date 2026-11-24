@@ -43,6 +43,16 @@
     --qs-color-tint-amber: var(--qs-amber);
     --qs-color-tint-cyan: var(--qs-cyan);
     --qs-color-tint-gray: var(--qs-gray);
+
+    /*
+     * Terminal accent derivatives. xterm reads these through
+     * `getComputedStyle`, so each value must resolve to a concrete color.
+     * The ANSI 16 palette below stays fixed per theme; only these follow the
+     * active accent (design §9.2 / §16.6).
+     */
+    --qs-term-cursor: var(--qs-color-accent);
+    --qs-term-link: var(--qs-color-accent);
+    --qs-term-selection: var(--qs-accent-selection-blue);
   }
 
   /* ---- Dark (default) ---- */
@@ -72,6 +82,26 @@
     --qs-shadow-1: 0 1px 2px var(--qs-d-shadow-1);
     --qs-shadow-2: 0 14px 40px var(--qs-d-shadow-2);
     --qs-shadow-3: 0 28px 90px var(--qs-d-shadow-3);
+
+    /* Terminal palette (fixed for the dark theme) */
+    --qs-term-bg: var(--qs-color-bg);
+    --qs-term-fg: var(--qs-color-text);
+    --qs-term-black: var(--qs-d-term-black);
+    --qs-term-red: var(--qs-d-term-red);
+    --qs-term-green: var(--qs-d-term-green);
+    --qs-term-yellow: var(--qs-d-term-yellow);
+    --qs-term-blue: var(--qs-d-term-blue);
+    --qs-term-magenta: var(--qs-d-term-magenta);
+    --qs-term-cyan: var(--qs-d-term-cyan);
+    --qs-term-white: var(--qs-d-term-white);
+    --qs-term-bright-black: var(--qs-d-term-bright-black);
+    --qs-term-bright-red: var(--qs-d-term-bright-red);
+    --qs-term-bright-green: var(--qs-d-term-bright-green);
+    --qs-term-bright-yellow: var(--qs-d-term-bright-yellow);
+    --qs-term-bright-blue: var(--qs-d-term-bright-blue);
+    --qs-term-bright-magenta: var(--qs-d-term-bright-magenta);
+    --qs-term-bright-cyan: var(--qs-d-term-bright-cyan);
+    --qs-term-bright-white: var(--qs-d-term-bright-white);
   }
 
   /* ---- Light ---- */
@@ -100,23 +130,48 @@
     --qs-shadow-1: 0 1px 2px var(--qs-l-shadow-1);
     --qs-shadow-2: 0 14px 40px var(--qs-l-shadow-2);
     --qs-shadow-3: 0 28px 90px var(--qs-l-shadow-3);
+
+    /* Terminal palette (fixed for the light theme) */
+    --qs-term-bg: var(--qs-color-bg);
+    --qs-term-fg: var(--qs-color-text);
+    --qs-term-black: var(--qs-l-term-black);
+    --qs-term-red: var(--qs-l-term-red);
+    --qs-term-green: var(--qs-l-term-green);
+    --qs-term-yellow: var(--qs-l-term-yellow);
+    --qs-term-blue: var(--qs-l-term-blue);
+    --qs-term-magenta: var(--qs-l-term-magenta);
+    --qs-term-cyan: var(--qs-l-term-cyan);
+    --qs-term-white: var(--qs-l-term-white);
+    --qs-term-bright-black: var(--qs-l-term-bright-black);
+    --qs-term-bright-red: var(--qs-l-term-bright-red);
+    --qs-term-bright-green: var(--qs-l-term-bright-green);
+    --qs-term-bright-yellow: var(--qs-l-term-bright-yellow);
+    --qs-term-bright-blue: var(--qs-l-term-bright-blue);
+    --qs-term-bright-magenta: var(--qs-l-term-bright-magenta);
+    --qs-term-bright-cyan: var(--qs-l-term-bright-cyan);
+    --qs-term-bright-white: var(--qs-l-term-bright-white);
   }
 
   /* ---- Accent variants ---- */
   :root[data-accent="blue"] {
     --qs-color-accent: var(--qs-blue);
+    --qs-term-selection: var(--qs-accent-selection-blue);
   }
   :root[data-accent="cyan"] {
     --qs-color-accent: var(--qs-cyan);
+    --qs-term-selection: var(--qs-accent-selection-cyan);
   }
   :root[data-accent="purple"] {
     --qs-color-accent: var(--qs-purple);
+    --qs-term-selection: var(--qs-accent-selection-purple);
   }
   :root[data-accent="green"] {
     --qs-color-accent: var(--qs-green);
+    --qs-term-selection: var(--qs-accent-selection-green);
   }
   :root[data-accent="amber"] {
     --qs-color-accent: var(--qs-amber);
+    --qs-term-selection: var(--qs-accent-selection-amber);
   }
 
   /* ---- Density variants (compact is the default) ---- */

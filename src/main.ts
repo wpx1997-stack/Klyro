@@ -10,6 +10,7 @@ import {
   type AppearanceSettings,
 } from "./lib/theme";
 import { installWindowCloseGuard } from "./lib/window-close";
+import { syncWindowTheme } from "./lib/window-theme";
 import { AppStore } from "./store/app-store";
 import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
 import { TerminalController } from "./terminal/terminal-session";
@@ -37,7 +38,11 @@ async function boot(): Promise<void> {
 
     // Apply the persisted appearance before rendering so the shell never
     // flashes with the wrong theme; fall back to dark defaults on first run.
+    const appWindow = getCurrentWindow();
     applyAppearance(snapshot.settings ?? DEFAULT_APPEARANCE);
+    // The native title bar/border follows the OS by default; align it with the
+    // resolved app theme so a light frame never surrounds a dark workspace.
+    void syncWindowTheme(appWindow);
 
     // Follow OS color-scheme changes while the persisted setting is `system`.
     // The settings dialog installs its own draft watcher during preview.
@@ -72,7 +77,11 @@ async function boot(): Promise<void> {
 
     // xterm cannot consume CSS variables: rebuild its theme after every
     // appearance application (including previews and system-theme changes).
-    onAppearanceChanged(() => controller?.applyTheme());
+    // The native window chrome must follow the same resolved theme.
+    onAppearanceChanged(() => {
+      void syncWindowTheme(appWindow);
+      controller?.applyTheme();
+    });
 
     // Terminal font/cursor/scrollback settings are not part of the appearance
     // attributes; apply them only when one of those fields actually changed.

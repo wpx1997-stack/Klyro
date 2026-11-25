@@ -4261,6 +4261,7 @@ dependencies = [
  "keyring",
  "quickshell-core",
  "quickshell-store",
+ "russh-sftp",
  "secrecy",
  "serde",
  "serde_json",

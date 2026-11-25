@@ -52,3 +52,53 @@ pub enum CoreError {
     #[error("IO 错误：{0}")]
     Io(#[from] std::io::Error),
 }
+
+impl CoreError {
+    /// Returns `true` when the SFTP server explicitly denied permission.
+    ///
+    /// This is the only condition the save path may treat as "directory is not
+    /// writable"; other SFTP failures must never trigger fallbacks.
+    pub fn is_permission_denied(&self) -> bool {
+        matches!(
+            self,
+            CoreError::Sftp(russh_sftp::client::error::Error::Status(status))
+                if status.status_code == russh_sftp::protocol::StatusCode::PermissionDenied
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CoreError;
+    use russh_sftp::client::error::Error as SftpError;
+    use russh_sftp::protocol::{Status, StatusCode};
+
+    fn status_error(code: StatusCode) -> CoreError {
+        CoreError::Sftp(SftpError::Status(Status {
+            id: 1,
+            status_code: code,
+            error_message: String::new(),
+            language_tag: String::new(),
+        }))
+    }
+
+    #[test]
+    fn permission_denied_predicate_is_specific() {
+        assert!(status_error(StatusCode::PermissionDenied).is_permission_denied());
+
+        for code in [
+            StatusCode::Failure,
+            StatusCode::NoSuchFile,
+            StatusCode::NoConnection,
+            StatusCode::ConnectionLost,
+        ] {
+            assert!(
+                !status_error(code).is_permission_denied(),
+                "{code:?} must not be treated as a permission denial"
+            );
+        }
+
+        assert!(!CoreError::SftpCancelled.is_permission_denied());
+        assert!(!CoreError::SftpPath("x".into()).is_permission_denied());
+    }
+}

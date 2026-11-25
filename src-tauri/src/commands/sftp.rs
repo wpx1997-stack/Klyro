@@ -45,6 +45,37 @@ fn resolvable_remote_path(path: &str) -> Result<&str, CommandError> {
     Ok(path)
 }
 
+/// Resolves `.` and `..` components lexically and returns a normalized absolute
+/// path.
+///
+/// `/..`, `/.`, `//.` and `/home/qs/../..` all normalize to `/`, so callers
+/// that mutate entries must run [`ensure_not_root`] on the result. Because the
+/// server never sees a `.` or `..` component, the root check cannot be bypassed
+/// with a path alias.
+fn normalize_remote_path(path: &str) -> Result<String, CommandError> {
+    let path = absolute_remote_path(path)?;
+
+    let mut components: Vec<&str> = Vec::new();
+    for component in path.split('/') {
+        match component {
+            "" | "." => {}
+            ".." => {
+                components.pop();
+            }
+            name => components.push(name),
+        }
+    }
+
+    Ok(format!("/{}", components.join("/")))
+}
+
+/// Normalizes a path and refuses the remote root for operations that mutate it.
+fn validate_destructive_path(path: &str) -> Result<String, CommandError> {
+    let normalized = normalize_remote_path(path)?;
+    ensure_not_root(&normalized)?;
+    Ok(normalized)
+}
+
 /// Refuses `/` (however many slashes) for operations that mutate entries.
 fn ensure_not_root(path: &str) -> Result<(), CommandError> {
     if path.chars().all(|ch| ch == '/') {
@@ -53,29 +84,48 @@ fn ensure_not_root(path: &str) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// Refuses a path that resolves to `/` through a symlink.
+///
+/// The lexical check in [`validate_destructive_path`] covers `.` / `..`; this
+/// canonicalization closes the symlink-to-root hole. A canonicalize failure
+/// (missing path, permission) is ignored: the real operation reports it with a
+/// precise error.
+async fn ensure_resolved_path_not_root(
+    client: &SftpClient,
+    path: &str,
+) -> Result<(), CommandError> {
+    match client.canonicalize(path).await {
+        Ok(canonical) if !canonical.is_empty() && canonical.chars().all(|ch| ch == '/') => {
+            Err(path_error("不能对远端根目录执行此操作"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Removes `path`, recursing into directories when `recursive` is set.
 ///
 /// Traversal uses an explicit stack (no async recursion) and never follows
 /// symlinks: a symlink is removed as a link with `remove_file`, so its target
-/// is untouched. `/` and empty paths are refused before anything is deleted.
+/// is untouched. `/`, `..` aliases of `/` and empty paths are refused before
+/// anything is deleted.
 pub(crate) async fn remove(
     client: &SftpClient,
     path: &str,
     recursive: bool,
 ) -> Result<(), CommandError> {
-    let path = absolute_remote_path(path)?;
-    ensure_not_root(path)?;
+    let path = validate_destructive_path(path)?;
+    ensure_resolved_path_not_root(client, &path).await?;
 
     if !recursive {
-        let entry = client.stat(path).await?;
+        let entry = client.stat(&path).await?;
         if entry.kind == RemoteEntryKind::Dir {
             return Err(path_error("删除目录需要递归选项"));
         }
-        client.remove_file(path).await?;
+        client.remove_file(&path).await?;
         return Ok(());
     }
 
-    let mut stack = vec![(path.to_owned(), false)];
+    let mut stack = vec![(path, false)];
     while let Some((current, expanded)) = stack.pop() {
         if expanded {
             client.remove_dir(&current).await?;
@@ -100,27 +150,29 @@ pub(crate) async fn remove(
 /// Applies `mode & 0o777` to `path`.
 ///
 /// With `recursive`, directories are walked iteratively; symlinks and special
-/// files are skipped instead of being followed or chmodded.
+/// files inside the tree are skipped instead of being followed or chmodded.
+/// A symlink given as the target itself is refused consistently.
 pub(crate) async fn chmod(
     client: &SftpClient,
     path: &str,
     mode: u32,
     recursive: bool,
 ) -> Result<(), CommandError> {
-    let path = absolute_remote_path(path)?;
-    ensure_not_root(path)?;
+    let path = validate_destructive_path(path)?;
+    ensure_resolved_path_not_root(client, &path).await?;
     let mode = mode & 0o777;
 
+    let root = client.stat(&path).await?;
+    if root.kind == RemoteEntryKind::Symlink {
+        return Err(path_error("不能修改符号链接的权限"));
+    }
+
     if !recursive {
-        let entry = client.stat(path).await?;
-        if entry.kind == RemoteEntryKind::Symlink {
-            return Err(path_error("不能修改符号链接的权限"));
-        }
-        client.chmod(path, mode).await?;
+        client.chmod(&path, mode).await?;
         return Ok(());
     }
 
-    let mut stack = vec![(path.to_owned(), false)];
+    let mut stack = vec![(path, false)];
     while let Some((current, expanded)) = stack.pop() {
         if expanded {
             client.chmod(&current, mode).await?;
@@ -275,10 +327,9 @@ pub async fn sftp_mkdir(
     terminal_id: String,
     path: String,
 ) -> Result<(), CommandError> {
-    let path = absolute_remote_path(&path)?;
-    ensure_not_root(path)?;
+    let path = validate_destructive_path(&path)?;
     let client = state.sftp.open(&terminal_id).await?;
-    client.create_dir(path).await?;
+    client.create_dir(&path).await?;
     Ok(())
 }
 
@@ -289,10 +340,9 @@ pub async fn sftp_create_file(
     terminal_id: String,
     path: String,
 ) -> Result<(), CommandError> {
-    let path = absolute_remote_path(&path)?;
-    ensure_not_root(path)?;
+    let path = validate_destructive_path(&path)?;
     let client = state.sftp.open(&terminal_id).await?;
-    client.create_file(path).await?;
+    client.create_file(&path).await?;
     Ok(())
 }
 
@@ -304,19 +354,17 @@ pub async fn sftp_rename(
     from: String,
     to: String,
 ) -> Result<(), CommandError> {
-    let from = absolute_remote_path(&from)?;
-    let to = absolute_remote_path(&to)?;
-    ensure_not_root(from)?;
-    ensure_not_root(to)?;
+    let from = validate_destructive_path(&from)?;
+    let to = validate_destructive_path(&to)?;
 
     let client = state.sftp.open(&terminal_id).await?;
     // Match the UI rule "target exists → refuse" even on servers whose rename
     // would overwrite. A stat failure other than not-found is left for the
     // rename itself to report.
-    if client.stat(to).await.is_ok() {
+    if client.stat(&to).await.is_ok() {
         return Err(CommandError::new("sftp_conflict", "目标名称已存在"));
     }
-    client.rename(from, to).await?;
+    client.rename(&from, &to).await?;
     Ok(())
 }
 
@@ -328,6 +376,9 @@ pub async fn sftp_remove(
     path: String,
     recursive: bool,
 ) -> Result<(), CommandError> {
+    // Validate before opening a session so bad paths report `sftp_path` even
+    // when the terminal is already gone.
+    validate_destructive_path(&path)?;
     let client = state.sftp.open(&terminal_id).await?;
     remove(&client, &path, recursive).await
 }
@@ -341,6 +392,8 @@ pub async fn sftp_chmod(
     mode: u32,
     recursive: bool,
 ) -> Result<(), CommandError> {
+    // See `sftp_remove`: path errors must not depend on a live session.
+    validate_destructive_path(&path)?;
     let client = state.sftp.open(&terminal_id).await?;
     chmod(&client, &path, mode, recursive).await
 }
@@ -376,7 +429,44 @@ pub async fn sftp_close(
 
 #[cfg(test)]
 mod tests {
-    use super::{absolute_remote_path, ensure_not_root, parse_sha256_hex, resolvable_remote_path};
+    use super::{
+        absolute_remote_path, ensure_not_root, normalize_remote_path, parse_sha256_hex,
+        resolvable_remote_path, validate_destructive_path,
+    };
+
+    #[test]
+    fn destructive_paths_normalize_dot_and_dotdot_components() {
+        assert_eq!(normalize_remote_path("/").unwrap(), "/");
+        assert_eq!(normalize_remote_path("/.").unwrap(), "/");
+        assert_eq!(normalize_remote_path("/..").unwrap(), "/");
+        assert_eq!(normalize_remote_path("//.").unwrap(), "/");
+        assert_eq!(normalize_remote_path("/home/qs/../..").unwrap(), "/");
+        assert_eq!(
+            normalize_remote_path("/home//qs///./a").unwrap(),
+            "/home/qs/a"
+        );
+        assert_eq!(
+            normalize_remote_path("/home/qs/a/../b").unwrap(),
+            "/home/qs/b"
+        );
+        assert_eq!(normalize_remote_path("/../tmp/..").unwrap(), "/");
+    }
+
+    #[test]
+    fn destructive_paths_reject_root_aliases() {
+        for path in ["/", "/.", "/..", "//.", "/home/qs/../..", "/../tmp/.."] {
+            assert_eq!(
+                validate_destructive_path(path).unwrap_err().code,
+                "sftp_path",
+                "path {path:?} must be refused as the remote root"
+            );
+        }
+
+        assert_eq!(
+            validate_destructive_path("/home/qs/sub/../a").unwrap(),
+            "/home/qs/a"
+        );
+    }
 
     #[test]
     fn absolute_paths_reject_empty_nul_and_relative_inputs() {
@@ -578,6 +668,19 @@ mod tests {
             stat(&state, "t-live", &sub).await.is_ok(),
             "a refused delete must not touch the tree"
         );
+
+        for path in ["/..", "/.", "/home/../.."] {
+            assert_eq!(
+                remove(&client, path, true).await.unwrap_err().code,
+                "sftp_path",
+                "removing {path:?} must be refused as the root"
+            );
+            assert_eq!(
+                chmod(&client, path, 0o700, true).await.unwrap_err().code,
+                "sftp_path",
+                "chmodding {path:?} must be refused as the root"
+            );
+        }
 
         remove(&client, &work, true).await.unwrap();
         assert!(

@@ -384,7 +384,7 @@ pub fn sha256_hex(hash: &[u8; 32]) -> String {
 }
 
 /// A decoded remote text file plus the baseline needed to save it safely.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SftpTextFileDto {
     pub content: String,
@@ -394,6 +394,21 @@ pub struct SftpTextFileDto {
     /// Lowercase hex SHA-256 of the raw file bytes at open time.
     pub sha256: String,
     pub mode: Option<u32>,
+}
+
+// Manual `Debug` so a file's content can never leak through a log line or a
+// panic message.
+impl std::fmt::Debug for SftpTextFileDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SftpTextFileDto")
+            .field("encoding", &self.encoding)
+            .field("had_bom", &self.had_bom)
+            .field("size", &self.size)
+            .field("sha256", &self.sha256)
+            .field("mode", &self.mode)
+            .field("content_bytes", &self.content.len())
+            .finish()
+    }
 }
 
 impl From<TextFile> for SftpTextFileDto {
@@ -706,5 +721,27 @@ mod tests {
         let request: SftpWriteTextRequest = serde_json::from_str(&json).unwrap();
         assert!(!request.had_bom);
         assert!(!request.force);
+    }
+
+    #[test]
+    fn text_file_dto_debug_does_not_include_content() {
+        let dto = SftpTextFileDto::from(TextFile {
+            content: "secret-content".into(),
+            encoding: TextEncoding::Utf8,
+            had_bom: false,
+            size: 14,
+            sha256: [0; 32],
+            mode: None,
+        });
+
+        let rendered = format!("{dto:?}");
+        assert!(
+            !rendered.contains("secret-content"),
+            "Debug must not leak file content: {rendered}"
+        );
+        assert!(
+            rendered.contains("content_bytes"),
+            "Debug should still describe the content size: {rendered}"
+        );
     }
 }

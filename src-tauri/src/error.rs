@@ -39,6 +39,10 @@ impl CommandError {
     /// Authentication errors are deliberately generic so they never reveal
     /// whether a user does not exist or a password was wrong.
     pub fn from_core(error: CoreError) -> Self {
+        if error.is_permission_denied() {
+            return CommandError::new("sftp_permission", "远端权限不足");
+        }
+
         match error {
             CoreError::UnknownHostKey {
                 host,
@@ -123,6 +127,30 @@ mod tests {
         assert_eq!(
             CommandError::from(StoreError::Migration("x".into())).code,
             "database"
+        );
+    }
+
+    #[test]
+    fn core_sftp_permission_is_mapped_separately() {
+        use russh_sftp::client::error::Error as SftpError;
+        use russh_sftp::protocol::{Status, StatusCode};
+
+        fn status_error(code: StatusCode) -> CoreError {
+            CoreError::Sftp(SftpError::Status(Status {
+                id: 1,
+                status_code: code,
+                error_message: String::new(),
+                language_tag: String::new(),
+            }))
+        }
+
+        assert_eq!(
+            CommandError::from(status_error(StatusCode::PermissionDenied)).code,
+            "sftp_permission"
+        );
+        assert_eq!(
+            CommandError::from(status_error(StatusCode::NoSuchFile)).code,
+            "sftp"
         );
     }
 

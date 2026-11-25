@@ -32,3 +32,4 @@ quickshell-store = { path = "../crates/quickshell-store" }
 
 [dev-dependencies]
 tempfile = "3"
+russh-sftp = "2"

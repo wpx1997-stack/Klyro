@@ -206,6 +206,38 @@
     flex-direction: column;
     overflow: hidden;
   }
+
+  /* ---- SFTP bottom placement ---- */
+  .qs-workspace-pane.is-sftp-bottom {
+    flex-direction: column;
+  }
+  .qs-workspace-pane.is-sftp-bottom .qs-workspace-terminal {
+    order: 0;
+  }
+  .qs-workspace-pane.is-sftp-bottom .qs-pane-resizer {
+    order: 1;
+    width: auto;
+    height: 5px;
+    cursor: row-resize;
+    border-left: 0;
+    border-right: 0;
+    border-top: 1px solid var(--qs-color-border);
+    border-bottom: 1px solid var(--qs-color-border);
+  }
+  .qs-workspace-pane.is-sftp-bottom .qs-pane-sftp {
+    order: 2;
+    min-height: 160px;
+  }
+  .qs-workspace-pane.is-sftp-bottom .qs-pane-sftp-expand {
+    order: 3;
+    width: auto;
+    height: 22px;
+    flex-direction: row;
+    align-items: center;
+    padding-top: 0;
+    border-right: 0;
+    border-top: 1px solid var(--qs-color-border);
+  }
   .qs-workspace-empty {
     height: 100%;
     display: flex;

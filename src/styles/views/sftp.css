@@ -187,6 +187,21 @@
     user-select: none;
     color: var(--qs-color-text-muted);
   }
+  /*
+   * Narrow left column: names are the priority. Drop the permission column
+   * and shorten the date (MM-DD this year, YY-MM-DD otherwise); the full
+   * timestamp and permissions stay available through the row tooltip.
+   */
+  .qs-sftp.is-placement-left .qs-sftp-row {
+    grid-template-columns: 15px minmax(0, 1fr) 52px 62px;
+  }
+  .qs-sftp.is-placement-left .qs-sftp-mode {
+    display: none;
+  }
+  .qs-workspace-pane.is-sftp-bottom .qs-sftp {
+    border-right: 0;
+    border-top: 1px solid var(--qs-color-border);
+  }
   .qs-sftp-row:hover {
     background: var(--qs-color-hover);
   }

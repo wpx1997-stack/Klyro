@@ -757,4 +757,52 @@ describe("workspace sftp layout", () => {
     expect(host.hidden).toBe(false);
     expect(host.style.flexBasis).toBe("40%");
   });
+
+  it("keeps the panel state when switching placement through the real toolbar", async () => {
+    const api = {
+      sftpList: vi.fn(async () => ({
+        entries: [
+          {
+            name: "a.txt",
+            path: "/home/qs/a.txt",
+            kind: "file" as const,
+            size: 1,
+            modified: null,
+            mode: 0o644,
+          },
+        ],
+        hiddenNonUtf8: 0,
+      })),
+      sftpCanonicalize: vi.fn(async () => "/home/qs"),
+      sftpClose: vi.fn(async () => undefined),
+    };
+    const panels: SftpPanel[] = [];
+    let mounted: ReturnType<typeof mount>;
+    mounted = mount({
+      createSftpPanel: () => {
+        const panel = new SftpPanel({
+          api,
+          onTogglePlacement: () =>
+            mounted.view.setSftpPlacement(
+              mounted.view.sftpPlacement === "left" ? "bottom" : "left",
+            ),
+        });
+        panels.push(panel);
+        return panel;
+      },
+    });
+    mounted.workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    await panels[0].open("term-1", "/home/qs");
+
+    panels[0].element
+      .querySelector<HTMLButtonElement>(".qs-sftp-placement")!
+      .click();
+
+    expect(mounted.view.sftpPlacement).toBe("bottom");
+    expect(panels[0].element.classList.contains("is-placement-bottom")).toBe(
+      true,
+    );
+    expect(panels[0].store.snapshot().path).toBe("/home/qs");
+    expect(panels[0].element.querySelectorAll(".qs-sftp-row")).toHaveLength(1);
+  });
 });

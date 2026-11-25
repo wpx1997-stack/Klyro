@@ -4,19 +4,22 @@
  * The panel renders the current remote directory (breadcrumb, filter and a
  * single-selection list) and owns the browsing lifetime: `open` binds a fresh
  * terminal id, `rebind` swaps the SFTP session after a reconnect and `close`
- * releases it. File contents, transfers and drag/drop are later tasks; the
- * `onOpenFile` hook is the extension point for the editor.
+ * releases it. It also hosts the upload entry points, drag/drop hit testing and
+ * the per-tab transfer panel. `onOpenFile` is the editor extension point.
  */
 
 import type { SftpApi } from "../ipc/commands";
 import { toIpcError } from "../ipc/errors";
-import type { RemoteEntry } from "../ipc/types";
-import { el, icon } from "../lib/dom";
+import type { RemoteEntry, TransferPlanSummary } from "../ipc/types";
+import { el, icon, showToast } from "../lib/dom";
+import { resolveDropTarget } from "./drop-target";
 import {
   SftpStore,
   visibleEntries,
   type SftpState,
 } from "./store";
+import { TransferPanel, confirmTransferSummary } from "./transfer-panel";
+import type { TransferStore } from "./transfer-store";
 
 /** The browse API surface the panel needs (tests inject a small fake). */
 export type SftpBrowseApi = Pick<
@@ -24,8 +27,22 @@ export type SftpBrowseApi = Pick<
   "sftpList" | "sftpCanonicalize" | "sftpClose"
 >;
 
+/** Native dialog picker; injected so panel tests never touch Tauri. */
+export interface SftpUploadPicker {
+  pickFiles(): Promise<string[] | null>;
+  pickFolder(): Promise<string[] | null>;
+}
+
 export interface SftpPanelOptions {
   api: SftpBrowseApi;
+  /** Per-tab transfer queue; omitted in browse-only tests. */
+  transfer?: TransferStore;
+  /** Toolbar upload dialogs (main.ts wires the Tauri dialog plugin). */
+  picker?: SftpUploadPicker;
+  /** Conflict/warning summary; defaults to the shared modal. */
+  confirmUpload?: (summary: TransferPlanSummary) => Promise<boolean>;
+  /** Reports upload/cancel failures (defaults to a toast). */
+  onTransferError?: (message: string) => void;
   /** Injected in tests; defaults to a new store bound to the same API. */
   store?: SftpStore;
   /** Double-click on a regular file (Task 7/8 editor hook). */
@@ -129,6 +146,11 @@ export class SftpPanel {
   private readonly followButton: HTMLButtonElement;
   private readonly collapseButton: HTMLButtonElement;
   private readonly unsubscribe: () => void;
+  private readonly transfer: TransferStore | null;
+  private readonly transferPanel: TransferPanel | null;
+  private readonly transferButton: HTMLButtonElement | null;
+  private readonly transferBadge: HTMLElement | null;
+  private readonly transferUnsubscribe: (() => void) | null;
 
   private readonly idBase: string;
   private terminalIdValue: string | null = null;
@@ -137,6 +159,7 @@ export class SftpPanel {
   private collapsedValue = false;
   /** Avoids rebuilding rows when only the selection changed. */
   private renderedRowKey = "";
+  private dropRow: HTMLElement | null = null;
 
   constructor(options: SftpPanelOptions) {
     this.options = options;
@@ -182,13 +205,56 @@ export class SftpPanel {
       this.setCollapsed(!this.collapsedValue);
     });
 
-    this.toolbar = el("div", "qs-sftp-toolbar", [
+    this.transfer = options.transfer ?? null;
+
+    const toolbar: Array<Node> = [
       this.upButton,
       refreshButton,
       this.followButton,
       el("div", "qs-sftp-toolbar-spacer"),
-      this.collapseButton,
-    ]);
+    ];
+
+    const uploadFile = iconButton("i-upload", "上传文件");
+    uploadFile.classList.add("qs-sftp-upload-file");
+    uploadFile.disabled = !this.transfer || !options.picker;
+    uploadFile.addEventListener("click", () => void this.pickAndUpload("files"));
+    toolbar.push(uploadFile);
+
+    const uploadFolder = iconButton("i-folder-plus", "上传文件夹");
+    uploadFolder.classList.add("qs-sftp-upload-folder");
+    uploadFolder.disabled = !this.transfer || !options.picker;
+    uploadFolder.addEventListener("click", () =>
+      void this.pickAndUpload("folder"),
+    );
+    toolbar.push(uploadFolder);
+
+    if (this.transfer) {
+      this.transferButton = el("button", "qs-icon-btn qs-sftp-icon-btn qs-sftp-transfer-toggle", [
+        icon("i-activity"),
+        el("span", "qs-sftp-transfer-count", ["0"]),
+      ]);
+      this.transferButton.type = "button";
+      this.transferButton.setAttribute("aria-label", "传输");
+      this.transferButton.title = "传输";
+      this.transferButton.addEventListener("click", () => {
+        const state = this.transfer!.snapshot();
+        if (state.visible) {
+          this.transfer!.hide();
+        } else if (state.tasks.length > 0) {
+          this.transfer!.show();
+        }
+      });
+      this.transferBadge = this.transferButton.querySelector<HTMLElement>(
+        ".qs-sftp-transfer-count",
+      );
+      toolbar.push(this.transferButton);
+    } else {
+      this.transferButton = null;
+      this.transferBadge = null;
+    }
+
+    toolbar.push(this.collapseButton);
+    this.toolbar = el("div", "qs-sftp-toolbar", toolbar);
 
     this.breadcrumb = el("nav", "qs-sftp-breadcrumb");
     this.breadcrumb.setAttribute("aria-label", "远端路径");
@@ -219,19 +285,35 @@ export class SftpPanel {
     this.state = el("div", "qs-sftp-state");
     this.state.hidden = true;
 
-    this.body = el("div", "qs-sftp-body", [
+    const bodyChildren: Node[] = [
       this.breadcrumb,
       filter,
       this.warning,
       this.list,
       this.state,
-    ]);
+    ];
+
+    if (this.transfer) {
+      this.transferPanel = new TransferPanel({
+        store: this.transfer,
+        onError: (message) => this.reportTransferError(message),
+      });
+      bodyChildren.push(this.transferPanel.element);
+    } else {
+      this.transferPanel = null;
+    }
+
+    this.body = el("div", "qs-sftp-body", bodyChildren);
 
     this.element = el("section", "qs-sftp", [this.toolbar, this.body]);
     this.element.setAttribute("aria-label", "SFTP 文件");
 
     this.unsubscribe = this.store.subscribe(() => this.render());
+    this.transferUnsubscribe = this.transfer
+      ? this.transfer.subscribe(() => this.renderTransferState())
+      : null;
     this.render();
+    this.renderTransferState();
   }
 
   /** Current browsing terminal id, or null while unbound. */
@@ -251,6 +333,9 @@ export class SftpPanel {
     const previous = this.terminalIdValue;
     if (previous && previous !== terminalId) {
       void this.api.sftpClose(previous).catch(() => undefined);
+      // The backend cancels transfers for the old terminal when its session
+      // closes; drop the stale rows so the new session starts clean.
+      this.transfer?.reset();
     }
 
     const generation = ++this.generation;
@@ -295,6 +380,7 @@ export class SftpPanel {
     const previous = this.terminalIdValue;
     this.terminalIdValue = terminalId;
     this.store.setTerminalId(terminalId);
+    this.transfer?.reset();
 
     if (previous) {
       void this.api.sftpClose(previous).catch(() => undefined);
@@ -341,9 +427,13 @@ export class SftpPanel {
     this.generation += 1;
     this.terminalIdValue = null;
     if (target) {
+      // Backend `sftp_close` cancels every transfer for this terminal; only the
+      // frontend rows and panel visibility need clearing here.
       void this.api.sftpClose(target).catch(() => undefined);
     }
     this.store.reset();
+    this.transfer?.reset();
+    this.clearDropHighlight();
   }
 
   setCollapsed(collapsed: boolean): void {
@@ -365,9 +455,151 @@ export class SftpPanel {
     this.filterInput.focus();
   }
 
+  /**
+   * Uploads local paths into `targetDir` through the transfer store.
+   *
+   * The preflight summary is confirmed exactly once; declining discards the
+   * backend plan. A successful start refreshes the current directory so new
+   * entries appear as soon as the transfer begins.
+   */
+  async uploadPaths(targetDir: string, paths: string[]): Promise<void> {
+    const transfer = this.transfer;
+    const terminalId = this.terminalIdValue;
+    if (!transfer || !terminalId || paths.length === 0) {
+      return;
+    }
+    try {
+      const confirm =
+        this.options.confirmUpload ??
+        ((summary: TransferPlanSummary) =>
+          summary.conflicts.length > 0 || summary.warnings.length > 0
+            ? confirmTransferSummary(summary, this.element)
+            : true);
+      const taskId = await transfer.startUpload(terminalId, targetDir, paths, {
+        confirm,
+      });
+      if (taskId && this.store.snapshot().path === targetDir) {
+        void this.store.refresh();
+      }
+    } catch (error) {
+      this.reportTransferError(toIpcError(error).message);
+    }
+  }
+
+  /** Native drag-drop entry: coordinates are logical/CSS pixels. */
+  async dropAt(paths: string[], x: number, y: number): Promise<void> {
+    this.clearDropHighlight();
+    const currentPath = this.store.snapshot().path;
+    if (!this.terminalIdValue || !currentPath || paths.length === 0) {
+      return;
+    }
+    const target = this.elementAt(x, y);
+    const resolved = resolveDropTarget(target, this.dropTree(), currentPath);
+    if (resolved.kind === "none" || !resolved.path) {
+      return;
+    }
+    await this.uploadPaths(resolved.path, paths);
+  }
+
+  /** Highlights the row/blank area under an in-flight native drag. */
+  dragOverAt(x: number, y: number): void {
+    const currentPath = this.store.snapshot().path;
+    if (!this.terminalIdValue || !currentPath) {
+      this.clearDropHighlight();
+      return;
+    }
+    const target = this.elementAt(x, y);
+    const resolved = resolveDropTarget(target, this.dropTree(), currentPath);
+    this.clearDropHighlight();
+    if (resolved.kind === "none") {
+      return;
+    }
+    const row =
+      target instanceof Element
+        ? target.closest<HTMLElement>(".qs-sftp-row")
+        : null;
+    if (resolved.kind === "directory" || resolved.kind === "file-parent") {
+      if (row && this.dropTree().contains(row)) {
+        row.classList.add("is-drop-target");
+        this.dropRow = row;
+      }
+      return;
+    }
+    this.dropTree().classList.add("is-drop-target");
+  }
+
+  clearDropHighlight(): void {
+    this.dropRow?.classList.remove("is-drop-target");
+    this.dropRow = null;
+    this.list.classList.remove("is-drop-target");
+    this.state.classList.remove("is-drop-target");
+  }
+
   dispose(): void {
     this.unsubscribe();
+    this.transferUnsubscribe?.();
+    this.transferPanel?.dispose();
     this.element.remove();
+  }
+
+  // -------------------------------------------------------------------------
+  // Upload / transfer helpers
+  // -------------------------------------------------------------------------
+
+  private async pickAndUpload(kind: "files" | "folder"): Promise<void> {
+    const picker = this.options.picker;
+    const targetDir = this.store.snapshot().path;
+    if (!picker || !targetDir) {
+      return;
+    }
+    try {
+      const paths =
+        kind === "files" ? await picker.pickFiles() : await picker.pickFolder();
+      if (paths && paths.length > 0) {
+        await this.uploadPaths(targetDir, paths);
+      }
+    } catch (error) {
+      this.reportTransferError(toIpcError(error).message);
+    }
+  }
+
+  /** The element used for blank-space hit testing (list or its empty state). */
+  private dropTree(): HTMLElement {
+    return this.list.hidden ? this.state : this.list;
+  }
+
+  private elementAt(x: number, y: number): Element | null {
+    if (typeof document.elementFromPoint !== "function") {
+      return null;
+    }
+    return document.elementFromPoint(x, y);
+  }
+
+  private renderTransferState(): void {
+    const transfer = this.transfer;
+    const button = this.transferButton;
+    const badge = this.transferBadge;
+    if (!transfer || !button || !badge) {
+      return;
+    }
+    const state = transfer.snapshot();
+    const count = state.activeCount;
+    badge.textContent = String(count);
+    badge.hidden = count === 0;
+    button.classList.toggle("is-active", count > 0);
+    button.disabled = state.tasks.length === 0;
+    const label = count > 0 ? `传输（${count} 个进行中）` : "传输";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-expanded", String(state.visible));
+  }
+
+  private reportTransferError(message: string): void {
+    if (this.options.onTransferError) {
+      this.options.onTransferError(message);
+      return;
+    }
+    showToast("error", "传输失败", message);
   }
 
   // -------------------------------------------------------------------------

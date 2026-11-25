@@ -1,0 +1,444 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  DirListing,
+  TransferEvent,
+  TransferPlanSummary,
+} from "../ipc/types";
+import { SftpPanel } from "./panel";
+import { TransferPanel } from "./transfer-panel";
+import { TransferStore, type TransferApi } from "./transfer-store";
+
+async function flush(times = 12): Promise<void> {
+  for (let index = 0; index < times; index += 1) {
+    await Promise.resolve();
+  }
+}
+
+const queued: TransferEvent = {
+  type: "taskQueued",
+  payload: {
+    taskId: "task-1",
+    direction: "upload",
+    totalFiles: 1,
+    totalBytes: 2000,
+  },
+};
+
+const listing: DirListing = {
+  entries: [
+    {
+      name: "docs",
+      path: "/home/qs/docs",
+      kind: "dir",
+      size: 0,
+      modified: null,
+      mode: 0o755,
+    },
+    {
+      name: "README.md",
+      path: "/home/qs/README.md",
+      kind: "file",
+      size: 12,
+      modified: null,
+      mode: 0o644,
+    },
+  ],
+  hiddenNonUtf8: 0,
+};
+
+function planSummary(overrides: Partial<TransferPlanSummary> = {}): TransferPlanSummary {
+  return {
+    planId: overrides.planId ?? "plan-1",
+    direction: overrides.direction ?? "upload",
+    totalFiles: overrides.totalFiles ?? 1,
+    totalBytes: overrides.totalBytes ?? 2000,
+    conflicts: overrides.conflicts ?? [],
+    warnings: overrides.warnings ?? [],
+  };
+}
+
+function browseApi() {
+  return {
+    sftpList: vi.fn(async () => listing),
+    sftpCanonicalize: vi.fn(async () => "/home/qs"),
+    sftpClose: vi.fn(async () => undefined),
+  };
+}
+
+function transferApi(overrides: Partial<TransferApi> = {}) {
+  const api: TransferApi = {
+    sftpPreflightUpload: vi.fn(async () => planSummary()),
+    sftpUpload: vi.fn(async () => "task-1"),
+    sftpPreflightDownload: vi.fn(async () =>
+      planSummary({ direction: "download" }),
+    ),
+    sftpDownload: vi.fn(async () => "task-d"),
+    sftpCancelTransfer: vi.fn(async () => undefined),
+    sftpDiscardPlan: vi.fn(async () => undefined),
+    ...overrides,
+  };
+  return api as TransferApi & {
+    sftpPreflightUpload: ReturnType<typeof vi.fn>;
+    sftpUpload: ReturnType<typeof vi.fn>;
+    sftpCancelTransfer: ReturnType<typeof vi.fn>;
+    sftpDiscardPlan: ReturnType<typeof vi.fn>;
+  };
+}
+
+function startEvent(): TransferEvent {
+  return { type: "taskStarted", payload: { taskId: "task-1" } };
+}
+
+function fileStarted(size = 2000): TransferEvent {
+  return {
+    type: "fileStarted",
+    payload: {
+      taskId: "task-1",
+      fileId: "f1",
+      name: "a.txt",
+      source: "C:/tmp/a.txt",
+      target: "/home/qs/a.txt",
+      size,
+    },
+  };
+}
+
+afterEach(() => {
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+});
+
+describe("TransferPanel", () => {
+  it("stays hidden while idle and renders progress, targets and speed once events arrive", () => {
+    const store = new TransferStore(transferApi());
+    const panel = new TransferPanel({ store });
+    document.body.append(panel.element);
+
+    expect(panel.element.hidden).toBe(true);
+
+    store.applyEvent(queued);
+    store.applyEvent(startEvent());
+    store.applyEvent(fileStarted());
+    store.applyEvent({
+      type: "progress",
+      payload: {
+        taskId: "task-1",
+        fileId: "f1",
+        transferred: 1000,
+        total: 2000,
+        bytesPerSecond: 2048,
+      },
+    });
+
+    expect(panel.element.hidden).toBe(false);
+    const row = panel.element.querySelector<HTMLElement>(".qs-transfer-file")!;
+    expect(row.textContent).toContain("a.txt");
+    expect(row.textContent).toContain("/home/qs/a.txt");
+    expect(row.textContent).toContain("50%");
+    expect(row.textContent).toContain("1000 B");
+    expect(row.textContent).toContain("2.0 KB/s");
+    expect(row.querySelector("progress")?.value).toBe(50);
+  });
+
+  it("cancels a single file, one task and every active task", () => {
+    const api = transferApi();
+    const store = new TransferStore(api);
+    const panel = new TransferPanel({ store });
+    document.body.append(panel.element);
+
+    store.applyEvent(queued);
+    store.applyEvent(startEvent());
+    store.applyEvent(fileStarted());
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-transfer-file-cancel")!
+      .click();
+    expect(api.sftpCancelTransfer).toHaveBeenCalledWith("task-1");
+
+    store.applyEvent({ type: "taskCancelled", payload: { taskId: "task-1" } });
+    store.dismissFinished();
+    store.applyEvent(queued);
+    store.applyEvent(startEvent());
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-transfer-task-cancel")!
+      .click();
+    expect(api.sftpCancelTransfer).toHaveBeenCalledTimes(2);
+
+    store.applyEvent({ type: "taskCancelled", payload: { taskId: "task-1" } });
+    store.dismissFinished();
+    store.applyEvent({
+      type: "taskQueued",
+      payload: {
+        taskId: "task-2",
+        direction: "upload",
+        totalFiles: 1,
+        totalBytes: 10,
+      },
+    });
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-transfers-cancel-all")!
+      .click();
+    expect(api.sftpCancelTransfer).toHaveBeenCalledWith("task-2");
+  });
+
+  it("collapses and hides, then restores from the panel toolbar", async () => {
+    const api = transferApi();
+    const store = new TransferStore(api);
+    const panel = new SftpPanel({
+      api: browseApi(),
+      transfer: store,
+      picker: { pickFiles: async () => null, pickFolder: async () => null },
+    });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    store.applyEvent(queued);
+    const transfers = panel.element.querySelector<HTMLElement>(
+      ".qs-sftp-transfers",
+    )!;
+    expect(transfers.hidden).toBe(false);
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-transfers-collapse")!
+      .click();
+    expect(transfers.classList.contains("is-collapsed")).toBe(true);
+    expect(store.snapshot().collapsed).toBe(true);
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-transfers-hide")!
+      .click();
+    expect(transfers.hidden).toBe(true);
+
+    const toggle = panel.element.querySelector<HTMLButtonElement>(
+      ".qs-sftp-transfer-toggle",
+    )!;
+    const badge = panel.element.querySelector<HTMLElement>(
+      ".qs-sftp-transfer-count",
+    )!;
+    expect(badge.textContent).toBe("1");
+    expect(badge.hidden).toBe(false);
+
+    toggle.click();
+    expect(transfers.hidden).toBe(false);
+
+    store.applyEvent({ type: "fileDone", payload: { taskId: "task-1", fileId: "f1" } });
+    store.applyEvent({
+      type: "taskDone",
+      payload: { taskId: "task-1", files: 0, skipped: 1, failed: 0 },
+    });
+    expect(transfers.hidden).toBe(true);
+    expect(badge.hidden).toBe(true);
+
+    toggle.click();
+    expect(transfers.hidden).toBe(false);
+
+    panel.close();
+    expect(store.tasks()).toHaveLength(0);
+    expect(store.snapshot().visible).toBe(false);
+  });
+
+  it("retains a failed row with its message and lets the user dismiss it", () => {
+    const store = new TransferStore(transferApi());
+    const panel = new TransferPanel({ store });
+    document.body.append(panel.element);
+
+    store.applyEvent(queued);
+    store.applyEvent(startEvent());
+    store.applyEvent(fileStarted());
+    store.applyEvent({
+      type: "fileFailed",
+      payload: {
+        taskId: "task-1",
+        fileId: "f1",
+        name: "a.txt",
+        message: "权限不足",
+      },
+    });
+    store.applyEvent({
+      type: "taskDone",
+      payload: { taskId: "task-1", files: 0, skipped: 0, failed: 1 },
+    });
+
+    expect(panel.element.hidden).toBe(false);
+    expect(panel.element.textContent).toContain("权限不足");
+    expect(
+      panel.element.querySelector(".qs-transfer-file.is-failed"),
+    ).not.toBeNull();
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-transfers-dismiss")!
+      .click();
+    expect(panel.element.hidden).toBe(true);
+  });
+});
+
+describe("SftpPanel upload entry points", () => {
+  it("uploads picked files and folders to the current directory", async () => {
+    const api = transferApi();
+    const store = new TransferStore(api);
+    const pickFiles = vi.fn(async () => ["C:/tmp/a.txt", "C:/tmp/b.txt"]);
+    const pickFolder = vi.fn(async () => ["C:/tmp/project"]);
+    const panel = new SftpPanel({
+      api: browseApi(),
+      transfer: store,
+      picker: { pickFiles, pickFolder },
+    });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-upload-file")!
+      .click();
+    await flush();
+    expect(pickFiles).toHaveBeenCalledTimes(1);
+    expect(api.sftpPreflightUpload).toHaveBeenCalledWith("term-1", "/home/qs", [
+      "C:/tmp/a.txt",
+      "C:/tmp/b.txt",
+    ]);
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-upload-folder")!
+      .click();
+    await flush();
+    expect(pickFolder).toHaveBeenCalledTimes(1);
+    expect(api.sftpPreflightUpload).toHaveBeenLastCalledWith(
+      "term-1",
+      "/home/qs",
+      ["C:/tmp/project"],
+    );
+  });
+
+  it("shows one conflict summary listing every conflict and continues after confirmation", async () => {
+    const api = transferApi({
+      sftpPreflightUpload: vi.fn(async () =>
+        planSummary({
+          totalFiles: 3,
+          conflicts: ["a.txt", "docs/b.txt"],
+          warnings: ["符号链接已跳过"],
+        }),
+      ),
+    });
+    const store = new TransferStore(api);
+    const panel = new SftpPanel({
+      api: browseApi(),
+      transfer: store,
+      picker: { pickFiles: async () => ["C:/tmp"], pickFolder: async () => null },
+    });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-upload-file")!
+      .click();
+    await flush(20);
+
+    const dialog = document.querySelector<HTMLElement>(".qs-dialog")!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain("上传冲突");
+    expect(dialog.textContent).toContain("a.txt");
+    expect(dialog.textContent).toContain("docs/b.txt");
+    expect(dialog.textContent).toContain("符号链接已跳过");
+    expect(document.querySelectorAll(".qs-transfer-conflict-item")).toHaveLength(
+      2,
+    );
+
+    dialog
+      .querySelector<HTMLButtonElement>(".qs-transfer-confirm")!
+      .click();
+    await flush(20);
+
+    expect(api.sftpUpload).toHaveBeenCalledTimes(1);
+    expect(api.sftpDiscardPlan).not.toHaveBeenCalled();
+  });
+
+  it("discards the plan and uploads nothing when the conflict summary is cancelled", async () => {
+    const api = transferApi({
+      sftpPreflightUpload: vi.fn(async () =>
+        planSummary({ conflicts: ["a.txt"] }),
+      ),
+    });
+    const store = new TransferStore(api);
+    const panel = new SftpPanel({
+      api: browseApi(),
+      transfer: store,
+      picker: { pickFiles: async () => ["C:/tmp/a.txt"], pickFolder: async () => null },
+    });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-upload-file")!
+      .click();
+    await flush(20);
+
+    document
+      .querySelector<HTMLButtonElement>(".qs-dialog-foot .qs-btn-secondary")!
+      .click();
+    await flush(20);
+
+    expect(api.sftpDiscardPlan).toHaveBeenCalledWith("plan-1");
+    expect(api.sftpUpload).not.toHaveBeenCalled();
+  });
+
+  it("resolves drag-drop coordinates against directory rows, file rows and blank space", async () => {
+    const api = transferApi();
+    const store = new TransferStore(api);
+    const panel = new SftpPanel({
+      api: browseApi(),
+      transfer: store,
+      picker: { pickFiles: async () => null, pickFolder: async () => null },
+    });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    const list = panel.element.querySelector<HTMLElement>(".qs-sftp-list")!;
+    const dirRow = panel.element.querySelector<HTMLElement>(
+      '.qs-sftp-row[data-path="/home/qs/docs"]',
+    )!;
+    const fileRow = panel.element.querySelector<HTMLElement>(
+      '.qs-sftp-row[data-path="/home/qs/README.md"]',
+    )!;
+    const terminal = document.createElement("div");
+    document.body.append(terminal);
+
+    let hit: Element | null = null;
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: () => hit,
+    });
+    const at = (element: Element | null): void => {
+      hit = element;
+    };
+
+    at(dirRow);
+    await panel.dropAt(["C:/tmp/project"], 20, 40);
+    expect(api.sftpPreflightUpload).toHaveBeenLastCalledWith(
+      "term-1",
+      "/home/qs/docs",
+      ["C:/tmp/project"],
+    );
+
+    at(fileRow);
+    await panel.dropAt(["C:/tmp/a.txt"], 20, 60);
+    expect(api.sftpPreflightUpload).toHaveBeenLastCalledWith(
+      "term-1",
+      "/home/qs",
+      ["C:/tmp/a.txt"],
+    );
+
+    at(list);
+    await panel.dropAt(["C:/tmp/b.txt"], 20, 500);
+    expect(api.sftpPreflightUpload).toHaveBeenLastCalledWith(
+      "term-1",
+      "/home/qs",
+      ["C:/tmp/b.txt"],
+    );
+
+    const calls = api.sftpPreflightUpload.mock.calls.length;
+    at(terminal);
+    await panel.dropAt(["C:/tmp/nope.txt"], 400, 400);
+    expect(api.sftpPreflightUpload).toHaveBeenCalledTimes(calls);
+  });
+});

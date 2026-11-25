@@ -35,6 +35,10 @@ export interface SftpPanelLike {
   close(terminalId?: string | null): void;
   setCollapsed?(collapsed: boolean): void;
   focusFilter?(): void;
+  /** Native drag-drop target resolution (logical/CSS coordinates). */
+  dropAt?(paths: string[], x: number, y: number): void | Promise<void>;
+  dragOverAt?(x: number, y: number): void;
+  clearDropHighlight?(): void;
   dispose?(): void;
 }
 
@@ -175,6 +179,11 @@ export class WorkspaceView {
    */
   paneFor(tabId: string): HTMLElement | null {
     return this.terminalSlots.get(tabId) ?? null;
+  }
+
+  /** The mounted SFTP panel for a tab (used by the native drag-drop router). */
+  sftpPanelFor(tabId: string): SftpPanelLike | null {
+    return this.sftpPanels.get(tabId) ?? null;
   }
 
   /** Current SFTP column width as a percentage of the pane. */

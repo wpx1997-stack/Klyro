@@ -21,6 +21,8 @@ import type {
   TerminalEvent,
   TestConnectionRequest,
   TestConnectionResult,
+  TransferEvent,
+  TransferPlanSummary,
 } from "./types";
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -52,6 +54,32 @@ export interface SftpApi {
   ): Promise<void>;
   sftpReadText(terminalId: string, path: string): Promise<SftpTextFile>;
   sftpWriteText(request: SftpWriteTextRequest): Promise<void>;
+  /** Scans local paths and stores an upload plan; only the summary crosses IPC. */
+  sftpPreflightUpload(
+    terminalId: string,
+    targetDir: string,
+    localPaths: string[],
+  ): Promise<TransferPlanSummary>;
+  /** Starts an upload plan immediately and streams events through the channel. */
+  sftpUpload(
+    planId: string,
+    onEvent: (event: TransferEvent) => void,
+  ): Promise<string>;
+  /** Scans a remote path and stores a download plan. */
+  sftpPreflightDownload(
+    terminalId: string,
+    remotePath: string,
+    localDir: string,
+  ): Promise<TransferPlanSummary>;
+  /** Starts a download plan immediately and streams events through the channel. */
+  sftpDownload(
+    planId: string,
+    onEvent: (event: TransferEvent) => void,
+  ): Promise<string>;
+  /** Cancels one queued/running transfer; unknown ids are ignored. */
+  sftpCancelTransfer(taskId: string): Promise<void>;
+  /** Releases an unused preflight plan; idempotent. */
+  sftpDiscardPlan(planId: string): Promise<void>;
   /** Releases the browsing session; idempotent for unknown terminal ids. */
   sftpClose(terminalId: string): Promise<void>;
 }
@@ -140,6 +168,32 @@ export const api: AppApi & SftpApi = {
     call<SftpTextFile>("sftp_read_text", { terminalId, path }),
   sftpWriteText: (request) =>
     call<void>("sftp_write_text", { request }),
+  sftpPreflightUpload: (terminalId, targetDir, localPaths) =>
+    call<TransferPlanSummary>("sftp_preflight_upload", {
+      terminalId,
+      targetDir,
+      localPaths,
+    }),
+  sftpUpload: (planId, onEvent) => {
+    const eventChannel = new Channel<TransferEvent>();
+    eventChannel.onmessage = onEvent;
+    return call<string>("sftp_upload", { planId, onEvent: eventChannel });
+  },
+  sftpPreflightDownload: (terminalId, remotePath, localDir) =>
+    call<TransferPlanSummary>("sftp_preflight_download", {
+      terminalId,
+      remotePath,
+      localDir,
+    }),
+  sftpDownload: (planId, onEvent) => {
+    const eventChannel = new Channel<TransferEvent>();
+    eventChannel.onmessage = onEvent;
+    return call<string>("sftp_download", { planId, onEvent: eventChannel });
+  },
+  sftpCancelTransfer: (taskId) =>
+    call<void>("sftp_cancel_transfer", { taskId }),
+  sftpDiscardPlan: (planId) =>
+    call<void>("sftp_discard_plan", { planId }),
   sftpClose: (terminalId) =>
     call<void>("sftp_close", { terminalId }),
 };

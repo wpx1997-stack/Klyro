@@ -1,3 +1,4 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { renderBootError, renderShell } from "./app";
 import { api } from "./ipc/commands";
@@ -12,6 +13,7 @@ import {
 import { installWindowCloseGuard } from "./lib/window-close";
 import { syncWindowTheme } from "./lib/window-theme";
 import { SftpPanel } from "./sftp/panel";
+import { TransferStore } from "./sftp/transfer-store";
 import { AppStore } from "./store/app-store";
 import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
 import { TerminalController } from "./terminal/terminal-session";
@@ -81,10 +83,75 @@ async function boot(): Promise<void> {
       createSftpPanel: (tabId) =>
         new SftpPanel({
           api,
+          transfer: new TransferStore(api),
+          picker: {
+            pickFiles: async () => {
+              const { open } = await import("@tauri-apps/plugin-dialog");
+              const selected = await open({
+                title: "选择要上传的文件",
+                multiple: true,
+              });
+              if (Array.isArray(selected)) {
+                return selected;
+              }
+              return selected ? [selected] : [];
+            },
+            pickFolder: async () => {
+              const { open } = await import("@tauri-apps/plugin-dialog");
+              const selected = await open({
+                title: "选择要上传的文件夹",
+                directory: true,
+                multiple: false,
+                recursive: true,
+              });
+              return selected ? [selected] : [];
+            },
+          },
           onCollapseChange: (collapsed) =>
             workspaceView.setSftpCollapsed(tabId, collapsed),
         }),
     });
+
+    // Native file drops are resolved against the active tab's file tree only.
+    // Tauri positions are physical webview pixels; convert to CSS pixels before
+    // `elementFromPoint`.
+    let unlistenDragDrop: (() => void) | null = null;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        const tabId = workspaceStore.snapshot().activeTabId;
+        const panel = workspaceView.sftpPanelFor(tabId);
+        if (!panel) {
+          return;
+        }
+        if (payload.type === "leave") {
+          panel.clearDropHighlight?.();
+          return;
+        }
+        const logical = payload.position.toLogical(
+          window.devicePixelRatio || 1,
+        );
+        if (payload.type === "over" || payload.type === "enter") {
+          panel.dragOverAt?.(logical.x, logical.y);
+          return;
+        }
+        panel.clearDropHighlight?.();
+        void panel.dropAt?.(payload.paths, logical.x, logical.y);
+      })
+      .then((unlisten) => {
+        unlistenDragDrop = unlisten;
+        window.addEventListener(
+          "beforeunload",
+          () => {
+            unlistenDragDrop?.();
+            unlistenDragDrop = null;
+          },
+          { once: true },
+        );
+      })
+      .catch((error) => {
+        showToast("warning", "拖放上传未启用", toIpcError(error).message);
+      });
 
     controller = new TerminalController({
       api,

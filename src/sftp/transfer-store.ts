@@ -40,6 +40,7 @@ export interface TransferApi {
     onEvent: (event: TransferEvent) => void,
   ): Promise<string>;
   sftpCancelTransfer(taskId: string): Promise<void>;
+  sftpCancelFile(taskId: string, fileId: string): Promise<void>;
   sftpDiscardPlan(planId: string): Promise<void>;
 }
 
@@ -187,6 +188,8 @@ function emptyFile(
 export class TransferStore {
   private state: TransferStoreState = INITIAL;
   private readonly listeners = new Set<() => void>();
+  /** Invalidates channel callbacks from a previous terminal binding. */
+  private epoch = 0;
 
   constructor(private readonly api: TransferApi) {}
 
@@ -250,8 +253,9 @@ export class TransferStore {
     });
   }
 
-  /** Clears every task; used when the tab/session closes. */
+  /** Clears every task; used when the tab/session closes or rebinds. */
   reset(): void {
+    this.epoch += 1;
     this.state = INITIAL;
     this.emit();
   }
@@ -267,13 +271,17 @@ export class TransferStore {
     localPaths: string[],
     options: TransferStartOptions = {},
   ): Promise<string | null> {
+    const epoch = this.epoch;
     const summary = await this.api.sftpPreflightUpload(
       terminalId,
       targetDir,
       localPaths,
     );
-    return this.startPlan(summary, options, (planId, onEvent) =>
-      this.api.sftpUpload(planId, onEvent),
+    return this.startPlan(
+      summary,
+      options,
+      (planId, onEvent) => this.api.sftpUpload(planId, onEvent),
+      epoch,
     );
   }
 
@@ -284,24 +292,53 @@ export class TransferStore {
     localDir: string,
     options: TransferStartOptions = {},
   ): Promise<string | null> {
+    const epoch = this.epoch;
     const summary = await this.api.sftpPreflightDownload(
       terminalId,
       remotePath,
       localDir,
     );
-    return this.startPlan(summary, options, (planId, onEvent) =>
-      this.api.sftpDownload(planId, onEvent),
+    return this.startPlan(
+      summary,
+      options,
+      (planId, onEvent) => this.api.sftpDownload(planId, onEvent),
+      epoch,
     );
   }
 
   /**
-   * Cancels one task (optionally triggered from a specific file row). The
-   * backend exposes task-level cancellation, so a file cancel cancels the
-   * task that owns it; the row stays visible until `taskCancelled` arrives.
+   * Cancels a file when `fileId` is given, otherwise the whole task.
+   *
+   * A file cancel never touches the task-level cancel endpoint: the backend
+   * stops only that file, emits `fileCancelled`, and continues the plan. The
+   * row stays in “取消中…” until that event arrives.
    */
   async cancel(taskId: string, fileId?: string): Promise<void> {
     const task = this.findTask(taskId);
     if (!task || isTerminal(task.status)) {
+      return;
+    }
+
+    if (fileId) {
+      this.updateTask(taskId, (current) => ({
+        ...current,
+        files: current.files.map((file) =>
+          file.fileId === fileId ? { ...file, cancelRequested: true } : file,
+        ),
+      }));
+      try {
+        await this.api.sftpCancelFile(taskId, fileId);
+      } catch (error) {
+        this.updateTask(taskId, (current) => ({
+          ...current,
+          files: current.files.map((file) =>
+            file.fileId === fileId
+              ? { ...file, cancelRequested: false }
+              : file,
+          ),
+        }));
+        throw toIpcError(error);
+      }
       return;
     }
 
@@ -322,9 +359,9 @@ export class TransferStore {
         ...current,
         cancelRequested: true,
         files: current.files.map((file) =>
-          fileId && file.fileId === fileId
-            ? { ...file, cancelRequested: true }
-            : file,
+          file.status === "done" || file.status === "skipped"
+            ? file
+            : { ...file, cancelRequested: true },
         ),
       };
     });
@@ -495,6 +532,30 @@ export class TransferStore {
         break;
       }
 
+      case "fileCancelled": {
+        const { taskId, fileId, name } = event.payload;
+        this.ensureTask(taskId);
+        this.updateTask(taskId, (task) => {
+          const exists = task.files.some((file) => file.fileId === fileId);
+          const cancelled = (file: TransferFile): TransferFile => ({
+            ...file,
+            name: file.name || name,
+            status: "cancelled",
+            cancelRequested: false,
+            bytesPerSecond: 0,
+          });
+          return {
+            ...task,
+            files: exists
+              ? task.files.map((file) =>
+                  file.fileId === fileId ? cancelled(file) : file,
+                )
+              : [...task.files, cancelled(emptyFile(fileId, { name }))],
+          };
+        });
+        break;
+      }
+
       case "taskDone": {
         const { taskId, files, skipped, failed } = event.payload;
         this.updateTask(taskId, (task) => ({
@@ -509,7 +570,9 @@ export class TransferStore {
           result: { files, skipped, failed },
         }));
         this.refreshDerived();
-        this.patch({ visible: failed > 0 || this.hasActive() });
+        // Successful work may not hide an older failed/cancelled task, nor a
+        // task with skipped/cancelled files the user still needs to see.
+        this.patch({ visible: this.shouldBeVisible() });
         break;
       }
 
@@ -558,7 +621,14 @@ export class TransferStore {
       planId: string,
       onEvent: (event: TransferEvent) => void,
     ) => Promise<string>,
+    epoch: number,
   ): Promise<string | null> {
+    // A tab close/rebind between preflight and start invalidates this plan.
+    if (epoch !== this.epoch) {
+      await this.discard(summary.planId);
+      return null;
+    }
+
     let proceed = true;
     if (options.confirm) {
       try {
@@ -572,13 +642,26 @@ export class TransferStore {
       await this.discard(summary.planId);
       return null;
     }
+    if (epoch !== this.epoch) {
+      await this.discard(summary.planId);
+      return null;
+    }
 
     let taskId: string;
     try {
-      taskId = await start(summary.planId, (event) => this.applyEvent(event));
+      taskId = await start(summary.planId, (event) => {
+        // Late channel events from a previous terminal binding must never
+        // recreate a row after close/rebind/reset.
+        if (epoch === this.epoch) {
+          this.applyEvent(event);
+        }
+      });
     } catch (error) {
       await this.discard(summary.planId);
       throw toIpcError(error);
+    }
+    if (epoch !== this.epoch) {
+      return null;
     }
 
     // The backend emits `taskQueued` before returning, but a fake/slow channel
@@ -647,6 +730,35 @@ export class TransferStore {
 
   private hasActive(): boolean {
     return this.state.tasks.some(isActive);
+  }
+
+  /**
+   * True when a finished task has history the user has not dismissed yet:
+   * a task-level failure/cancel, a failed/cancelled/skipped file, or a result
+   * that reports skipped/failed work.
+   */
+  private hasRetainedIssues(): boolean {
+    return this.state.tasks.some((task) => {
+      if (task.status === "failed" || task.status === "cancelled") {
+        return true;
+      }
+      if (
+        task.result &&
+        (task.result.failed > 0 || task.result.skipped > 0)
+      ) {
+        return true;
+      }
+      return task.files.some(
+        (file) =>
+          file.status === "failed" ||
+          file.status === "cancelled" ||
+          file.status === "skipped",
+      );
+    });
+  }
+
+  private shouldBeVisible(): boolean {
+    return this.hasActive() || this.hasRetainedIssues();
   }
 
   private refreshDerived(): void {

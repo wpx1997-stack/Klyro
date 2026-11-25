@@ -560,14 +560,17 @@
     text-align: right;
     white-space: nowrap;
   }
-  .qs-transfer-file-status,
-  .qs-transfer-file-state {
+  .qs-transfer-file-status {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--qs-color-text-faint);
     font-size: var(--qs-fs-xs);
+  }
+  .qs-transfer-file-action {
+    width: 18px;
+    height: 18px;
   }
   .qs-transfer-file.is-failed {
     background: var(--qs-color-danger-soft);
@@ -585,6 +588,13 @@
   }
   .qs-transfer-file-cancel:disabled {
     opacity: 0.4;
+  }
+
+  .qs-transfer-file-progress.is-empty {
+    display: block;
+    height: 4px;
+    border-radius: 2px;
+    background: transparent;
   }
 
   /* Native <progress> uses the semantic accent; track stays subtle. */

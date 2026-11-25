@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { resolveDropTarget } from "./drop-target";
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
 
 function treeWithRows(): {
   tree: HTMLElement;

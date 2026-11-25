@@ -78,6 +78,8 @@ export interface SftpApi {
   ): Promise<string>;
   /** Cancels one queued/running transfer; unknown ids are ignored. */
   sftpCancelTransfer(taskId: string): Promise<void>;
+  /** Cancels one file of a task; the rest of the task continues. */
+  sftpCancelFile(taskId: string, fileId: string): Promise<void>;
   /** Releases an unused preflight plan; idempotent. */
   sftpDiscardPlan(planId: string): Promise<void>;
   /** Releases the browsing session; idempotent for unknown terminal ids. */
@@ -192,6 +194,8 @@ export const api: AppApi & SftpApi = {
   },
   sftpCancelTransfer: (taskId) =>
     call<void>("sftp_cancel_transfer", { taskId }),
+  sftpCancelFile: (taskId, fileId) =>
+    call<void>("sftp_cancel_file", { taskId, fileId }),
   sftpDiscardPlan: (planId) =>
     call<void>("sftp_discard_plan", { planId }),
   sftpClose: (terminalId) =>

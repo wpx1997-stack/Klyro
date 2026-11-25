@@ -426,6 +426,19 @@ describe("workspace sftp layout", () => {
     expect(pane.contains(slot)).toBe(true);
   });
 
+  it("exposes the mounted SFTP panel for the active-tab drag router", () => {
+    const { view, workspaceStore, panels } = mountWithSftp(
+      {},
+      [session({ id: "s1" }), session({ id: "s2" })],
+    );
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    workspaceStore.addTab(tab({ id: "t2", sessionId: "s2" }));
+
+    expect(view.sftpPanelFor("t1")).toBe(panels[0]);
+    expect(view.sftpPanelFor("t2")).toBe(panels[1]);
+    expect(view.sftpPanelFor("missing")).toBeNull();
+  });
+
   it("clamps resizer widths to 18%-40% and applies them to the panel", () => {
     const { view, workspaceStore } = mountWithSftp();
     workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));

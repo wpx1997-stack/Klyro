@@ -295,6 +295,14 @@ export type TransferEvent =
       };
     }
   | {
+      type: "fileCancelled";
+      payload: {
+        taskId: string;
+        fileId: string;
+        name: string;
+      };
+    }
+  | {
       type: "taskDone";
       payload: {
         taskId: string;

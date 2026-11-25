@@ -160,6 +160,8 @@ export class SftpPanel {
   /** Avoids rebuilding rows when only the selection changed. */
   private renderedRowKey = "";
   private dropRow: HTMLElement | null = null;
+  /** Prevents a double-click from opening two native dialogs/plans. */
+  private picking = false;
 
   constructor(options: SftpPanelOptions) {
     this.options = options;
@@ -465,7 +467,11 @@ export class SftpPanel {
   async uploadPaths(targetDir: string, paths: string[]): Promise<void> {
     const transfer = this.transfer;
     const terminalId = this.terminalIdValue;
-    if (!transfer || !terminalId || paths.length === 0) {
+    if (!transfer || paths.length === 0) {
+      return;
+    }
+    if (!terminalId || !this.store.snapshot().path) {
+      this.notifyUnavailable();
       return;
     }
     try {
@@ -489,8 +495,12 @@ export class SftpPanel {
   /** Native drag-drop entry: coordinates are logical/CSS pixels. */
   async dropAt(paths: string[], x: number, y: number): Promise<void> {
     this.clearDropHighlight();
+    if (paths.length === 0) {
+      return;
+    }
     const currentPath = this.store.snapshot().path;
-    if (!this.terminalIdValue || !currentPath || paths.length === 0) {
+    if (!this.terminalIdValue || !currentPath) {
+      this.notifyUnavailable();
       return;
     }
     const target = this.elementAt(x, y);
@@ -547,11 +557,19 @@ export class SftpPanel {
   // -------------------------------------------------------------------------
 
   private async pickAndUpload(kind: "files" | "folder"): Promise<void> {
-    const picker = this.options.picker;
-    const targetDir = this.store.snapshot().path;
-    if (!picker || !targetDir) {
+    if (this.picking) {
       return;
     }
+    const picker = this.options.picker;
+    const targetDir = this.store.snapshot().path;
+    if (!picker) {
+      return;
+    }
+    if (!this.terminalIdValue || !targetDir) {
+      this.notifyUnavailable();
+      return;
+    }
+    this.picking = true;
     try {
       const paths =
         kind === "files" ? await picker.pickFiles() : await picker.pickFolder();
@@ -560,7 +578,13 @@ export class SftpPanel {
       }
     } catch (error) {
       this.reportTransferError(toIpcError(error).message);
+    } finally {
+      this.picking = false;
     }
+  }
+
+  private notifyUnavailable(): void {
+    showToast("warning", "无法上传", "请先连接会话");
   }
 
   /** The element used for blank-space hit testing (list or its empty state). */

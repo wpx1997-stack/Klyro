@@ -74,6 +74,7 @@ function transferApi(overrides: Partial<TransferApi> = {}) {
     ),
     sftpDownload: vi.fn(async () => "task-d"),
     sftpCancelTransfer: vi.fn(async () => undefined),
+    sftpCancelFile: vi.fn(async () => undefined),
     sftpDiscardPlan: vi.fn(async () => undefined),
     ...overrides,
   };
@@ -81,6 +82,7 @@ function transferApi(overrides: Partial<TransferApi> = {}) {
     sftpPreflightUpload: ReturnType<typeof vi.fn>;
     sftpUpload: ReturnType<typeof vi.fn>;
     sftpCancelTransfer: ReturnType<typeof vi.fn>;
+    sftpCancelFile: ReturnType<typeof vi.fn>;
     sftpDiscardPlan: ReturnType<typeof vi.fn>;
   };
 }
@@ -103,9 +105,19 @@ function fileStarted(size = 2000): TransferEvent {
   };
 }
 
+const originalElementFromPoint = Object.getOwnPropertyDescriptor(
+  document,
+  "elementFromPoint",
+);
+
 afterEach(() => {
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  if (originalElementFromPoint) {
+    Object.defineProperty(document, "elementFromPoint", originalElementFromPoint);
+  } else {
+    Reflect.deleteProperty(document, "elementFromPoint");
+  }
 });
 
 describe("TransferPanel", () => {
@@ -140,6 +152,46 @@ describe("TransferPanel", () => {
     expect(row.querySelector("progress")?.value).toBe(50);
   });
 
+  it("renders skipped/cancelled rows once without pretending they were zero-byte transfers", () => {
+    const store = new TransferStore(transferApi());
+    const panel = new TransferPanel({ store });
+    document.body.append(panel.element);
+
+    store.applyEvent(queued);
+    store.applyEvent(startEvent());
+    store.applyEvent({
+      type: "fileSkipped",
+      payload: {
+        taskId: "task-1",
+        fileId: "skip-1",
+        name: "conflict.txt",
+        reason: "目标已存在",
+      },
+    });
+    store.applyEvent({
+      type: "fileCancelled",
+      payload: { taskId: "task-1", fileId: "cancel-1", name: "queued.txt" },
+    });
+
+    const rows = panel.element.querySelectorAll<HTMLElement>(".qs-transfer-file");
+    const skipped = rows[0];
+    expect(skipped.classList.contains("is-skipped")).toBe(true);
+    expect(skipped.textContent).toContain("conflict.txt");
+    expect(skipped.querySelectorAll(".qs-transfer-file-status")).toHaveLength(1);
+    expect(skipped.querySelector(".qs-transfer-file-state")).toBeNull();
+    expect(skipped.textContent).not.toContain("0 B / 0 B");
+    expect(skipped.textContent).not.toContain("0%");
+    expect(
+      skipped.textContent?.match(/目标已存在/g)?.length ?? 0,
+    ).toBe(1);
+
+    const cancelled = rows[1];
+    expect(cancelled.classList.contains("is-cancelled")).toBe(true);
+    expect(cancelled.textContent).toContain("queued.txt");
+    expect(cancelled.querySelectorAll(".qs-transfer-file-status")).toHaveLength(1);
+    expect(cancelled.textContent).not.toContain("0 B / 0 B");
+  });
+
   it("cancels a single file, one task and every active task", () => {
     const api = transferApi();
     const store = new TransferStore(api);
@@ -153,9 +205,19 @@ describe("TransferPanel", () => {
     panel.element
       .querySelector<HTMLButtonElement>(".qs-transfer-file-cancel")!
       .click();
-    expect(api.sftpCancelTransfer).toHaveBeenCalledWith("task-1");
+    expect(api.sftpCancelFile).toHaveBeenCalledWith("task-1", "f1");
+    expect(api.sftpCancelTransfer).not.toHaveBeenCalled();
+    expect(panel.element.textContent).toContain("取消中…");
 
-    store.applyEvent({ type: "taskCancelled", payload: { taskId: "task-1" } });
+    store.applyEvent({
+      type: "fileCancelled",
+      payload: { taskId: "task-1", fileId: "f1", name: "a.txt" },
+    });
+    expect(store.tasks()[0].status).toBe("running");
+    store.applyEvent({
+      type: "taskDone",
+      payload: { taskId: "task-1", files: 0, skipped: 1, failed: 0 },
+    });
     store.dismissFinished();
     store.applyEvent(queued);
     store.applyEvent(startEvent());
@@ -163,7 +225,8 @@ describe("TransferPanel", () => {
     panel.element
       .querySelector<HTMLButtonElement>(".qs-transfer-task-cancel")!
       .click();
-    expect(api.sftpCancelTransfer).toHaveBeenCalledTimes(2);
+    expect(api.sftpCancelTransfer).toHaveBeenCalledWith("task-1");
+    expect(api.sftpCancelTransfer).toHaveBeenCalledTimes(1);
 
     store.applyEvent({ type: "taskCancelled", payload: { taskId: "task-1" } });
     store.dismissFinished();
@@ -226,7 +289,7 @@ describe("TransferPanel", () => {
     store.applyEvent({ type: "fileDone", payload: { taskId: "task-1", fileId: "f1" } });
     store.applyEvent({
       type: "taskDone",
-      payload: { taskId: "task-1", files: 0, skipped: 1, failed: 0 },
+      payload: { taskId: "task-1", files: 1, skipped: 0, failed: 0 },
     });
     expect(transfers.hidden).toBe(true);
     expect(badge.hidden).toBe(true);
@@ -440,5 +503,98 @@ describe("SftpPanel upload entry points", () => {
     at(terminal);
     await panel.dropAt(["C:/tmp/nope.txt"], 400, 400);
     expect(api.sftpPreflightUpload).toHaveBeenCalledTimes(calls);
+  });
+
+  it("highlights the dragged-over row or blank tree and clears it", async () => {
+    const api = transferApi();
+    const store = new TransferStore(api);
+    const panel = new SftpPanel({
+      api: browseApi(),
+      transfer: store,
+      picker: { pickFiles: async () => null, pickFolder: async () => null },
+    });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    const list = panel.element.querySelector<HTMLElement>(".qs-sftp-list")!;
+    const dirRow = panel.element.querySelector<HTMLElement>(
+      '.qs-sftp-row[data-path="/home/qs/docs"]',
+    )!;
+    let hit: Element | null = dirRow;
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: () => hit,
+    });
+
+    panel.dragOverAt(10, 20);
+    expect(dirRow.classList.contains("is-drop-target")).toBe(true);
+
+    hit = list;
+    panel.dragOverAt(10, 500);
+    expect(list.classList.contains("is-drop-target")).toBe(true);
+    expect(dirRow.classList.contains("is-drop-target")).toBe(false);
+
+    panel.clearDropHighlight();
+    expect(list.classList.contains("is-drop-target")).toBe(false);
+  });
+
+  it("does not open two pickers from a double click", async () => {
+    const api = transferApi();
+    const store = new TransferStore(api);
+    let resolvePick!: (paths: string[]) => void;
+    const pickFiles = vi.fn(
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolvePick = resolve;
+        }),
+    );
+    const panel = new SftpPanel({
+      api: browseApi(),
+      transfer: store,
+      picker: { pickFiles, pickFolder: async () => null },
+    });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    const button = panel.element.querySelector<HTMLButtonElement>(
+      ".qs-sftp-upload-file",
+    )!;
+    button.click();
+    button.click();
+    await flush();
+    expect(pickFiles).toHaveBeenCalledTimes(1);
+
+    resolvePick([]);
+    await flush();
+    button.click();
+    await flush();
+    expect(pickFiles).toHaveBeenCalledTimes(2);
+  });
+
+  it("warns instead of uploading when no connection is bound", async () => {
+    const api = transferApi();
+    const store = new TransferStore(api);
+    const pickFiles = vi.fn(async () => ["C:/tmp/a.txt"]);
+    const panel = new SftpPanel({
+      api: browseApi(),
+      transfer: store,
+      picker: { pickFiles, pickFolder: async () => null },
+    });
+    document.body.append(panel.element);
+    const toastRoot = document.createElement("div");
+    toastRoot.id = "toast-root";
+    document.body.append(toastRoot);
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-upload-file")!
+      .click();
+    await flush();
+    expect(pickFiles).not.toHaveBeenCalled();
+    expect(toastRoot.textContent).toContain("请先连接会话");
+
+    toastRoot.replaceChildren();
+    await panel.dropAt(["C:/tmp/dropped.txt"], 10, 10);
+    expect(api.sftpPreflightUpload).not.toHaveBeenCalled();
+    expect(toastRoot.textContent).toContain("请先连接会话");
   });
 });

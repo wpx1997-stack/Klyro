@@ -85,6 +85,8 @@ export interface SftpTabLifecycle {
   unbindTabSftp(tabId: string, terminalId: string | null): void;
   /** Best-effort OSC 7 cwd notification for the active terminal output. */
   followTabCwd?(tabId: string, cwd: string): void;
+  /** Marks/clears the tree's network-disconnect state. */
+  setTabSftpConnected?(tabId: string, connected: boolean): void;
 }
 
 type TimerId = number;
@@ -839,7 +841,11 @@ export class TerminalController {
     }
     const parsed = parseOsc7(new Uint8Array(data), bridge.oscCarry);
     bridge.oscCarry = parsed.carry;
-    for (const cwd of parsed.paths) {
+    // A chunk can contain several prompts (for example a batch script); only
+    // the last cwd is current, and starting multiple follows would drop all
+    // but the first because the store serializes them.
+    const cwd = parsed.paths[parsed.paths.length - 1];
+    if (cwd) {
       lifecycle.followTabCwd(tabId, cwd);
     }
   }
@@ -918,6 +924,9 @@ export class TerminalController {
       exitStatus: payload.exitStatus,
       reason: payload.reason,
     });
+    if (payload.cause === "network" || payload.cause === "unknown") {
+      this.sftp?.setTabSftpConnected?.(bridge.tabId, false);
+    }
     this.scheduleAutoReconnect(bridge.tabId, payload.cause);
   }
 
@@ -1037,6 +1046,7 @@ export class TerminalController {
       exitStatus: null,
       reason: message,
     });
+    this.sftp?.setTabSftpConnected?.(bridge.tabId, false);
     if (!bridge.ioErrorNotified) {
       bridge.ioErrorNotified = true;
       this.notify("error", "终端连接已断开", message);

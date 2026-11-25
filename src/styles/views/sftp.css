@@ -142,6 +142,24 @@
     display: none;
   }
 
+  /* ---- Network disconnect marker ---- */
+  .qs-sftp-disconnected {
+    flex: none;
+    padding: 4px var(--qs-space-2);
+    background: var(--qs-color-danger-soft);
+    border-bottom: 1px solid var(--qs-color-danger);
+    color: var(--qs-color-text);
+    font-size: var(--qs-fs-xs);
+    line-height: 1.4;
+  }
+  .qs-sftp-disconnected[hidden] {
+    display: none;
+  }
+  .qs-sftp.is-disconnected .qs-sftp-list,
+  .qs-sftp.is-disconnected .qs-sftp-state {
+    opacity: 0.7;
+  }
+
   /* ---- Listing ---- */
   .qs-sftp-list {
     flex: 1;

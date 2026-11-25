@@ -263,8 +263,20 @@ pub async fn execute_plan(
             overwrite,
             ..
         } => {
-            create_local_dirs(local_dirs.clone()).await?;
-            run_download_files(client, plan, task_id, cancel, files, events, *overwrite).await
+            let blocked_dirs = create_local_dirs(local_dirs.clone()).await?;
+            run_download_files(
+                client,
+                plan,
+                task_id,
+                cancel,
+                files,
+                events,
+                DownloadTargets {
+                    overwrite: *overwrite,
+                    blocked_dirs: &blocked_dirs,
+                },
+            )
+            .await
         }
     }
 }
@@ -388,6 +400,11 @@ async fn run_upload_files(
     })
 }
 
+struct DownloadTargets<'a> {
+    overwrite: bool,
+    blocked_dirs: &'a [std::path::PathBuf],
+}
+
 async fn run_download_files(
     client: &SftpClient,
     plan: &TransferPlan,
@@ -395,7 +412,7 @@ async fn run_download_files(
     cancel: &TransferCancel,
     files: &Arc<Mutex<FileCancellation>>,
     events: &EventSink,
-    overwrite: bool,
+    targets: DownloadTargets<'_>,
 ) -> Result<TaskOutcome, CommandError> {
     let mut completed = 0u64;
     let mut skipped = 0u64;
@@ -406,13 +423,31 @@ async fn run_download_files(
             return Ok(TaskOutcome::Cancelled);
         }
 
+        if targets
+            .blocked_dirs
+            .iter()
+            .any(|blocked| file.local_path.starts_with(blocked))
+        {
+            skipped += 1;
+            emit(
+                events,
+                TransferEvent::FileSkipped {
+                    task_id: task_id.to_owned(),
+                    file_id: file.file_id.clone(),
+                    name: file.name.clone(),
+                    reason: "本地目录位置已被文件占用".into(),
+                },
+            );
+            continue;
+        }
+
         if file_cancel_requested(files, &file.file_id) {
             skipped += 1;
             emit_file_cancelled(task_id, file, events);
             continue;
         }
 
-        if !overwrite && local_path_exists(file.local_path.clone()).await? {
+        if !targets.overwrite && local_path_exists(file.local_path.clone()).await? {
             skipped += 1;
             emit(
                 events,
@@ -441,7 +476,13 @@ async fn run_download_files(
         file_started(task_id, file, TransferDirection::Download, events);
         let progress = progress_callback(task_id, &file.file_id, events);
         let result = client
-            .download_file(&file.remote_path, &file.local_path, &combined, progress)
+            .download_file(
+                &file.remote_path,
+                &file.local_path,
+                &combined,
+                progress,
+                targets.overwrite,
+            )
             .await;
         clear_file(files, &file.file_id);
 
@@ -489,16 +530,32 @@ async fn run_download_files(
     })
 }
 
-async fn create_local_dirs(dirs: Vec<std::path::PathBuf>) -> Result<(), CommandError> {
+/// Creates the local directory tree for a download.
+///
+/// Returns paths that are blocked by an existing non-directory entry (or a
+/// create failure). Files under those paths are skipped individually instead
+/// of letting one local collision abort the whole task.
+async fn create_local_dirs(
+    dirs: Vec<std::path::PathBuf>,
+) -> Result<Vec<std::path::PathBuf>, CommandError> {
     tokio::task::spawn_blocking(move || {
+        let mut blocked = Vec::new();
         for dir in dirs {
-            std::fs::create_dir_all(&dir)?;
+            if dir.exists() {
+                if dir.is_dir() {
+                    continue;
+                }
+                blocked.push(dir);
+                continue;
+            }
+            if std::fs::create_dir_all(&dir).is_err() {
+                blocked.push(dir);
+            }
         }
-        Ok::<_, std::io::Error>(())
+        blocked
     })
     .await
-    .map_err(|error| CommandError::internal(format!("本地目录创建失败：{error}")))?
-    .map_err(|error| CommandError::new("io", format!("无法创建本地目录：{error}")))
+    .map_err(|error| CommandError::internal(format!("本地目录创建失败：{error}")))
 }
 
 async fn local_path_exists(path: std::path::PathBuf) -> Result<bool, CommandError> {

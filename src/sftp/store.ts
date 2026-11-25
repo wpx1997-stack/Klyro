@@ -26,6 +26,8 @@ export interface SftpState {
   filter: string;
   /** Whether OSC 7 cwd changes should navigate this panel. */
   follow: boolean;
+  /** The SSH connection dropped; keep the path/entries but mark them stale. */
+  disconnected: boolean;
 }
 
 function initialState(terminalId: string | null = null): SftpState {
@@ -39,6 +41,7 @@ function initialState(terminalId: string | null = null): SftpState {
     selection: null,
     filter: "",
     follow: true,
+    disconnected: false,
   };
 }
 
@@ -167,6 +170,14 @@ export class SftpStore {
       return;
     }
     this.patch({ follow });
+  }
+
+  /** Marks the browsing connection as lost without clearing the tree. */
+  setDisconnected(disconnected: boolean): void {
+    if (this.state.disconnected === disconnected) {
+      return;
+    }
+    this.patch({ disconnected });
   }
 
   /** Clears browsing state, optionally binding a new terminal id. */

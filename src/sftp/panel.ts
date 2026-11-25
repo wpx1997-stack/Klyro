@@ -175,6 +175,7 @@ export class SftpPanel {
   private readonly warning: HTMLElement;
   private readonly list: HTMLElement;
   private readonly state: HTMLElement;
+  private readonly disconnectBanner: HTMLElement;
   private readonly upButton: HTMLButtonElement;
   private readonly followButton: HTMLButtonElement;
   private readonly collapseButton: HTMLButtonElement;
@@ -333,6 +334,12 @@ export class SftpPanel {
     this.state = el("div", "qs-sftp-state");
     this.state.hidden = true;
 
+    this.disconnectBanner = el("div", "qs-sftp-disconnected", [
+      "连接已断开，文件树保留但操作需等待重连。",
+    ]);
+    this.disconnectBanner.hidden = true;
+    this.disconnectBanner.setAttribute("role", "status");
+
     this.list.addEventListener("contextmenu", (event) =>
       this.handleContextMenu(event),
     );
@@ -341,6 +348,7 @@ export class SftpPanel {
     );
 
     const bodyChildren: Node[] = [
+      this.disconnectBanner,
       this.breadcrumb,
       filter,
       this.warning,
@@ -414,14 +422,21 @@ export class SftpPanel {
       // the remote home instead of leaving the panel on an error screen.
     }
 
+    const homeToken = this.store.loadToken;
     try {
       const path = await this.api.sftpCanonicalize(terminalId, ".");
-      if (generation !== this.generation) {
+      if (
+        generation !== this.generation ||
+        this.store.loadToken !== homeToken
+      ) {
         return;
       }
       await this.store.load(path);
     } catch (error) {
-      if (generation !== this.generation) {
+      if (
+        generation !== this.generation ||
+        this.store.loadToken !== homeToken
+      ) {
         return;
       }
       this.store.setError(toIpcError(error).message);
@@ -441,6 +456,7 @@ export class SftpPanel {
     const previous = this.terminalIdValue;
     this.terminalIdValue = terminalId;
     this.store.setTerminalId(terminalId);
+    this.store.setDisconnected(false);
     this.transfer?.reset();
 
     if (previous) {
@@ -523,6 +539,11 @@ export class SftpPanel {
    */
   followCwd(cwd: string): void {
     void this.store.navigateFromTerminal(cwd);
+  }
+
+  /** Shows/clears the "连接已断开" marker while keeping the listing. */
+  setDisconnected(disconnected: boolean): void {
+    this.store.setDisconnected(disconnected);
   }
 
   /**
@@ -1041,8 +1062,6 @@ export class SftpPanel {
     );
 
     const selected = this.selectedEntry();
-    this.downloadButton.disabled =
-      selected === null || !this.canDownloadEntry(selected);
 
     if (this.filterInput.value !== state.filter) {
       this.filterInput.value = state.filter;
@@ -1055,6 +1074,13 @@ export class SftpPanel {
       state.hiddenNonUtf8 > 0
         ? `${state.hiddenNonUtf8} 个非 UTF-8 文件名已隐藏`
         : "";
+
+    this.disconnectBanner.hidden = !state.disconnected;
+    this.element.classList.toggle("is-disconnected", state.disconnected);
+    this.downloadButton.disabled =
+      state.disconnected ||
+      selected === null ||
+      !this.canDownloadEntry(selected);
 
     this.renderList(state);
   }

@@ -37,6 +37,8 @@ export interface SftpPanelLike {
   focusFilter?(): void;
   /** Best-effort OSC 7 navigation from terminal output. */
   followCwd?(cwd: string): void;
+  /** Shows/clears the network-disconnect marker without clearing entries. */
+  setDisconnected?(disconnected: boolean): void;
   /** Native drag-drop target resolution (logical/CSS coordinates). */
   dropAt?(paths: string[], x: number, y: number): void | Promise<void>;
   dragOverAt?(x: number, y: number): void;
@@ -230,6 +232,7 @@ export class WorkspaceView {
     if (!panel) {
       return;
     }
+    panel.setDisconnected?.(false);
     const previous = this.boundSftpTerminals.get(tabId) ?? null;
     this.boundSftpTerminals.set(tabId, terminalId);
     if (previous === null) {
@@ -252,6 +255,11 @@ export class WorkspaceView {
   /** Terminal output hook: forwards OSC 7 cwd to the tab's file panel. */
   followTabCwd(tabId: string, cwd: string): void {
     this.sftpPanelFor(tabId)?.followCwd?.(cwd);
+  }
+
+  /** Terminal lifecycle hook: marks the tree stale on network loss. */
+  setTabSftpConnected(tabId: string, connected: boolean): void {
+    this.sftpPanelFor(tabId)?.setDisconnected?.(!connected);
   }
 
   /**

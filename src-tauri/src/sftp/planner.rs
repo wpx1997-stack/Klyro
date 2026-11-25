@@ -102,6 +102,17 @@ pub fn download_conflicts(files: &[PlanFile], existing: &HashSet<PathBuf>) -> Ve
         .collect()
 }
 
+/// Lists planned local directories whose path is currently a non-directory.
+///
+/// These block their whole subtree; preflight reports them with the same
+/// one-time conflict summary so the worker can skip them instead of aborting.
+pub fn blocked_local_dirs(dirs: &[PathBuf]) -> Vec<String> {
+    dirs.iter()
+        .filter(|dir| dir.exists() && !dir.is_dir())
+        .map(|dir| dir.display().to_string())
+        .collect()
+}
+
 /// Whether `path` is `dir` itself or a descendant of it.
 pub(crate) fn remote_path_within(path: &str, dir: &str) -> bool {
     path == dir
@@ -417,10 +428,22 @@ pub async fn plan_download(
             })
             .await
             .map_err(|error| CommandError::internal(format!("本地扫描失败：{error}")))?;
-            let conflicts = download_conflicts(&pending_files, &existing);
+            let mut conflicts = download_conflicts(&pending_files, &existing);
 
             let mut local_dirs: Vec<PathBuf> = dirs.into_iter().collect();
             local_dirs.sort();
+
+            // A local file where the remote tree needs a directory blocks that
+            // whole subtree. Surface it in the same one-time conflict summary
+            // instead of letting create_dir_all abort the task after a clean
+            // preflight.
+            let blocked_dirs = {
+                let dirs = local_dirs.clone();
+                tokio::task::spawn_blocking(move || blocked_local_dirs(&dirs))
+                    .await
+                    .map_err(|error| CommandError::internal(format!("本地扫描失败：{error}")))?
+            };
+            conflicts.extend(blocked_dirs);
 
             Ok(TransferPlan {
                 terminal_id: terminal_id.to_owned(),
@@ -583,8 +606,8 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{
-        PlanFile, apply_upload_dir_collisions, download_conflicts, scan_local_upload,
-        upload_conflicts,
+        PlanFile, apply_upload_dir_collisions, blocked_local_dirs, download_conflicts,
+        scan_local_upload, upload_conflicts,
     };
 
     fn file(id: &str, local: &str, remote: &str) -> PlanFile {
@@ -748,6 +771,21 @@ mod tests {
         assert_eq!(
             download_conflicts(&files, &existing),
             vec!["C:/dst/a.txt".to_string()]
+        );
+    }
+
+    #[test]
+    fn blocked_local_dirs_are_non_directories_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good");
+        let blocked = dir.path().join("blocked");
+        std::fs::create_dir(&good).unwrap();
+        std::fs::write(&blocked, b"i am a file").unwrap();
+        let missing = dir.path().join("missing");
+
+        assert_eq!(
+            blocked_local_dirs(&[good, blocked.clone(), missing]),
+            vec![blocked.display().to_string()]
         );
     }
 

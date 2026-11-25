@@ -43,6 +43,9 @@ pub enum CoreError {
     #[error("远端文件已被修改")]
     SftpConflict,
 
+    #[error("本地文件已存在：{}", .0.display())]
+    SftpLocalExists(std::path::PathBuf),
+
     #[error("保存失败且未能恢复原文件；原内容保存在 {backup}")]
     SftpRestoreFailed { backup: String },
 

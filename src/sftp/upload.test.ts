@@ -167,6 +167,31 @@ describe("upload refresh", () => {
   });
 });
 
+describe("disconnect marker", () => {
+  it("keeps the listing while showing the disconnected banner", async () => {
+    const browse = browseApi();
+    const panel = new SftpPanel({ api: browse });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    panel.setDisconnected(true);
+    const banner = panel.element.querySelector<HTMLElement>(
+      ".qs-sftp-disconnected",
+    )!;
+    expect(banner.hidden).toBe(false);
+    expect(panel.element.classList.contains("is-disconnected")).toBe(true);
+    expect(
+      panel.element.querySelectorAll(".qs-sftp-row").length,
+    ).toBe(1);
+
+    panel.setDisconnected(false);
+    expect(banner.hidden).toBe(true);
+    expect(
+      panel.element.querySelectorAll(".qs-sftp-row").length,
+    ).toBe(1);
+  });
+});
+
 describe("Ctrl+V upload", () => {
   function openPanel(readClipboardFiles: () => Promise<string[]>) {
     const browse = browseApi();

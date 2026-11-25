@@ -557,6 +557,7 @@ async fn sftp_upload_download_roundtrip() {
         &local_target,
         &TransferCancel::new(),
         Arc::new(|_, _| {}),
+        true,
     )
     .await
     .expect("download should succeed");
@@ -668,7 +669,7 @@ async fn sftp_transfer_cancel_cleans_temp() {
         }
     });
     let error = sftp
-        .download_file(&remote, &local_target, &cancel, progress)
+        .download_file(&remote, &local_target, &cancel, progress, true)
         .await
         .expect_err("download must be cancelled");
     assert!(
@@ -758,9 +759,15 @@ async fn sftp_transfer_multichunk_reports_progress() {
     let progress: ProgressFn = Arc::new(move |transferred, total_seen| {
         recorder.lock().unwrap().push((transferred, total_seen));
     });
-    sftp.download_file(&remote, &local_target, &TransferCancel::new(), progress)
-        .await
-        .expect("download should succeed");
+    sftp.download_file(
+        &remote,
+        &local_target,
+        &TransferCancel::new(),
+        progress,
+        true,
+    )
+    .await
+    .expect("download should succeed");
 
     assert_eq!(
         tokio::fs::read(&local_target)
@@ -897,7 +904,7 @@ async fn sftp_transfer_late_cancel_after_final_chunk() {
         }
     });
     let error = sftp
-        .download_file(&remote, &local_target, &cancel, progress)
+        .download_file(&remote, &local_target, &cancel, progress, true)
         .await
         .expect_err("a late cancel must not report success");
     assert!(

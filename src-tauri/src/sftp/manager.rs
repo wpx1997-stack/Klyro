@@ -88,6 +88,17 @@ impl<T: Clone> SessionCache<T> {
         self.state.lock().await.entries.len()
     }
 
+    /// Current close generation for `key`; bumped by every [`remove`].
+    pub async fn generation(&self, key: &str) -> u64 {
+        self.state
+            .lock()
+            .await
+            .generations
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+    }
+
     /// Whether the cache holds nothing.
     pub async fn is_empty(&self) -> bool {
         self.state.lock().await.entries.is_empty()
@@ -114,12 +125,32 @@ impl<T: Clone> SessionCache<T> {
         D: FnOnce(T) -> DFut,
         DFut: Future<Output = ()>,
     {
-        let (cached, generation) = {
+        let generation = self.generation(key).await;
+        self.get_or_open_from_generation(key, generation, open, discard)
+            .await
+    }
+
+    /// [`SessionCache::get_or_open`] with a generation captured by the caller.
+    ///
+    /// Callers that must perform a slow lookup before opening pass the
+    /// generation they observed *before* that lookup, so a close racing the
+    /// lookup still invalidates the handshake.
+    async fn get_or_open_from_generation<F, Fut, E, D, DFut>(
+        &self,
+        key: &str,
+        generation: u64,
+        open: F,
+        discard: D,
+    ) -> Result<Option<T>, E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, E>>,
+        D: FnOnce(T) -> DFut,
+        DFut: Future<Output = ()>,
+    {
+        let cached = {
             let state = self.state.lock().await;
-            (
-                state.entries.get(key).cloned(),
-                state.generations.get(key).copied().unwrap_or(0),
-            )
+            state.entries.get(key).cloned()
         };
         if let Some(cached) = cached {
             return Ok(Some(cached));
@@ -173,6 +204,7 @@ where
     D: FnOnce(T) -> DFut,
     DFut: Future<Output = ()>,
 {
+    let generation = cache.generation(key).await;
     if let Some(cached) = cache.get(key).await {
         return Ok(Some(cached));
     }
@@ -181,7 +213,14 @@ where
         return Ok(None);
     };
 
-    cache.get_or_open(key, || open(source), discard).await
+    // The close tombstone/generation may have changed during the lookup.
+    if cache.generation(key).await != generation {
+        return Ok(None);
+    }
+
+    cache
+        .get_or_open_from_generation(key, generation, || open(source), discard)
+        .await
 }
 
 /// How long a preflight plan stays valid before it must be computed again.
@@ -307,6 +346,9 @@ impl SftpManager {
     /// cache miss falls back to the terminal registry; if both are gone, the
     /// error is `not_found`.
     pub async fn open(&self, terminal_id: &str) -> Result<SftpClient, CommandError> {
+        if self.is_closed(terminal_id).await {
+            return Err(closed_terminal());
+        }
         let session = open_with_cache(
             &self.cache,
             terminal_id,
@@ -321,6 +363,17 @@ impl SftpManager {
         )
         .await?;
 
+        // A tab close racing the handshake may have tombstoned the terminal
+        // after the generation check; never return or retain that session.
+        if self.is_closed(terminal_id).await {
+            if let Some(session) = self.cache.remove(terminal_id).await {
+                tokio::spawn(async move {
+                    let _ = session.sftp.close().await;
+                });
+            }
+            return Err(closed_terminal());
+        }
+
         match session {
             Some(session) => Ok(session.sftp),
             None => Err(CommandError::new("not_found", "终端不存在或已断开")),
@@ -334,13 +387,26 @@ impl SftpManager {
     /// entry may be gone while the connection is still alive for file work.
     /// Transfers use this handle to open their own dedicated SFTP channel.
     pub async fn client(&self, terminal_id: &str) -> Result<Arc<SshClient>, CommandError> {
+        if self.is_closed(terminal_id).await {
+            return Err(closed_terminal());
+        }
         if let Some(session) = self.cache.get(terminal_id).await {
             return Ok(session.client);
         }
-        self.terminals
+        let client = self
+            .terminals
             .client(terminal_id)
             .await
-            .ok_or_else(|| CommandError::new("not_found", "终端不存在或已断开"))
+            .ok_or_else(|| CommandError::new("not_found", "终端不存在或已断开"))?;
+        if self.is_closed(terminal_id).await {
+            return Err(closed_terminal());
+        }
+        Ok(client)
+    }
+
+    /// Whether a tab/session close already tombstoned this terminal id.
+    async fn is_closed(&self, terminal_id: &str) -> bool {
+        self.transfers.closed.lock().await.contains(terminal_id)
     }
 
     /// Scans a local upload source and stores the full plan for `start`.
@@ -553,7 +619,7 @@ impl SftpManager {
     }
 
     async fn ensure_terminal_open(&self, terminal_id: &str) -> Result<(), CommandError> {
-        if self.transfers.closed.lock().await.contains(terminal_id) {
+        if self.is_closed(terminal_id).await {
             return Err(closed_terminal());
         }
         Ok(())
@@ -923,6 +989,49 @@ mod tests {
             discarded.load(Ordering::SeqCst),
             1,
             "the late session must be handed back for closing"
+        );
+        assert!(
+            cache.get("t1").await.is_none(),
+            "the cache must stay empty after the close"
+        );
+    }
+
+    #[tokio::test]
+    async fn cache_discards_a_close_that_races_the_terminal_lookup() {
+        let cache = SessionCache::<FakeSession>::new();
+        let closer = cache.clone();
+        let opened = Arc::new(AtomicUsize::new(0));
+        let opened_sink = Arc::clone(&opened);
+
+        let result = open_with_cache(
+            &cache,
+            "t1",
+            || async move {
+                // `sftp_close` arrives after the first cache lookup but before
+                // the terminal lookup hands out its client.
+                assert!(closer.remove("t1").await.is_none());
+                Some(1)
+            },
+            move |_| {
+                let opened = Arc::clone(&opened_sink);
+                async move {
+                    opened.fetch_add(1, Ordering::SeqCst);
+                    Ok::<_, &'static str>(fake(9))
+                }
+            },
+            |_| async {},
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            result.is_none(),
+            "a close during the lookup must cancel the pending open"
+        );
+        assert_eq!(
+            opened.load(Ordering::SeqCst),
+            0,
+            "no SFTP channel should open after the close generation changed"
         );
         assert!(
             cache.get("t1").await.is_none(),

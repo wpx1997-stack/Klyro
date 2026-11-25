@@ -933,8 +933,9 @@ describe("TerminalController sftp lifecycle", () => {
   it("keeps the browsing session after a remote shell exit", async () => {
     const bindTabSftp = vi.fn();
     const unbindTabSftp = vi.fn();
+    const setTabSftpConnected = vi.fn();
     const { controller, workspaceStore, api } = setup({
-      sftp: { bindTabSftp, unbindTabSftp },
+      sftp: { bindTabSftp, unbindTabSftp, setTabSftpConnected },
     });
     const opening = controller.openSession(session());
     api.calls[0].resolve(result("term-1"));
@@ -947,7 +948,33 @@ describe("TerminalController sftp lifecycle", () => {
 
     expect(bindTabSftp).toHaveBeenCalledTimes(1);
     expect(unbindTabSftp).not.toHaveBeenCalled();
+    expect(setTabSftpConnected).not.toHaveBeenCalled();
     expect(workspaceStore.tabForSession("s1")?.status).toBe("exited");
+  });
+
+  it("marks the sftp tree disconnected on network loss and clears on rebind", async () => {
+    const bindTabSftp = vi.fn();
+    const unbindTabSftp = vi.fn();
+    const setTabSftpConnected = vi.fn();
+    const { controller, workspaceStore, api } = setup({
+      sftp: { bindTabSftp, unbindTabSftp, setTabSftpConnected },
+    });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    api.calls[0].onEvent({
+      type: "closed",
+      payload: { cause: "network", reason: "连接超时" },
+    });
+    expect(setTabSftpConnected).toHaveBeenCalledWith(tabId, false);
+
+    const reconnecting = controller.reconnect(tabId);
+    await flush();
+    api.calls[1].resolve(result("term-2"));
+    await reconnecting;
+    expect(bindTabSftp).toHaveBeenLastCalledWith(tabId, "term-2", null);
   });
 
   it("forwards OSC 7 cwd per tab without altering the xterm bytes", async () => {
@@ -973,6 +1000,13 @@ describe("TerminalController sftp lifecycle", () => {
     api.calls[0].onData(buffer("r/log\x07"));
     expect(followTabCwd).toHaveBeenLastCalledWith(tabId, "/var/log");
     expect(followTabCwd).toHaveBeenCalledTimes(2);
+
+    // Multiple prompts in one chunk: only the newest cwd is followed.
+    api.calls[0].onData(
+      buffer("\x1b]7;file://host/one\x07\x1b]7;file://host/two\x07"),
+    );
+    expect(followTabCwd).toHaveBeenLastCalledWith(tabId, "/two");
+    expect(followTabCwd).toHaveBeenCalledTimes(3);
   });
 
   it("ignores OSC 7 when the sftp lifecycle is absent or has no cwd hook", async () => {

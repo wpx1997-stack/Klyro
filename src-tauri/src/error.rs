@@ -70,6 +70,10 @@ impl CommandError {
             }
             CoreError::SftpEncoding(_) => CommandError::new("sftp_encoding", "文本编码无法转换"),
             CoreError::SftpConflict => CommandError::new("sftp_conflict", "远端文件已被修改"),
+            CoreError::SftpLocalExists(path) => CommandError::new(
+                "sftp_local_exists",
+                format!("本地文件已存在：{}", path.display()),
+            ),
             CoreError::SftpRestoreFailed { backup } => CommandError::new(
                 "sftp_restore_failed",
                 format!("保存失败，原文件未恢复，内容保存在 {backup}"),

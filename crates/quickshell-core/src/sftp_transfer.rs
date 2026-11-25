@@ -102,18 +102,22 @@ impl SftpClient {
         Ok(())
     }
 
-    /// Downloads `remote` to `local`, replacing an existing local file only
-    /// once complete.
+    /// Downloads `remote` to `local`.
     ///
     /// The content is written to a `.quickShell-part-*` sibling and installed
-    /// with a rename on success. On cancel or failure the temporary file is
-    /// removed and this call never publishes a partial result at `local`.
+    /// with a rename on success. With `overwrite`, an existing local file is
+    /// replaced by the completed download (single-file Save-As); without it,
+    /// a file that appeared before installation is reported as
+    /// [`CoreError::SftpLocalExists`] instead of being overwritten. On cancel
+    /// or failure the temporary file is removed and this call never publishes
+    /// a partial result at `local`.
     pub async fn download_file(
         &self,
         remote: &str,
         local: &Path,
         cancel: &TransferCancel,
         progress: ProgressFn,
+        overwrite: bool,
     ) -> Result<(), CoreError> {
         if cancel.is_cancelled() {
             return Err(CoreError::SftpCancelled);
@@ -130,7 +134,12 @@ impl SftpClient {
             return Err(CoreError::SftpCancelled);
         }
 
-        if let Err(error) = replace_local_file(&temp, local).await {
+        let installed = if overwrite {
+            replace_local_file(&temp, local).await
+        } else {
+            install_local_file_no_replace(&temp, local).await
+        };
+        if let Err(error) = installed {
             let _ = tokio::fs::remove_file(&temp).await;
             return Err(error);
         }
@@ -282,6 +291,58 @@ async fn replace_local_file(temp: &Path, target: &Path) -> Result<(), CoreError>
     }
 }
 
+/// Installs `temp` at `target` without replacing an existing file.
+///
+/// A hard link is atomic and fails with `AlreadyExists` when `target` exists;
+/// the temporary name is then removed. Filesystems without hard-link support
+/// fall back to atomically claiming the name with `create_new` before the
+/// rename, so a concurrent file is still never overwritten.
+async fn install_local_file_no_replace(temp: &Path, target: &Path) -> Result<(), CoreError> {
+    let source = temp.to_path_buf();
+    let destination = target.to_path_buf();
+    let linked = tokio::task::spawn_blocking(move || std::fs::hard_link(&source, &destination))
+        .await
+        .map_err(|error| {
+            CoreError::Io(std::io::Error::other(format!("本地文件安装失败：{error}")))
+        })?;
+
+    match linked {
+        Ok(()) => {
+            let _ = tokio::fs::remove_file(temp).await;
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(CoreError::SftpLocalExists(target.to_path_buf()))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
+            claim_and_replace(temp, target).await
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Claims `target` with an empty file, then renames `temp` over the claim.
+async fn claim_and_replace(temp: &Path, target: &Path) -> Result<(), CoreError> {
+    let destination = target.to_path_buf();
+    let claimed = tokio::task::spawn_blocking(move || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&destination)
+            .map(|_| ())
+    })
+    .await
+    .map_err(|error| CoreError::Io(std::io::Error::other(format!("本地文件创建失败：{error}"))))?;
+
+    match claimed {
+        Ok(()) => replace_local_file(temp, target).await,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err(CoreError::SftpLocalExists(target.to_path_buf()))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Builds the local temporary path used by downloads.
 ///
 /// The file lives next to `local` and is named `.quickShell-part-<suffix>`.
@@ -420,6 +481,42 @@ mod tests {
         );
 
         tokio::fs::remove_file(&temp).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn install_no_replace_never_overwrites_an_existing_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("report.txt");
+        let temp = dir.path().join(".quickShell-part-test");
+        tokio::fs::write(&target, b"keep me").await.unwrap();
+        tokio::fs::write(&temp, b"new").await.unwrap();
+
+        let error = install_local_file_no_replace(&temp, &target)
+            .await
+            .expect_err("an existing target must not be replaced");
+        assert!(
+            matches!(error, CoreError::SftpLocalExists(ref path) if path == &target),
+            "{error:?}"
+        );
+        assert_eq!(tokio::fs::read(&target).await.unwrap(), b"keep me");
+        assert!(temp.exists(), "the caller still owns cleanup of the temp");
+
+        tokio::fs::remove_file(&temp).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn install_no_replace_installs_when_the_target_is_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("report.txt");
+        let temp = dir.path().join(".quickShell-part-test");
+        tokio::fs::write(&temp, b"new").await.unwrap();
+
+        install_local_file_no_replace(&temp, &target)
+            .await
+            .expect("a missing target must be installed");
+
+        assert_eq!(tokio::fs::read(&target).await.unwrap(), b"new");
+        assert!(!temp.exists(), "the temporary file must be consumed");
     }
 
     #[test]

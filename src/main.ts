@@ -12,6 +12,7 @@ import {
 } from "./lib/theme";
 import { installWindowCloseGuard } from "./lib/window-close";
 import { syncWindowTheme } from "./lib/window-theme";
+import { openEditor } from "./sftp/editor";
 import { SftpPanel } from "./sftp/panel";
 import { TransferStore } from "./sftp/transfer-store";
 import { AppStore } from "./store/app-store";
@@ -80,8 +81,9 @@ async function boot(): Promise<void> {
           void controller?.openSession(session);
         }
       },
-      createSftpPanel: (tabId) =>
-        new SftpPanel({
+      createSftpPanel: (tabId) => {
+        let panel: SftpPanel;
+        panel = new SftpPanel({
           api,
           transfer: new TransferStore(api),
           picker: {
@@ -127,7 +129,18 @@ async function boot(): Promise<void> {
           },
           onCollapseChange: (collapsed) =>
             workspaceView.setSftpCollapsed(tabId, collapsed),
-        }),
+          onOpenFile: (entry) => {
+            void openEditor({
+              api,
+              terminalId: () => panel.terminalId,
+              path: entry.path,
+              onError: (message) =>
+                showToast("error", "无法打开文件", message),
+            });
+          },
+        });
+        return panel;
+      },
     });
 
     // Native file drops are resolved against the active tab's file tree only.

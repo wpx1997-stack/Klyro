@@ -448,7 +448,13 @@ export function changePermissions(
       resolve(value);
     };
 
-    const grid = buildPermissionGrid(modeToFlags(entry.mode ?? 0o644));
+    // A missing mode is common for special entries. Never present a fake mode
+    // as the current one: use a safe default only as a starting point and keep
+    // saving disabled until the user edits a checkbox.
+    const unknownMode = entry.mode === null;
+    const initialMode = entry.mode ?? (entry.kind === "dir" ? 0o755 : 0o644);
+    let dirty = !unknownMode;
+    const grid = buildPermissionGrid(modeToFlags(initialMode));
 
     const recursiveInput = document.createElement("input");
     recursiveInput.type = "checkbox";
@@ -474,6 +480,13 @@ export function changePermissions(
       el("div", "qs-sftp-perm-path", [entry.path]),
       grid.root,
     ];
+    if (unknownMode) {
+      bodyChildren.push(
+        el("div", "qs-sftp-perm-note qs-sftp-perm-unknown", [
+          `无法读取当前权限，已按 ${formatPermissionMode(initialMode)} 预设。勾选任一权限后才能保存，保存会覆盖远端原有权限。`,
+        ]),
+      );
+    }
     if (entry.kind === "dir") {
       bodyChildren.push(recursiveLabel);
     }
@@ -486,6 +499,15 @@ export function changePermissions(
       "保存权限",
     ]);
     saveButton.type = "button";
+    if (!dirty) {
+      saveButton.disabled = true;
+    }
+    grid.root.addEventListener("change", () => {
+      dirty = true;
+      if (!saving) {
+        saveButton.disabled = false;
+      }
+    });
     const footer = el("div", "qs-dialog-foot qs-sftp-perm-foot", [
       cancelButton,
       saveButton,
@@ -501,6 +523,9 @@ export function changePermissions(
       returnFocus: deps.returnFocus,
       onClose: () => settle(false),
     });
+    // Escape, the header X and the backdrop must not claim "not saved" while
+    // the backend request is in flight; a successful chmod closes explicitly.
+    dialog.setBeforeClose(() => settled || !saving);
 
     const save = async (): Promise<void> => {
       if (saving) {
@@ -550,7 +575,7 @@ export function changePermissions(
       } finally {
         saving = false;
         if (!settled) {
-          saveButton.disabled = false;
+          saveButton.disabled = !dirty;
           cancelButton.disabled = false;
           grid.setDisabled(false);
           recursiveInput.disabled = false;

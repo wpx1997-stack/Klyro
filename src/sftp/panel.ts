@@ -807,14 +807,18 @@ export class SftpPanel {
     if (!context) {
       return;
     }
-    const saved = await changePermissions(entry, {
-      api: context.api,
-      terminalId: context.terminalId,
-      returnFocus: () => this.list,
-      onError: (message) => this.reportOperationError(message),
-    });
-    if (saved) {
-      await this.store.refresh();
+    try {
+      const saved = await changePermissions(entry, {
+        api: context.api,
+        terminalId: context.terminalId,
+        returnFocus: () => this.list,
+        onError: (message) => this.reportOperationError(message),
+      });
+      if (saved) {
+        await this.store.refresh();
+      }
+    } catch (failure) {
+      this.reportOperationError(toIpcError(failure).message);
     }
   }
 

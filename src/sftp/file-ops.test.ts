@@ -347,6 +347,78 @@ describe("permission dialog", () => {
     click(".qs-btn-secondary", dialog());
     await expect(result).resolves.toBe(false);
   });
+
+  it("keeps saving disabled for an unknown mode until a checkbox changes", async () => {
+    const api = fakeOps();
+    const entry: RemoteEntry = {
+      name: "mystery",
+      path: "/home/qs/mystery",
+      kind: "dir",
+      size: 0,
+      modified: null,
+      mode: null,
+    };
+    const result = changePermissions(entry, { api, terminalId: "term-1" });
+    await flush();
+
+    const save =
+      dialog().querySelector<HTMLButtonElement>(".qs-sftp-perm-save")!;
+    expect(save.disabled).toBe(true);
+    expect(
+      dialog().querySelector(".qs-sftp-perm-unknown")?.textContent,
+    ).toContain("无法读取当前权限");
+    // A directory starts from 0755 instead of a non-traversable 0644.
+    expect(permissionCheckbox("owner", "exec").checked).toBe(true);
+    expect(permissionCheckbox("group", "exec").checked).toBe(true);
+    expect(permissionCheckbox("other", "exec").checked).toBe(true);
+
+    save.click();
+    await flush();
+    expect(api.sftpChmod).not.toHaveBeenCalled();
+
+    permissionCheckbox("other", "write").checked = true;
+    permissionCheckbox("other", "write").dispatchEvent(
+      new Event("change", { bubbles: true }),
+    );
+    expect(save.disabled).toBe(false);
+
+    save.click();
+    await expect(result).resolves.toBe(true);
+    expect(api.sftpChmod).toHaveBeenCalledWith(
+      "term-1",
+      "/home/qs/mystery",
+      0o757,
+      false,
+    );
+  });
+
+  it("ignores close requests while the chmod request is in flight", async () => {
+    const api = fakeOps();
+    let finish!: () => void;
+    api.sftpChmod.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const result = changePermissions(remoteEntry(), {
+      api,
+      terminalId: "term-1",
+    });
+    await flush();
+
+    click(".qs-sftp-perm-save");
+    await flush();
+    dialog().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    await flush();
+    expect(document.querySelector(".qs-dialog")).not.toBeNull();
+
+    finish();
+    await expect(result).resolves.toBe(true);
+    expect(document.querySelector(".qs-dialog")).toBeNull();
+  });
 });
 
 describe("create, rename and delete", () => {

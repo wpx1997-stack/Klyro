@@ -370,6 +370,87 @@ describe("SftpStore", () => {
     ]);
   });
 
+  it("discards a stale follow after the newer navigation completes", async () => {
+    let resolveFollow!: (value: {
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }) => void;
+    const pending = new Promise<{
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }>((resolve) => {
+      resolveFollow = resolve;
+    });
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+    api.sftpList.mockImplementationOnce(() => pending).mockResolvedValueOnce({
+      entries: [entry({ path: "/var/log/syslog" })],
+      hiddenNonUtf8: 0,
+    });
+
+    const following = store.navigateFromTerminal("/srv/app");
+    await store.load("/var/log");
+    expect(store.snapshot().path).toBe("/var/log");
+
+    resolveFollow({
+      entries: [entry({ path: "/srv/app/stale.txt" })],
+      hiddenNonUtf8: 0,
+    });
+    await expect(following).resolves.toBe(false);
+    expect(store.snapshot().path).toBe("/var/log");
+    expect(store.snapshot().entries.map((item) => item.path)).toEqual([
+      "/var/log/syslog",
+    ]);
+  });
+
+  it("recovers follow after a failed request and after reset", async () => {
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+
+    api.sftpList.mockRejectedValueOnce({
+      code: "sftp_path",
+      message: "路径不存在",
+    });
+    await expect(store.navigateFromTerminal("/missing")).resolves.toBe(false);
+
+    api.sftpList.mockResolvedValueOnce({
+      entries: [entry({ path: "/srv/app/main.ts" })],
+      hiddenNonUtf8: 0,
+    });
+    await expect(store.navigateFromTerminal("/srv/app")).resolves.toBe(true);
+
+    let releaseStuck!: () => void;
+    const stuck = new Promise<{
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }>((resolve) => {
+      releaseStuck = () =>
+        resolve({
+          entries: [entry({ path: "/stuck/stale.txt" })],
+          hiddenNonUtf8: 0,
+        });
+    });
+    api.sftpList.mockImplementationOnce(() => stuck);
+    const abandoned = store.navigateFromTerminal("/stuck");
+
+    store.reset("term-2");
+    await store.load("/home/qs");
+    api.sftpList.mockResolvedValueOnce({
+      entries: [entry({ path: "/after/reset.txt" })],
+      hiddenNonUtf8: 0,
+    });
+    await expect(store.navigateFromTerminal("/after")).resolves.toBe(true);
+    expect(store.snapshot().path).toBe("/after");
+
+    releaseStuck();
+    await expect(abandoned).resolves.toBe(false);
+    expect(store.snapshot().path).toBe("/after");
+  });
+
   it("does not commit a follow after the flag is turned off", async () => {
     let resolveListing!: (value: {
       entries: RemoteEntry[];

@@ -116,6 +116,7 @@ export class SftpStore {
       return;
     }
     this.generation += 1;
+    this.followPending = false;
     this.patch({ terminalId, loading: false, error: null });
   }
 
@@ -171,6 +172,7 @@ export class SftpStore {
   /** Clears browsing state, optionally binding a new terminal id. */
   reset(terminalId: string | null = null): void {
     this.generation += 1;
+    this.followPending = false;
     this.state = initialState(terminalId);
     this.emit();
   }

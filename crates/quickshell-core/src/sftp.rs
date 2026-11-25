@@ -104,15 +104,23 @@ pub fn is_safe_local_name(name: &str) -> bool {
 /// then rename it over the target.
 pub fn temp_sibling(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
-    let parent = match trimmed.rsplit_once('/') {
-        Some((parent, name)) if !name.is_empty() => {
-            if parent.is_empty() {
-                "/"
-            } else {
-                parent
-            }
+    let parent = if trimmed.is_empty() {
+        if path.starts_with('/') {
+            "/"
+        } else {
+            ""
         }
-        _ => "",
+    } else {
+        match trimmed.rsplit_once('/') {
+            Some((parent, name)) if !name.is_empty() => {
+                if parent.is_empty() {
+                    "/"
+                } else {
+                    parent
+                }
+            }
+            _ => "",
+        }
     };
 
     let mut candidate = entry_path(parent, &format!(".quickShell-part-{}", random_suffix()));

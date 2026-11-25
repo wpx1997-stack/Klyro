@@ -656,6 +656,9 @@ async fn sftp_transfer_cancel_cleans_temp() {
     .expect("fixture upload should succeed");
 
     let local_target = dir.path().join("big-download.bin");
+    tokio::fs::write(&local_target, b"existing download")
+        .await
+        .expect("existing target should be written");
     let cancel = TransferCancel::new();
     let cancel_from_progress = cancel.clone();
     let progress: ProgressFn = Arc::new(move |transferred, _total| {
@@ -671,9 +674,12 @@ async fn sftp_transfer_cancel_cleans_temp() {
         matches!(error, CoreError::SftpCancelled),
         "expected CoreError::SftpCancelled, got {error:?}"
     );
-    assert!(
-        !local_target.exists(),
-        "cancelled download must not create the final file"
+    assert_eq!(
+        tokio::fs::read(&local_target)
+            .await
+            .expect("the pre-existing target must still be readable"),
+        b"existing download",
+        "a cancelled download must leave the previous local file untouched"
     );
     assert!(
         !has_partial_file(dir.path()),
@@ -693,6 +699,223 @@ fn has_partial_file(dir: &Path) -> bool {
                 .to_string_lossy()
                 .starts_with(".quickShell-part-")
         })
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn sftp_transfer_multichunk_reports_progress() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+
+    let mut client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+    let sftp = client.open_sftp().await.expect("sftp should open");
+
+    let home = sftp
+        .canonicalize(".")
+        .await
+        .expect("canonicalize . should succeed");
+    let base = join_remote(
+        &home,
+        &format!("quickshell-sftp-multichunk-{}", std::process::id()),
+    )
+    .expect("test directory name should be valid");
+    let cleanup = format!("rm -rf -- '{}'", base);
+
+    client
+        .exec(&cleanup)
+        .await
+        .expect("pre-test cleanup should succeed");
+    sftp.create_dir(&base)
+        .await
+        .expect("create_dir should succeed");
+
+    // 300KB is more than four 64KB chunks.
+    let payload: Vec<u8> = (0..300 * 1024).map(|index| (index % 241) as u8).collect();
+    let total = payload.len() as u64;
+    let local_source = dir.path().join("multichunk.bin");
+    tokio::fs::write(&local_source, &payload)
+        .await
+        .expect("local fixture should be written");
+    let remote = join_remote(&base, "multichunk.bin").expect("remote path should be valid");
+
+    let upload_progress: Arc<Mutex<Vec<(u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorder = Arc::clone(&upload_progress);
+    let progress: ProgressFn = Arc::new(move |transferred, total_seen| {
+        recorder.lock().unwrap().push((transferred, total_seen));
+    });
+    sftp.upload_file(&local_source, &remote, &TransferCancel::new(), progress)
+        .await
+        .expect("upload should succeed");
+
+    assert_multichunk_progress(&upload_progress, total);
+
+    let local_target = dir.path().join("multichunk-download.bin");
+    let download_progress: Arc<Mutex<Vec<(u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorder = Arc::clone(&download_progress);
+    let progress: ProgressFn = Arc::new(move |transferred, total_seen| {
+        recorder.lock().unwrap().push((transferred, total_seen));
+    });
+    sftp.download_file(&remote, &local_target, &TransferCancel::new(), progress)
+        .await
+        .expect("download should succeed");
+
+    assert_eq!(
+        tokio::fs::read(&local_target)
+            .await
+            .expect("downloaded file should be readable"),
+        payload,
+        "multi-chunk roundtrip must preserve bytes"
+    );
+    assert_multichunk_progress(&download_progress, total);
+    assert!(
+        !has_partial_file(dir.path()),
+        "multi-chunk download must not leave temporary files behind"
+    );
+
+    let _ = client.exec(&cleanup).await;
+}
+
+fn assert_multichunk_progress(progress: &Arc<Mutex<Vec<(u64, u64)>>>, total: u64) {
+    let updates = progress.lock().unwrap().clone();
+    assert!(
+        updates.len() >= 5,
+        "a 300KB transfer must report at least five updates: {updates:?}"
+    );
+    assert_eq!(
+        updates.first(),
+        Some(&(0, total)),
+        "progress must start at zero: {updates:?}"
+    );
+    assert_eq!(
+        updates.last(),
+        Some(&(total, total)),
+        "progress must reach the total: {updates:?}"
+    );
+    assert!(
+        updates.iter().all(|&(_, seen)| seen == total),
+        "total must stay constant: {updates:?}"
+    );
+    assert!(
+        updates.windows(2).all(|pair| {
+            let (earlier, later) = (pair[0].0, pair[1].0);
+            later >= earlier && later - earlier <= 64 * 1024
+        }),
+        "transferred must grow monotonically by at most 64KB per update: {updates:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn sftp_transfer_late_cancel_after_final_chunk() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+
+    let mut client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+    let sftp = client.open_sftp().await.expect("sftp should open");
+
+    let home = sftp
+        .canonicalize(".")
+        .await
+        .expect("canonicalize . should succeed");
+    let base = join_remote(
+        &home,
+        &format!("quickshell-sftp-late-cancel-{}", std::process::id()),
+    )
+    .expect("test directory name should be valid");
+    let cleanup = format!("rm -rf -- '{}'", base);
+
+    client
+        .exec(&cleanup)
+        .await
+        .expect("pre-test cleanup should succeed");
+    sftp.create_dir(&base)
+        .await
+        .expect("create_dir should succeed");
+
+    let payload: Vec<u8> = (0..192 * 1024).map(|index| (index % 239) as u8).collect();
+    let local_source = dir.path().join("late-cancel.bin");
+    tokio::fs::write(&local_source, &payload)
+        .await
+        .expect("local fixture should be written");
+    let remote = join_remote(&base, "late-cancel.bin").expect("remote path should be valid");
+
+    // Cancel exactly on the final progress update: the chunk loop reports
+    // (total, total) after the last write, so the transfer must still abort.
+    let cancel = TransferCancel::new();
+    let cancel_from_progress = cancel.clone();
+    let progress: ProgressFn = Arc::new(move |transferred, total_seen| {
+        if total_seen > 0 && transferred == total_seen {
+            cancel_from_progress.cancel();
+        }
+    });
+    let error = sftp
+        .upload_file(&local_source, &remote, &cancel, progress)
+        .await
+        .expect_err("a late cancel must not report success");
+    assert!(
+        matches!(error, CoreError::SftpCancelled),
+        "expected CoreError::SftpCancelled, got {error:?}"
+    );
+    assert!(
+        sftp.stat(&remote).await.is_err(),
+        "a late-cancelled upload must not publish the final file"
+    );
+    assert_eq!(
+        sftp.list_dir(&base)
+            .await
+            .expect("listing after late cancel should succeed")
+            .entries
+            .len(),
+        0,
+        "a late-cancelled upload must delete its remote temporary file"
+    );
+
+    // Download half: create the remote fixture, then cancel on its final chunk.
+    sftp.upload_file(
+        &local_source,
+        &remote,
+        &TransferCancel::new(),
+        Arc::new(|_, _| {}),
+    )
+    .await
+    .expect("fixture upload should succeed");
+
+    let local_target = dir.path().join("late-cancel-download.bin");
+    tokio::fs::write(&local_target, b"keep me")
+        .await
+        .expect("existing target should be written");
+    let cancel = TransferCancel::new();
+    let cancel_from_progress = cancel.clone();
+    let progress: ProgressFn = Arc::new(move |transferred, total_seen| {
+        if total_seen > 0 && transferred == total_seen {
+            cancel_from_progress.cancel();
+        }
+    });
+    let error = sftp
+        .download_file(&remote, &local_target, &cancel, progress)
+        .await
+        .expect_err("a late cancel must not report success");
+    assert!(
+        matches!(error, CoreError::SftpCancelled),
+        "expected CoreError::SftpCancelled, got {error:?}"
+    );
+    assert_eq!(
+        tokio::fs::read(&local_target)
+            .await
+            .expect("the pre-existing target must still be readable"),
+        b"keep me",
+        "a late-cancelled download must leave the previous local file untouched"
+    );
+    assert!(
+        !has_partial_file(dir.path()),
+        "a late-cancelled download must delete its local temporary file"
+    );
+
+    let _ = client.exec(&cleanup).await;
 }
 
 #[tokio::test]

@@ -45,12 +45,13 @@ impl TransferCancel {
 }
 
 impl SftpClient {
-    /// Uploads a local file to `remote`, replacing it only once complete.
+    /// Uploads a local file to the new remote path `remote`.
     ///
     /// The content is written to a temporary sibling of `remote` and renamed
-    /// into place on success. `remote` must not exist yet: the service layer
-    /// skips conflicting uploads during preflight. On cancel or failure the
-    /// temporary file is removed and no partial target is left behind.
+    /// into place on success. `remote` must not exist yet: SFTP rename does not
+    /// replace an existing file, and the service layer skips conflicting
+    /// uploads during preflight. On cancel or failure the temporary file is
+    /// removed and no partial target is left behind.
     pub async fn upload_file(
         &self,
         local: &Path,
@@ -68,6 +69,11 @@ impl SftpClient {
             return Err(error);
         }
 
+        if cancel.is_cancelled() {
+            let _ = self.session().remove_file(&temp).await;
+            return Err(CoreError::SftpCancelled);
+        }
+
         if let Err(error) = self.session().rename(&temp, remote).await {
             let _ = self.session().remove_file(&temp).await;
             return Err(error.into());
@@ -78,9 +84,9 @@ impl SftpClient {
     /// Downloads `remote` to `local`, replacing an existing local file only
     /// once complete.
     ///
-    /// The content is written to a `.quickShell-part-*` sibling and renamed
-    /// into place on success. On cancel or failure the temporary file is
-    /// removed and the previous local file (if any) is left untouched.
+    /// The content is written to a `.quickShell-part-*` sibling and installed
+    /// with a rename on success. On cancel or failure the temporary file is
+    /// removed and this call never publishes a partial result at `local`.
     pub async fn download_file(
         &self,
         remote: &str,
@@ -98,21 +104,14 @@ impl SftpClient {
             return Err(error);
         }
 
-        // A user-confirmed single-file download may overwrite an existing file;
-        // remove it first because Windows refuses to rename onto an existing
-        // path and POSIX would replace it silently on some filesystems.
-        match tokio::fs::remove_file(local).await {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                let _ = tokio::fs::remove_file(&temp).await;
-                return Err(error.into());
-            }
+        if cancel.is_cancelled() {
+            let _ = tokio::fs::remove_file(&temp).await;
+            return Err(CoreError::SftpCancelled);
         }
 
-        if let Err(error) = tokio::fs::rename(&temp, local).await {
+        if let Err(error) = replace_local_file(&temp, local).await {
             let _ = tokio::fs::remove_file(&temp).await;
-            return Err(error.into());
+            return Err(error);
         }
         Ok(())
     }
@@ -161,6 +160,11 @@ impl SftpClient {
             return Err(CoreError::SftpCancelled);
         }
 
+        if let Err(error) = ensure_complete(transferred, total) {
+            let _ = target.close().await;
+            return Err(error);
+        }
+
         // Waits for all pending write acknowledgements before the rename.
         target.close().await?;
         Ok(())
@@ -206,7 +210,54 @@ impl SftpClient {
         if cancelled {
             return Err(CoreError::SftpCancelled);
         }
+        ensure_complete(transferred, total)?;
         Ok(())
+    }
+}
+
+/// Rejects transfers that stopped before or ran past the announced size.
+///
+/// A source that shrinks mid-transfer would otherwise be renamed into place as
+/// a silently truncated file.
+fn ensure_complete(transferred: u64, total: u64) -> Result<(), CoreError> {
+    if total > 0 && transferred != total {
+        return Err(CoreError::Io(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            format!("传输不完整：已传 {transferred} / {total} 字节"),
+        )));
+    }
+    Ok(())
+}
+
+/// Renames `temp` over `target`, replacing an existing file when supported.
+///
+/// A direct rename is attempted first: it atomically replaces existing files on
+/// POSIX and Windows. Only filesystems that refuse that fall back to removing
+/// the target and renaming again, so the previous file is never deleted before
+/// the direct rename is known to be impossible.
+async fn replace_local_file(temp: &Path, target: &Path) -> Result<(), CoreError> {
+    match tokio::fs::rename(temp, target).await {
+        Ok(()) => Ok(()),
+        Err(first_error) => {
+            // Only filesystems that refuse to replace an existing file reach
+            // this point. Removing the target is itself destructive, so only
+            // do it when the source and the target are both confirmed present;
+            // otherwise report the rename error with the target untouched.
+            let temp_exists = tokio::fs::try_exists(temp).await.unwrap_or(false);
+            let target_exists = tokio::fs::try_exists(target).await.unwrap_or(false);
+            if !temp_exists || !target_exists {
+                return Err(first_error.into());
+            }
+
+            match tokio::fs::remove_file(target).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(first_error.into()),
+            }
+
+            tokio::fs::rename(temp, target).await?;
+            Ok(())
+        }
     }
 }
 
@@ -243,6 +294,12 @@ mod tests {
 
         let root = temp_sibling("/notes.txt");
         assert!(root.starts_with("/.quickShell-part-"), "{root}");
+
+        let root_dir = temp_sibling("/");
+        assert!(
+            root_dir.starts_with("/.quickShell-part-"),
+            "root parent must stay absolute: {root_dir}"
+        );
     }
 
     #[test]
@@ -282,5 +339,82 @@ mod tests {
     #[test]
     fn chunk_size_is_64kb() {
         assert_eq!(TRANSFER_CHUNK_SIZE, 64 * 1024);
+    }
+
+    #[tokio::test]
+    async fn replace_local_file_overwrites_an_existing_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("report.txt");
+        let temp = dir.path().join(".quickShell-part-test");
+        tokio::fs::write(&target, b"old").await.unwrap();
+        tokio::fs::write(&temp, b"new").await.unwrap();
+
+        replace_local_file(&temp, &target)
+            .await
+            .expect("a direct rename must replace an existing file");
+
+        assert_eq!(tokio::fs::read(&target).await.unwrap(), b"new");
+        assert!(!temp.exists(), "the temporary file must be consumed");
+    }
+
+    #[tokio::test]
+    async fn replace_local_file_keeps_the_target_when_replacement_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory at the target path makes both rename and remove_file fail,
+        // which is the only deterministic way to exercise the fallback.
+        let target = dir.path().join("target-dir");
+        tokio::fs::create_dir(&target).await.unwrap();
+        tokio::fs::write(target.join("keep.txt"), b"keep")
+            .await
+            .unwrap();
+        let temp = dir.path().join(".quickShell-part-test");
+        tokio::fs::write(&temp, b"new").await.unwrap();
+
+        let error = replace_local_file(&temp, &target)
+            .await
+            .expect_err("replacing a directory must fail");
+        assert!(matches!(error, CoreError::Io(_)), "{error:?}");
+        assert!(target.is_dir(), "the existing target must survive");
+        assert_eq!(
+            tokio::fs::read(target.join("keep.txt")).await.unwrap(),
+            b"keep",
+            "target content must be untouched"
+        );
+
+        tokio::fs::remove_file(&temp).await.unwrap();
+    }
+
+    #[test]
+    fn ensure_complete_accepts_complete_and_empty_transfers() {
+        assert!(ensure_complete(0, 0).is_ok());
+        assert!(ensure_complete(64, 64).is_ok());
+        assert!(ensure_complete(300 * 1024, 300 * 1024).is_ok());
+    }
+
+    #[test]
+    fn ensure_complete_rejects_short_and_overlong_transfers() {
+        for (transferred, total) in [(63u64, 64u64), (65, 64)] {
+            let error = ensure_complete(transferred, total)
+                .expect_err("a size mismatch must fail the transfer");
+            assert!(matches!(error, CoreError::Io(_)), "{error:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn replace_local_file_never_deletes_the_target_without_a_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("report.txt");
+        tokio::fs::write(&target, b"old").await.unwrap();
+        let missing_temp = dir.path().join(".quickShell-part-missing");
+
+        let error = replace_local_file(&missing_temp, &target)
+            .await
+            .expect_err("a missing temporary file must fail");
+        assert!(matches!(error, CoreError::Io(_)), "{error:?}");
+        assert_eq!(
+            tokio::fs::read(&target).await.unwrap(),
+            b"old",
+            "the target must not be deleted when the temp is missing"
+        );
     }
 }

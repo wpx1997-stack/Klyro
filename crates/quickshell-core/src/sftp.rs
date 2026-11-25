@@ -96,6 +96,43 @@ pub fn is_safe_local_name(name: &str) -> bool {
         && !name.chars().any(|ch| matches!(ch, '/' | '\\' | '\0' | ':'))
 }
 
+/// Builds a temporary sibling path for a remote POSIX `path`.
+///
+/// The result always lives in the same directory as `path`, differs from it,
+/// and ends with a random suffix: `<parent>/.quickShell-part-<suffix>`. This is
+/// used for atomic transfers and text saves: write the temporary file first,
+/// then rename it over the target.
+pub fn temp_sibling(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    let parent = match trimmed.rsplit_once('/') {
+        Some((parent, name)) if !name.is_empty() => {
+            if parent.is_empty() {
+                "/"
+            } else {
+                parent
+            }
+        }
+        _ => "",
+    };
+
+    let mut candidate = entry_path(parent, &format!(".quickShell-part-{}", random_suffix()));
+    if candidate == path {
+        // Astronomically unlikely, but never hand back the target itself.
+        candidate = entry_path(parent, &format!(".quickShell-part-{}", random_suffix()));
+    }
+    candidate
+}
+
+/// Returns a random hex suffix used to keep temporary file names unique.
+pub(crate) fn random_suffix() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u64(u64::from(std::process::id()));
+    format!("{:016x}", hasher.finish())
+}
+
 fn remote_name(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
     match trimmed.rsplit('/').next() {

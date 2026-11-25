@@ -28,6 +28,9 @@ pub enum CoreError {
     #[error("SFTP 路径无效：{0}")]
     SftpPath(String),
 
+    #[error("传输已取消")]
+    SftpCancelled,
+
     #[error("终端错误：{0}")]
     Terminal(String),
 

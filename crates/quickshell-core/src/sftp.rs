@@ -20,7 +20,7 @@ pub struct RemoteEntry {
     pub size: u64,
     /// Last modification time in seconds since the Unix epoch.
     pub modified: Option<u64>,
-    /// Unix mode bits (including the file type bits) when the server reports them.
+    /// Permission bits only (`mode & 0o7777`); Unix file-type bits are not included.
     pub mode: Option<u32>,
 }
 
@@ -120,8 +120,12 @@ fn entry_from_metadata(name: String, path: String, metadata: &FileAttributes) ->
         kind: kind_of(metadata.file_type()),
         size: metadata.len(),
         modified: metadata.mtime.map(u64::from),
-        mode: metadata.permissions,
+        mode: metadata.permissions.map(|permissions| permissions & 0o7777),
     }
+}
+
+fn sort_entries(entries: &mut [RemoteEntry]) {
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
 }
 
 impl SftpClient {
@@ -160,9 +164,7 @@ impl SftpClient {
                 .push(entry_from_metadata(name, entry_path, &metadata));
         }
 
-        listing
-            .entries
-            .sort_by(|left, right| left.name.cmp(&right.name));
+        sort_entries(&mut listing.entries);
         Ok(listing)
     }
 
@@ -302,6 +304,74 @@ mod tests {
         assert_eq!(remote_name("/tmp/dir/"), "dir");
         assert_eq!(remote_name("/"), "/");
         assert_eq!(remote_name("relative.txt"), "relative.txt");
+    }
+
+    fn attributes(permissions: u32, size: u64, mtime: u32) -> FileAttributes {
+        FileAttributes {
+            permissions: Some(permissions),
+            size: Some(size),
+            mtime: Some(mtime),
+            ..FileAttributes::default()
+        }
+    }
+
+    #[test]
+    fn entry_from_metadata_maps_kind_size_time_and_masked_mode() {
+        let file = entry_from_metadata(
+            "a.txt".into(),
+            "/tmp/a.txt".into(),
+            &attributes(0o100_644, 12, 1_700_000_000),
+        );
+        assert_eq!(file.kind, RemoteEntryKind::File);
+        assert_eq!(file.size, 12);
+        assert_eq!(file.modified, Some(1_700_000_000));
+        assert_eq!(file.mode, Some(0o644), "file-type bits must be masked");
+
+        let dir = entry_from_metadata(
+            "docs".into(),
+            "/tmp/docs".into(),
+            &attributes(0o040_750, 4096, 1_700_000_001),
+        );
+        assert_eq!(dir.kind, RemoteEntryKind::Dir);
+        assert_eq!(dir.mode, Some(0o750));
+
+        let symlink = entry_from_metadata(
+            "link".into(),
+            "/tmp/link".into(),
+            &attributes(0o120_777, 7, 1_700_000_002),
+        );
+        assert_eq!(symlink.kind, RemoteEntryKind::Symlink);
+        assert_eq!(symlink.mode, Some(0o777));
+
+        let unknown = entry_from_metadata(
+            "socket".into(),
+            "/tmp/socket".into(),
+            &FileAttributes::default(),
+        );
+        assert_eq!(unknown.kind, RemoteEntryKind::Other);
+        assert_eq!(unknown.size, 0);
+        assert_eq!(unknown.modified, None);
+        assert_eq!(unknown.mode, None);
+    }
+
+    #[test]
+    fn entries_sort_by_name_bytes() {
+        let mut entries = ["快速.txt", "alpha.txt", "Zeta.txt", "笔记.md"]
+            .into_iter()
+            .map(|name| RemoteEntry {
+                name: name.to_owned(),
+                path: format!("/tmp/{name}"),
+                kind: RemoteEntryKind::File,
+                size: 0,
+                modified: None,
+                mode: None,
+            })
+            .collect::<Vec<_>>();
+
+        sort_entries(&mut entries);
+
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["Zeta.txt", "alpha.txt", "快速.txt", "笔记.md"]);
     }
 
     #[test]

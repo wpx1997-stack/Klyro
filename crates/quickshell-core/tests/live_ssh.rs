@@ -349,14 +349,16 @@ async fn sftp_stat_and_file_operations() {
         .await
         .expect("chmod should succeed");
     let meta = sftp.stat(&file).await.expect("stat after chmod");
-    assert_eq!(meta.mode.map(|mode| mode & 0o777), Some(0o640));
+    assert_eq!(meta.mode, Some(0o640), "mode must exclude file-type bits");
 
     let listing = sftp.list_dir(&base).await.expect("list should succeed");
     assert_eq!(listing.hidden_non_utf8, 0);
-    assert!(
-        listing.entries.iter().any(|entry| entry.name == "note.txt"),
-        "created file should be listed: {listing:?}"
-    );
+    let listed = listing
+        .entries
+        .iter()
+        .find(|entry| entry.name == "note.txt")
+        .expect("created file should be listed");
+    assert_eq!(listed.mode, Some(0o640), "listing mode must be masked");
 
     let renamed = join_remote(&base, "renamed.txt").expect("renamed path should be valid");
     sftp.rename(&file, &renamed)
@@ -395,6 +397,72 @@ async fn sftp_stat_and_file_operations() {
         .exec(&cleanup)
         .await
         .expect("post-test cleanup should succeed");
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn sftp_hides_non_utf8_names_in_listing() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+
+    let mut client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+    let sftp = client.open_sftp().await.expect("sftp should open");
+
+    let home = sftp
+        .canonicalize(".")
+        .await
+        .expect("canonicalize . should succeed");
+    let base = join_remote(
+        &home,
+        &format!("quickshell-sftp-nonutf8-{}", std::process::id()),
+    )
+    .expect("test directory name should be valid");
+    let cleanup = format!("rm -rf -- '{}'", base);
+
+    // `\377` (0xFF) is not valid UTF-8; bash's printf emits it literally.
+    let setup = format!(
+        "mkdir -p '{base}' && printf 'hello' > '{base}/note.txt' && printf 'x' > \"{base}/$(printf 'bad\\377.txt')\""
+    );
+    client
+        .exec(&cleanup)
+        .await
+        .expect("pre-test cleanup should succeed");
+    let output = client
+        .exec(&setup)
+        .await
+        .expect("setup command should succeed");
+    assert_eq!(
+        output.exit_status,
+        Some(0),
+        "setup must create the non-UTF-8 file: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let listing = sftp.list_dir(&base).await.expect("list should succeed");
+    assert_eq!(
+        listing.hidden_non_utf8, 1,
+        "exactly one lossy name should be hidden: {listing:?}"
+    );
+    assert!(
+        listing
+            .entries
+            .iter()
+            .all(|entry| !entry.name.contains('\u{FFFD}')),
+        "lossy names must not leak into entries: {listing:?}"
+    );
+    assert!(
+        listing.entries.iter().any(|entry| entry.name == "note.txt"),
+        "normal sibling must still be listed: {listing:?}"
+    );
+    assert_eq!(
+        listing.entries.len(),
+        1,
+        "only the UTF-8 sibling should remain: {listing:?}"
+    );
+
+    let _ = client.exec(&cleanup).await;
 }
 
 #[tokio::test]

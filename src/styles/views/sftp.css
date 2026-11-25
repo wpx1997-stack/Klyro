@@ -24,8 +24,10 @@
     flex: none;
     min-height: 32px;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
+    row-gap: 2px;
     padding: 3px var(--qs-space-1);
     border-bottom: 1px solid var(--qs-color-border);
     background: var(--qs-color-bg-elevated);
@@ -33,6 +35,25 @@
   .qs-sftp-toolbar-spacer {
     flex: 1;
     min-width: 0;
+  }
+  /*
+   * The action cluster wraps inside itself so the placement and collapse
+   * controls stay reachable at the 18% minimum panel width instead of being
+   * clipped by the host.
+   */
+  .qs-sftp-toolbar-actions {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
+  }
+  .qs-sftp-toolbar .qs-sftp-icon-btn,
+  .qs-sftp-toolbar .qs-sftp-follow {
+    flex: none;
   }
   .qs-sftp-icon-btn {
     width: 24px;
@@ -178,7 +199,7 @@
   }
   .qs-sftp-row {
     display: grid;
-    grid-template-columns: 15px minmax(0, 1fr) 52px 34px 74px;
+    grid-template-columns: 15px minmax(0, 1fr) 52px 34px max-content;
     align-items: center;
     gap: var(--qs-space-1);
     padding: 2px var(--qs-space-2);

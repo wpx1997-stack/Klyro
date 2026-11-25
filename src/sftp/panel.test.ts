@@ -1,6 +1,13 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteEntry } from "../ipc/types";
 import { SftpPanel, formatModified } from "./panel";
+
+const sftpCss = readFileSync(
+  resolve(process.cwd(), "src/styles/views/sftp.css"),
+  "utf8",
+);
 
 function entry(overrides: Partial<RemoteEntry> & { path: string }): RemoteEntry {
   return {
@@ -513,6 +520,7 @@ describe("SftpPanel", () => {
     );
     expect(row.title).toContain(formatModified(1_700_000_000, false));
     expect(row.title).toContain("权限 644");
+    expect(row.title).toContain("README.md");
 
     panel.setPlacement("bottom");
     expect(panel.element.classList.contains("is-placement-bottom")).toBe(true);
@@ -549,6 +557,35 @@ describe("SftpPanel", () => {
     expect(button.title).toBe("文件区移至左侧");
     expect(button.querySelector("use")!.getAttribute("href")).toBe(
       "#i-panel-left",
+    );
+  });
+
+  it("reserves the full timestamp width in bottom placement", () => {
+    const rowRule = /\.qs-sftp-row\s*\{([^}]*)\}/.exec(sftpCss)?.[1] ?? "";
+    expect(rowRule).toContain("max-content");
+    const leftRule =
+      /\.qs-sftp\.is-placement-left \.qs-sftp-row\s*\{([^}]*)\}/.exec(
+        sftpCss,
+      )?.[1] ?? "";
+    expect(leftRule).toContain("15px minmax(0, 1fr) 52px 62px");
+  });
+
+  it("keeps the placement control in a wrapping toolbar action group", () => {
+    const { api } = fakeApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+
+    const actions = panel.element.querySelector<HTMLElement>(
+      ".qs-sftp-toolbar-actions",
+    );
+    expect(actions).not.toBeNull();
+    expect(actions!.querySelector(".qs-sftp-placement")).not.toBeNull();
+    expect(actions!.querySelector(".qs-sftp-collapse")).not.toBeNull();
+    expect(sftpCss).toMatch(
+      /\.qs-sftp-toolbar\s*\{[^}]*flex-wrap:\s*wrap/s,
+    );
+    expect(sftpCss).toMatch(
+      /\.qs-sftp-toolbar-actions\s*\{[^}]*flex-wrap:\s*wrap/s,
     );
   });
 });

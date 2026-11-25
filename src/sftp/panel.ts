@@ -279,12 +279,13 @@ export class SftpPanel {
       this.followButton,
       el("div", "qs-sftp-toolbar-spacer"),
     ];
+    const actions = el("div", "qs-sftp-toolbar-actions");
 
     const uploadFile = iconButton("i-upload", "上传文件");
     uploadFile.classList.add("qs-sftp-upload-file");
     uploadFile.disabled = !this.transfer || !options.picker;
     uploadFile.addEventListener("click", () => void this.pickAndUpload("files"));
-    toolbar.push(uploadFile);
+    actions.append(uploadFile);
 
     const uploadFolder = iconButton("i-folder-plus", "上传文件夹");
     uploadFolder.classList.add("qs-sftp-upload-folder");
@@ -292,14 +293,14 @@ export class SftpPanel {
     uploadFolder.addEventListener("click", () =>
       void this.pickAndUpload("folder"),
     );
-    toolbar.push(uploadFolder);
+    actions.append(uploadFolder);
 
     const download = iconButton("i-download", "下载");
     download.classList.add("qs-sftp-download");
     download.disabled = true;
     download.addEventListener("click", () => void this.downloadSelection());
     this.downloadButton = download;
-    toolbar.push(download);
+    actions.append(download);
 
     if (this.transfer) {
       this.transferButton = el("button", "qs-icon-btn qs-sftp-icon-btn qs-sftp-transfer-toggle", [
@@ -320,14 +321,14 @@ export class SftpPanel {
       this.transferBadge = this.transferButton.querySelector<HTMLElement>(
         ".qs-sftp-transfer-count",
       );
-      toolbar.push(this.transferButton);
+      actions.append(this.transferButton);
     } else {
       this.transferButton = null;
       this.transferBadge = null;
     }
 
-    toolbar.push(this.placementButton);
-    toolbar.push(this.collapseButton);
+    actions.append(this.placementButton, this.collapseButton);
+    toolbar.push(actions);
     this.toolbar = el("div", "qs-sftp-toolbar", toolbar);
 
     this.breadcrumb = el("nav", "qs-sftp-breadcrumb");
@@ -1351,6 +1352,7 @@ export class SftpPanel {
     row.setAttribute("aria-selected", "false");
     row.setAttribute("aria-posinset", String(index + 1));
     const details = [
+      entry.name,
       formatModified(entry.modified, false),
       `权限 ${permissions}`,
     ];

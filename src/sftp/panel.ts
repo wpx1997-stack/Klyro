@@ -8,7 +8,7 @@
  * the per-tab transfer panel. `onOpenFile` is the editor extension point.
  */
 
-import type { SftpApi } from "../ipc/commands";
+import type { SftpApi, SftpFileOpsApi } from "../ipc/commands";
 import { toIpcError } from "../ipc/errors";
 import type { RemoteEntry, TransferPlanSummary } from "../ipc/types";
 import { el, icon, showToast } from "../lib/dom";
@@ -17,6 +17,13 @@ import {
   type SftpDownloadPicker,
 } from "./download";
 import { resolveDropTarget } from "./drop-target";
+import {
+  changePermissions,
+  createEntry as createRemoteEntry,
+  deleteEntry as deleteRemoteEntry,
+  openFileOpsMenu,
+  renameEntry as renameRemoteEntry,
+} from "./file-ops";
 import {
   SftpStore,
   visibleEntries,
@@ -31,6 +38,13 @@ export type SftpBrowseApi = Pick<
   "sftpList" | "sftpCanonicalize" | "sftpClose"
 >;
 
+/**
+ * Browse commands plus the optional mutating file operations. Existing
+ * browse-only tests can keep injecting the smaller fake; the context-menu
+ * actions become unavailable when the operations are omitted.
+ */
+export type SftpPanelApi = SftpBrowseApi & Partial<SftpFileOpsApi>;
+
 /** Native dialog picker; injected so panel tests never touch Tauri. */
 export interface SftpUploadPicker {
   pickFiles(): Promise<string[] | null>;
@@ -38,7 +52,7 @@ export interface SftpUploadPicker {
 }
 
 export interface SftpPanelOptions {
-  api: SftpBrowseApi;
+  api: SftpPanelApi;
   /** Per-tab transfer queue; omitted in browse-only tests. */
   transfer?: TransferStore;
   /** Toolbar upload dialogs (main.ts wires the Tauri dialog plugin). */
@@ -53,6 +67,8 @@ export interface SftpPanelOptions {
   confirmDownloadConflicts?: (summary: TransferPlanSummary) => Promise<boolean>;
   /** Reports upload/cancel failures (defaults to a toast). */
   onTransferError?: (message: string) => void;
+  /** Reports create/rename/delete/chmod failures (defaults to a toast). */
+  onOperationError?: (message: string) => void;
   /** Injected in tests; defaults to a new store bound to the same API. */
   store?: SftpStore;
   /** Double-click on a regular file (Task 7/8 editor hook). */
@@ -144,6 +160,8 @@ export class SftpPanel {
   readonly store: SftpStore;
 
   private readonly api: SftpBrowseApi;
+  /** Present only when the injected API implements every mutating command. */
+  private readonly fileOpsApi: SftpFileOpsApi | null;
   private readonly options: SftpPanelOptions;
   private readonly toolbar: HTMLElement;
   private readonly body: HTMLElement;
@@ -177,6 +195,15 @@ export class SftpPanel {
   constructor(options: SftpPanelOptions) {
     this.options = options;
     this.api = options.api;
+    const candidate = options.api;
+    this.fileOpsApi =
+      candidate.sftpMkdir &&
+      candidate.sftpCreateFile &&
+      candidate.sftpRename &&
+      candidate.sftpRemove &&
+      candidate.sftpChmod
+        ? (candidate as SftpFileOpsApi)
+        : null;
     this.store = options.store ?? new SftpStore(options.api);
     this.idBase = `qs-sftp-${++panelSequence}`;
 
@@ -304,6 +331,13 @@ export class SftpPanel {
 
     this.state = el("div", "qs-sftp-state");
     this.state.hidden = true;
+
+    this.list.addEventListener("contextmenu", (event) =>
+      this.handleContextMenu(event),
+    );
+    this.state.addEventListener("contextmenu", (event) =>
+      this.handleContextMenu(event),
+    );
 
     const bodyChildren: Node[] = [
       this.breadcrumb,
@@ -519,36 +553,8 @@ export class SftpPanel {
    */
   async downloadSelection(): Promise<void> {
     const entry = this.selectedEntry();
-    const transfer = this.transfer;
-    const picker = this.options.downloadPicker;
-    const terminalId = this.terminalIdValue;
-    if (!entry || !transfer || !picker) {
-      return;
-    }
-    if (!terminalId) {
-      this.notifyUnavailable("下载");
-      return;
-    }
-    if (entry.kind !== "file" && entry.kind !== "dir") {
-      return;
-    }
-    if (this.picking) {
-      return;
-    }
-    this.picking = true;
-    try {
-      await startDownload(entry, {
-        terminalId,
-        transfer,
-        picker,
-        returnFocus: this.downloadButton,
-        confirmScale: this.options.confirmDownloadScale,
-        confirmConflicts: this.options.confirmDownloadConflicts,
-      });
-    } catch (error) {
-      this.reportTransferError(toIpcError(error).message);
-    } finally {
-      this.picking = false;
+    if (entry) {
+      await this.downloadEntry(entry);
     }
   }
 
@@ -613,6 +619,240 @@ export class SftpPanel {
   }
 
   // -------------------------------------------------------------------------
+  // File operation context menus
+  // -------------------------------------------------------------------------
+
+  private handleContextMenu(event: MouseEvent): void {
+    if (!this.store.snapshot().path) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.target instanceof Element ? event.target : null;
+    const row = target?.closest<HTMLElement>(".qs-sftp-row") ?? null;
+    if (row && this.list.contains(row)) {
+      const entry = this.store
+        .snapshot()
+        .entries.find((item) => item.path === row.dataset.path);
+      if (entry) {
+        this.openRowMenu(entry, { x: event.clientX, y: event.clientY });
+      }
+      return;
+    }
+    this.openBlankMenu({ x: event.clientX, y: event.clientY });
+  }
+
+  private openRowMenu(
+    entry: RemoteEntry,
+    position: { x: number; y: number } | { anchor: HTMLElement },
+  ): void {
+    if (!this.terminalIdValue) {
+      this.notifyUnavailable("操作");
+      return;
+    }
+    this.store.select(entry.path);
+    openFileOpsMenu({
+      entry,
+      canDownload: this.canDownloadEntry(entry),
+      ...position,
+      returnFocus: () => this.list,
+      actions: {
+        download: () => void this.downloadEntry(entry),
+        rename: () => void this.renameSelected(entry),
+        delete: () => void this.removeEntry(entry),
+        permissions: () => void this.editPermissions(entry),
+        newFile: () => undefined,
+        newFolder: () => undefined,
+        refresh: () => void this.store.refresh(),
+      },
+    });
+  }
+
+  private openBlankMenu(
+    position: { x: number; y: number } | { anchor: HTMLElement },
+  ): void {
+    const currentPath = this.store.snapshot().path;
+    if (!currentPath) {
+      return;
+    }
+    openFileOpsMenu({
+      entry: null,
+      canDownload: false,
+      ...position,
+      returnFocus: () => this.dropTree(),
+      actions: {
+        download: () => undefined,
+        rename: () => undefined,
+        delete: () => undefined,
+        permissions: () => undefined,
+        newFile: () => void this.createNewEntry("file"),
+        newFolder: () => void this.createNewEntry("dir"),
+        refresh: () => void this.store.refresh(),
+      },
+    });
+  }
+
+  private rowElement(path: string): HTMLElement | null {
+    return (
+      Array.from(
+        this.list.querySelectorAll<HTMLElement>(".qs-sftp-row"),
+      ).find((row) => row.dataset.path === path) ?? null
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // File operations
+  // -------------------------------------------------------------------------
+
+  private async downloadEntry(entry: RemoteEntry): Promise<void> {
+    const transfer = this.transfer;
+    const picker = this.options.downloadPicker;
+    const terminalId = this.terminalIdValue;
+    if (!transfer || !picker) {
+      return;
+    }
+    if (!terminalId) {
+      this.notifyUnavailable("下载");
+      return;
+    }
+    if (entry.kind !== "file" && entry.kind !== "dir") {
+      return;
+    }
+    if (this.picking) {
+      return;
+    }
+    this.picking = true;
+    try {
+      await startDownload(entry, {
+        terminalId,
+        transfer,
+        picker,
+        returnFocus: this.downloadButton,
+        confirmScale: this.options.confirmDownloadScale,
+        confirmConflicts: this.options.confirmDownloadConflicts,
+      });
+    } catch (error) {
+      this.reportTransferError(toIpcError(error).message);
+    } finally {
+      this.picking = false;
+    }
+  }
+
+  private async createNewEntry(kind: "file" | "dir"): Promise<void> {
+    const context = this.fileOperationContext(
+      kind === "file" ? "新建文件" : "新建文件夹",
+    );
+    if (!context) {
+      return;
+    }
+    try {
+      const target = await createRemoteEntry(kind, {
+        api: context.api,
+        terminalId: context.terminalId,
+        currentDir: context.currentDir,
+        returnFocus: () => this.list,
+      });
+      if (target === null) {
+        return;
+      }
+      await this.store.refresh();
+      this.store.select(target);
+    } catch (error) {
+      this.reportOperationError(toIpcError(error).message);
+    }
+  }
+
+  private async renameSelected(entry: RemoteEntry): Promise<void> {
+    const context = this.fileOperationContext("重命名");
+    if (!context) {
+      return;
+    }
+    try {
+      const target = await renameRemoteEntry(entry, {
+        api: context.api,
+        terminalId: context.terminalId,
+        returnFocus: () => this.list,
+      });
+      if (target === null) {
+        return;
+      }
+      await this.store.refresh();
+      this.store.select(target);
+    } catch (error) {
+      this.reportOperationError(toIpcError(error).message);
+    }
+  }
+
+  private async removeEntry(entry: RemoteEntry): Promise<void> {
+    const context = this.fileOperationContext("删除");
+    if (!context) {
+      return;
+    }
+    try {
+      const removed = await deleteRemoteEntry(entry, {
+        api: context.api,
+        terminalId: context.terminalId,
+        returnFocus: () => this.list,
+      });
+      if (removed) {
+        await this.store.refresh();
+      }
+    } catch (error) {
+      this.reportOperationError(toIpcError(error).message);
+    }
+  }
+
+  private async editPermissions(entry: RemoteEntry): Promise<void> {
+    const context = this.fileOperationContext("修改权限");
+    if (!context) {
+      return;
+    }
+    const saved = await changePermissions(entry, {
+      api: context.api,
+      terminalId: context.terminalId,
+      returnFocus: () => this.list,
+      onError: (message) => this.reportOperationError(message),
+    });
+    if (saved) {
+      await this.store.refresh();
+    }
+  }
+
+  private fileOperationContext(
+    action: string,
+  ): { api: SftpFileOpsApi; terminalId: string; currentDir: string } | null {
+    const api = this.fileOpsApi;
+    if (!api) {
+      showToast("warning", "操作不可用", "当前版本未提供文件操作命令");
+      return null;
+    }
+    const terminalId = this.terminalIdValue;
+    const currentDir = this.store.snapshot().path;
+    if (!terminalId || !currentDir) {
+      showToast("warning", `无法${action}`, "请先连接会话并打开远端目录");
+      return null;
+    }
+    return { api, terminalId, currentDir };
+  }
+
+  private canDownloadEntry(entry: RemoteEntry): boolean {
+    return (
+      Boolean(this.transfer) &&
+      Boolean(this.options.downloadPicker) &&
+      this.terminalIdValue !== null &&
+      (entry.kind === "file" || entry.kind === "dir")
+    );
+  }
+
+  private reportOperationError(message: string): void {
+    if (this.options.onOperationError) {
+      this.options.onOperationError(message);
+      return;
+    }
+    showToast("error", "操作失败", message);
+  }
+
+  // -------------------------------------------------------------------------
   // Upload / transfer helpers
   // -------------------------------------------------------------------------
 
@@ -643,7 +883,7 @@ export class SftpPanel {
     }
   }
 
-  private notifyUnavailable(action: "上传" | "下载" = "上传"): void {
+  private notifyUnavailable(action: "上传" | "下载" | "操作" = "上传"): void {
     showToast("warning", `无法${action}`, "请先连接会话");
   }
 
@@ -713,13 +953,8 @@ export class SftpPanel {
     );
 
     const selected = this.selectedEntry();
-    const canDownload =
-      Boolean(this.transfer) &&
-      Boolean(this.options.downloadPicker) &&
-      this.terminalIdValue !== null &&
-      selected !== null &&
-      (selected.kind === "file" || selected.kind === "dir");
-    this.downloadButton.disabled = !canDownload;
+    this.downloadButton.disabled =
+      selected === null || !this.canDownloadEntry(selected);
 
     if (this.filterInput.value !== state.filter) {
       this.filterInput.value = state.filter;
@@ -916,10 +1151,30 @@ export class SftpPanel {
   private handleListKeydown(event: KeyboardEvent): void {
     const state = this.store.snapshot();
     const entries = visibleEntries(state.entries, state.filter);
+    const index = entries.findIndex((entry) => entry.path === state.selection);
+
+    if (
+      event.key === "ContextMenu" ||
+      (event.key === "F10" && event.shiftKey)
+    ) {
+      if (!state.path) {
+        return;
+      }
+      event.preventDefault();
+      if (index >= 0) {
+        const entry = entries[index];
+        this.openRowMenu(entry, {
+          anchor: this.rowElement(entry.path) ?? this.list,
+        });
+      } else {
+        this.openBlankMenu({ anchor: this.dropTree() });
+      }
+      return;
+    }
+
     if (entries.length === 0) {
       return;
     }
-    const index = entries.findIndex((entry) => entry.path === state.selection);
     let next = index;
 
     switch (event.key) {

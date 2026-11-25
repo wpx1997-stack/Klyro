@@ -86,6 +86,12 @@ export interface SftpApi {
   sftpClose(terminalId: string): Promise<void>;
 }
 
+/** Mutating SFTP commands used by the file-ops menu and permission editor. */
+export type SftpFileOpsApi = Pick<
+  SftpApi,
+  "sftpMkdir" | "sftpCreateFile" | "sftpRename" | "sftpRemove" | "sftpChmod"
+>;
+
 export interface AppApi {
   listFolders(): Promise<Folder[]>;
   listSessions(): Promise<Session[]>;

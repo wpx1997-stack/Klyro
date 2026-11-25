@@ -715,4 +715,131 @@
     color: var(--qs-color-warning);
     font-size: var(--qs-fs-sm);
   }
+
+  /* ---- New file/folder and rename dialogs ---- */
+  .qs-sftp-name-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--qs-space-2);
+    min-width: min(360px, 60vw);
+  }
+  .qs-sftp-name-input {
+    font-family: var(--qs-font-mono);
+  }
+  .qs-sftp-name-foot {
+    justify-content: flex-end;
+  }
+
+  /* ---- Permission editor ---- */
+  .qs-sftp-perm {
+    display: flex;
+    flex-direction: column;
+    gap: var(--qs-space-2);
+    min-width: min(380px, 62vw);
+  }
+  .qs-sftp-perm-path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--qs-color-text-faint);
+    font-family: var(--qs-font-mono);
+    font-size: var(--qs-fs-xs);
+  }
+  .qs-sftp-perm-grid {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    overflow: hidden;
+    border: 1px solid var(--qs-color-border);
+    border-radius: var(--qs-radius-sm);
+  }
+  .qs-sftp-perm-grid th {
+    padding: 6px 8px;
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+    font-weight: 600;
+    text-align: center;
+  }
+  .qs-sftp-perm-head th {
+    border-bottom: 1px solid var(--qs-color-border);
+  }
+  .qs-sftp-perm-row {
+    padding-left: var(--qs-space-3);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .qs-sftp-perm-grid tbody th,
+  .qs-sftp-perm-cell {
+    border-top: 1px solid var(--qs-color-border);
+  }
+  .qs-sftp-perm-grid tbody tr:first-child th,
+  .qs-sftp-perm-grid tbody tr:first-child .qs-sftp-perm-cell {
+    border-top: none;
+  }
+  .qs-sftp-perm-cell {
+    text-align: center;
+    vertical-align: middle;
+  }
+  .qs-sftp-perm-checkbox {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    accent-color: var(--qs-color-accent);
+    cursor: pointer;
+  }
+  .qs-sftp-perm-recursive {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--qs-space-2);
+    padding: var(--qs-space-2);
+    border: 1px solid var(--qs-color-border);
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text-muted);
+    font-size: var(--qs-fs-sm);
+    line-height: 1.4;
+    cursor: pointer;
+  }
+  .qs-sftp-perm-recursive[hidden] {
+    display: none;
+  }
+  .qs-sftp-perm-recursive input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    margin: 1px 0 0;
+    flex: none;
+    accent-color: var(--qs-color-accent);
+  }
+  .qs-sftp-perm-recursive-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .qs-sftp-perm-recursive-text small {
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+  }
+  .qs-sftp-perm-note {
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+    line-height: 1.5;
+  }
+  .qs-sftp-perm-error {
+    padding: var(--qs-space-1) var(--qs-space-2);
+    border: 1px solid var(--qs-color-danger);
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-danger-soft);
+    color: var(--qs-color-danger);
+    font-size: var(--qs-fs-xs);
+    overflow-wrap: anywhere;
+  }
+  .qs-sftp-perm-error[hidden] {
+    display: none;
+  }
+  .qs-sftp-perm-foot {
+    justify-content: flex-end;
+  }
 }

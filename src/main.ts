@@ -129,6 +129,7 @@ async function boot(): Promise<void> {
           },
           onCollapseChange: (collapsed) =>
             workspaceView.setSftpCollapsed(tabId, collapsed),
+          readClipboardFiles: () => api.readClipboardFiles(),
           onOpenFile: (entry) => {
             void openEditor({
               api,

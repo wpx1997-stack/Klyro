@@ -71,6 +71,11 @@ export interface SftpPanelOptions {
   onOperationError?: (message: string) => void;
   /** Injected in tests; defaults to a new store bound to the same API. */
   store?: SftpStore;
+  /**
+   * Reads local file/folder paths from the OS clipboard for Ctrl+V upload.
+   * Omitted in browse-only tests and on platforms without file-list support.
+   */
+  readClipboardFiles?: () => Promise<string[]>;
   /** Double-click on a regular file (Task 7/8 editor hook). */
   onOpenFile?: (entry: RemoteEntry) => void;
   /** Lets the workspace hide/restore the left column. */
@@ -191,6 +196,8 @@ export class SftpPanel {
   private dropRow: HTMLElement | null = null;
   /** Prevents a double-click from opening two native dialogs/plans. */
   private picking = false;
+  /** Upload tasks whose completion already refreshed the tree. */
+  private readonly refreshedUploads = new Set<string>();
 
   constructor(options: SftpPanelOptions) {
     this.options = options;
@@ -355,10 +362,16 @@ export class SftpPanel {
 
     this.element = el("section", "qs-sftp", [this.toolbar, this.body]);
     this.element.setAttribute("aria-label", "SFTP 文件");
+    this.element.addEventListener("keydown", (event) =>
+      this.handlePanelKeydown(event),
+    );
 
     this.unsubscribe = this.store.subscribe(() => this.render());
     this.transferUnsubscribe = this.transfer
-      ? this.transfer.subscribe(() => this.renderTransferState())
+      ? this.transfer.subscribe(() => {
+          this.renderTransferState();
+          this.refreshFinishedUploads();
+        })
       : null;
     this.render();
     this.renderTransferState();
@@ -481,6 +494,7 @@ export class SftpPanel {
     }
     this.store.reset();
     this.transfer?.reset();
+    this.refreshedUploads.clear();
     this.clearDropHighlight();
   }
 
@@ -515,8 +529,8 @@ export class SftpPanel {
    * Uploads local paths into `targetDir` through the transfer store.
    *
    * The preflight summary is confirmed exactly once; declining discards the
-   * backend plan. A successful start refreshes the current directory so new
-   * entries appear as soon as the transfer begins.
+   * backend plan. The tree refreshes when a task completes, not when it
+   * starts, so the new entries are actually visible.
    */
   async uploadPaths(targetDir: string, paths: string[]): Promise<void> {
     const transfer = this.transfer;
@@ -535,11 +549,79 @@ export class SftpPanel {
           summary.conflicts.length > 0 || summary.warnings.length > 0
             ? confirmTransferSummary(summary, this.element)
             : true);
-      const taskId = await transfer.startUpload(terminalId, targetDir, paths, {
-        confirm,
-      });
-      if (taskId && this.store.snapshot().path === targetDir) {
+      await transfer.startUpload(terminalId, targetDir, paths, { confirm });
+    } catch (error) {
+      this.reportTransferError(toIpcError(error).message);
+    }
+  }
+
+  /** Refreshes once per finished upload task that actually wrote files. */
+  private refreshFinishedUploads(): void {
+    const transfer = this.transfer;
+    if (!transfer || !this.terminalIdValue) {
+      return;
+    }
+    for (const task of transfer.snapshot().tasks) {
+      if (task.direction !== "upload") {
+        continue;
+      }
+      const finished =
+        task.status === "done" ||
+        task.status === "cancelled" ||
+        task.status === "failed";
+      if (!finished || this.refreshedUploads.has(task.taskId)) {
+        continue;
+      }
+      this.refreshedUploads.add(task.taskId);
+      // Always refresh after a finished upload: folders (including empty ones)
+      // can be created even when no file was transferred, and partial uploads
+      // must appear after cancel/failure too.
+      if (!this.store.snapshot().loading) {
         void this.store.refresh();
+      }
+    }
+  }
+
+  /**
+   * Ctrl/Cmd+V in the file panel uploads files copied in Explorer.
+   * Text fields keep their native paste, and the terminal never sees this
+   * handler, so shell text paste is untouched.
+   */
+  private handlePanelKeydown(event: KeyboardEvent): void {
+    if (
+      !(event.ctrlKey || event.metaKey) ||
+      event.altKey ||
+      event.shiftKey ||
+      event.key.toLowerCase() !== "v"
+    ) {
+      return;
+    }
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    if (!this.options.readClipboardFiles) {
+      return;
+    }
+    event.preventDefault();
+    void this.pasteClipboardUpload();
+  }
+
+  private async pasteClipboardUpload(): Promise<void> {
+    const read = this.options.readClipboardFiles;
+    const path = this.store.snapshot().path;
+    if (!read || !this.terminalIdValue || !path) {
+      return;
+    }
+    try {
+      const paths = await read();
+      if (paths.length > 0) {
+        await this.uploadPaths(path, paths);
       }
     } catch (error) {
       this.reportTransferError(toIpcError(error).message);

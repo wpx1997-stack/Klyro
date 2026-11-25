@@ -105,6 +105,8 @@ export interface AppApi {
   duplicateSession(id: string): Promise<Session>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
   getAppInfo(): Promise<AppInfo>;
+  /** File/folder paths copied in Explorer; empty for text/image clipboards. */
+  readClipboardFiles(): Promise<string[]>;
   testConnection(request: TestConnectionRequest): Promise<TestConnectionResult>;
   /**
    * Opens a real PTY. Both channels must exist before invoking so the first
@@ -135,6 +137,7 @@ export const api: AppApi & SftpApi = {
   duplicateSession: (id) => call<Session>("duplicate_session", { id }),
   updateSettings: (settings) => call<AppSettings>("update_settings", { settings }),
   getAppInfo: () => call<AppInfo>("get_app_info"),
+  readClipboardFiles: () => call<string[]>("read_clipboard_files"),
   testConnection: (request) => call<TestConnectionResult>("test_connection", { request }),
   connectSession: (request, onData, onEvent) => {
     // `onData` carries `InvokeResponseBody::Raw`, exposed as an ArrayBuffer.

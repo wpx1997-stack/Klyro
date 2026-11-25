@@ -45,6 +45,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::clipboard::read_clipboard_files,
             commands::folders::list_folders,
             commands::folders::create_folder,
             commands::folders::rename_folder,

@@ -38,6 +38,7 @@ function makeApi(overrides: Partial<AppApi> = {}): AppApi {
     duplicateSession: vi.fn(),
     updateSettings: vi.fn(async (settings: AppSettings) => settings),
     getAppInfo: vi.fn(async () => appInfo),
+    readClipboardFiles: vi.fn(async () => []),
     testConnection: vi.fn(),
     connectSession: vi.fn(),
     terminalWrite: vi.fn(),

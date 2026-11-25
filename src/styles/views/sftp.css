@@ -684,4 +684,35 @@
   .qs-transfer-summary-foot {
     justify-content: flex-end;
   }
+
+  /* ---- Download scale confirmation ---- */
+  .qs-download-scale-metrics {
+    display: flex;
+    gap: var(--qs-space-2);
+  }
+  .qs-download-scale-metric {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--qs-space-2);
+    border: 1px solid var(--qs-color-border);
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-surface-2);
+  }
+  .qs-download-scale-label {
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+  }
+  .qs-download-scale-value {
+    color: var(--qs-color-text);
+    font-family: var(--qs-font-mono);
+    font-size: var(--qs-fs-lg);
+    font-weight: 600;
+  }
+  .qs-download-scale-reason {
+    color: var(--qs-color-warning);
+    font-size: var(--qs-fs-sm);
+  }
 }

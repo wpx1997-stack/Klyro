@@ -12,6 +12,10 @@ import type { SftpApi } from "../ipc/commands";
 import { toIpcError } from "../ipc/errors";
 import type { RemoteEntry, TransferPlanSummary } from "../ipc/types";
 import { el, icon, showToast } from "../lib/dom";
+import {
+  startDownload,
+  type SftpDownloadPicker,
+} from "./download";
 import { resolveDropTarget } from "./drop-target";
 import {
   SftpStore,
@@ -39,8 +43,14 @@ export interface SftpPanelOptions {
   transfer?: TransferStore;
   /** Toolbar upload dialogs (main.ts wires the Tauri dialog plugin). */
   picker?: SftpUploadPicker;
+  /** Toolbar download dialogs (Save-As / directory picker). */
+  downloadPicker?: SftpDownloadPicker;
   /** Conflict/warning summary; defaults to the shared modal. */
   confirmUpload?: (summary: TransferPlanSummary) => Promise<boolean>;
+  /** Download scale confirmation; defaults to the shared modal. */
+  confirmDownloadScale?: (summary: TransferPlanSummary) => Promise<boolean>;
+  /** Download conflict/warning summary; defaults to the shared modal. */
+  confirmDownloadConflicts?: (summary: TransferPlanSummary) => Promise<boolean>;
   /** Reports upload/cancel failures (defaults to a toast). */
   onTransferError?: (message: string) => void;
   /** Injected in tests; defaults to a new store bound to the same API. */
@@ -145,6 +155,7 @@ export class SftpPanel {
   private readonly upButton: HTMLButtonElement;
   private readonly followButton: HTMLButtonElement;
   private readonly collapseButton: HTMLButtonElement;
+  private readonly downloadButton: HTMLButtonElement;
   private readonly unsubscribe: () => void;
   private readonly transfer: TransferStore | null;
   private readonly transferPanel: TransferPanel | null;
@@ -229,6 +240,13 @@ export class SftpPanel {
       void this.pickAndUpload("folder"),
     );
     toolbar.push(uploadFolder);
+
+    const download = iconButton("i-download", "下载");
+    download.classList.add("qs-sftp-download");
+    download.disabled = true;
+    download.addEventListener("click", () => void this.downloadSelection());
+    this.downloadButton = download;
+    toolbar.push(download);
 
     if (this.transfer) {
       this.transferButton = el("button", "qs-icon-btn qs-sftp-icon-btn qs-sftp-transfer-toggle", [
@@ -492,6 +510,48 @@ export class SftpPanel {
     }
   }
 
+  /**
+   * Downloads the single selected file or directory.
+   *
+   * The target comes from the native dialogs: Save-As for files (intentional
+   * overwrite) and a parent-directory picker for folders. Scale and conflict
+   * confirmations live in `download.ts`; declining either discards the plan.
+   */
+  async downloadSelection(): Promise<void> {
+    const entry = this.selectedEntry();
+    const transfer = this.transfer;
+    const picker = this.options.downloadPicker;
+    const terminalId = this.terminalIdValue;
+    if (!entry || !transfer || !picker) {
+      return;
+    }
+    if (!terminalId) {
+      this.notifyUnavailable("下载");
+      return;
+    }
+    if (entry.kind !== "file" && entry.kind !== "dir") {
+      return;
+    }
+    if (this.picking) {
+      return;
+    }
+    this.picking = true;
+    try {
+      await startDownload(entry, {
+        terminalId,
+        transfer,
+        picker,
+        returnFocus: this.downloadButton,
+        confirmScale: this.options.confirmDownloadScale,
+        confirmConflicts: this.options.confirmDownloadConflicts,
+      });
+    } catch (error) {
+      this.reportTransferError(toIpcError(error).message);
+    } finally {
+      this.picking = false;
+    }
+  }
+
   /** Native drag-drop entry: coordinates are logical/CSS pixels. */
   async dropAt(paths: string[], x: number, y: number): Promise<void> {
     this.clearDropHighlight();
@@ -583,8 +643,19 @@ export class SftpPanel {
     }
   }
 
-  private notifyUnavailable(): void {
-    showToast("warning", "无法上传", "请先连接会话");
+  private notifyUnavailable(action: "上传" | "下载" = "上传"): void {
+    showToast("warning", `无法${action}`, "请先连接会话");
+  }
+
+  /** The selected entry from the last loaded listing, if any. */
+  private selectedEntry(): RemoteEntry | null {
+    const state = this.store.snapshot();
+    if (!state.selection) {
+      return null;
+    }
+    return (
+      state.entries.find((entry) => entry.path === state.selection) ?? null
+    );
   }
 
   /** The element used for blank-space hit testing (list or its empty state). */
@@ -640,6 +711,15 @@ export class SftpPanel {
       "aria-expanded",
       String(!this.collapsedValue),
     );
+
+    const selected = this.selectedEntry();
+    const canDownload =
+      Boolean(this.transfer) &&
+      Boolean(this.options.downloadPicker) &&
+      this.terminalIdValue !== null &&
+      selected !== null &&
+      (selected.kind === "file" || selected.kind === "dir");
+    this.downloadButton.disabled = !canDownload;
 
     if (this.filterInput.value !== state.filter) {
       this.filterInput.value = state.filter;

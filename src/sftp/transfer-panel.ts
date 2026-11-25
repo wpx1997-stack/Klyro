@@ -46,7 +46,7 @@ const FILE_STATUS_LABEL: Record<TransferFileStatus, string> = {
 };
 
 /** Formats byte counts compactly (1024-based). */
-function formatBytes(size: number): string {
+export function formatBytes(size: number): string {
   if (!Number.isFinite(size) || size < 0) {
     return "—";
   }

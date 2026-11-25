@@ -107,6 +107,24 @@ async function boot(): Promise<void> {
               return selected ? [selected] : [];
             },
           },
+          downloadPicker: {
+            saveFile: async (defaultName) => {
+              const { save } = await import("@tauri-apps/plugin-dialog");
+              return await save({
+                title: "下载到…",
+                defaultPath: defaultName,
+              });
+            },
+            pickDirectory: async () => {
+              const { open } = await import("@tauri-apps/plugin-dialog");
+              const selected = await open({
+                title: "选择下载文件夹",
+                directory: true,
+                multiple: false,
+              });
+              return selected ?? null;
+            },
+          },
           onCollapseChange: (collapsed) =>
             workspaceView.setSftpCollapsed(tabId, collapsed),
         }),

@@ -12,4 +12,6 @@ pub use planner::{
     LocalUploadScan, PlanFile, PlanKind, TransferDirection, TransferPlan, plan_download,
     plan_upload,
 };
-pub use worker::{EventSink, TaskOutcome, TaskQueue, TransferEvent, channel_sink, execute_plan};
+pub use worker::{
+    EventSink, FileCancellation, TaskOutcome, TaskQueue, TransferEvent, channel_sink, execute_plan,
+};

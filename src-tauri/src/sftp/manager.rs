@@ -15,7 +15,9 @@ use tokio::sync::Mutex;
 use crate::dto::TransferPlanSummary;
 use crate::error::CommandError;
 use crate::sftp::planner::{TransferPlan, plan_download, plan_upload};
-use crate::sftp::worker::{self, EventSink, TaskOutcome, TaskQueue, TransferEvent};
+use crate::sftp::worker::{
+    self, EventSink, FileCancellation, TaskOutcome, TaskQueue, TransferEvent,
+};
 use crate::terminal::TerminalManager;
 
 /// Cache contents plus the per-key generations used to detect close races.
@@ -211,6 +213,9 @@ enum TaskState {
 struct TaskControl {
     plan: TransferPlan,
     cancel: TransferCancel,
+    /// Per-file tokens, including the currently active file. Mutated by
+    /// `cancel_file` and by the worker as it advances through the plan.
+    file_cancel: Arc<std::sync::Mutex<FileCancellation>>,
     events: EventSink,
     state: TaskState,
 }
@@ -396,6 +401,7 @@ impl SftpManager {
             let task = TaskControl {
                 plan,
                 cancel: TransferCancel::new(),
+                file_cancel: Arc::new(std::sync::Mutex::new(FileCancellation::new())),
                 events: Arc::clone(&events),
                 state: TaskState::Queued,
             };
@@ -473,6 +479,34 @@ impl SftpManager {
                 task_id: task_id.to_owned(),
             });
         }
+        true
+    }
+
+    /// Cancels a single file inside a task without cancelling the task.
+    ///
+    /// A queued file is marked before it starts; an active file has its
+    /// combined transfer token signalled so the core stops and removes its
+    /// temporary file. The worker then emits `fileCancelled` and continues.
+    /// Unknown task/file ids are no-ops for idempotent frontend cleanup.
+    pub async fn cancel_file(&self, task_id: &str, file_id: &str) -> bool {
+        let tasks = self.transfers.tasks.lock().await;
+        let Some(control) = tasks.get(task_id) else {
+            return false;
+        };
+        if !control
+            .plan
+            .files
+            .iter()
+            .any(|file| file.file_id == file_id)
+        {
+            return false;
+        }
+
+        control
+            .file_cancel
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .cancel(file_id);
         true
     }
 
@@ -652,6 +686,7 @@ impl SftpManager {
             &control.plan,
             task_id,
             &control.cancel,
+            &control.file_cancel,
             &control.events,
         )
         .await;
@@ -731,7 +766,7 @@ mod tests {
         TransferEvent, TransferPlan, open_with_cache,
     };
     use crate::sftp::worker::EventSink;
-    use crate::sftp::{PlanKind, TransferDirection};
+    use crate::sftp::{PlanFile, PlanKind, TransferDirection};
     use crate::terminal::TerminalManager;
 
     /// Stand-in for a browsing session; identity is observable through the Arc.
@@ -1019,6 +1054,23 @@ mod tests {
             conflicts: Vec::new(),
             warnings: Vec::new(),
         }
+    }
+
+    fn plan_with_files(terminal_id: &str, files: &[&str]) -> TransferPlan {
+        let mut plan = plan(terminal_id);
+        plan.files = files
+            .iter()
+            .map(|file_id| PlanFile {
+                file_id: (*file_id).into(),
+                name: format!("{file_id}.txt"),
+                local_path: std::path::PathBuf::from(format!("C:/tmp/{file_id}.txt")),
+                remote_path: format!("/remote/{file_id}.txt"),
+                size: 1,
+            })
+            .collect();
+        plan.total_files = files.len() as u64;
+        plan.total_bytes = files.len() as u64;
+        plan
     }
 
     async fn store(manager: &SftpManager, terminal_id: &str) -> String {
@@ -1318,6 +1370,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancel_file_is_scoped_to_one_task_and_file() {
+        let runner = Arc::new(BlockingRunner::default());
+        let manager = SftpManager::with_runner(TerminalManager::default(), runner);
+        let (sink, events) = collector();
+
+        let plan_id = manager
+            .store_plan(plan_with_files("t1", &["f1", "f2"]))
+            .await
+            .unwrap()
+            .plan_id;
+        let task_id = manager.start(&plan_id, sink).await.unwrap();
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskStarted { task_id: id } if id == &task_id),
+        )
+        .await;
+
+        assert!(manager.cancel_file(&task_id, "f1").await);
+        assert!(
+            manager.cancel_file(&task_id, "f1").await,
+            "file cancellation must be idempotent"
+        );
+        assert!(!manager.cancel_file(&task_id, "missing").await);
+        assert!(!manager.cancel_file("missing-task", "f1").await);
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::TaskCancelled { .. }
+            )),
+            0,
+            "cancelling one file must not cancel the task"
+        );
+
+        assert!(manager.cancel(&task_id).await);
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskCancelled { task_id: id } if id == &task_id),
+        )
+        .await;
+    }
+
+    #[tokio::test]
     async fn cancelling_a_running_task_emits_task_cancelled() {
         let runner = Arc::new(BlockingRunner::default());
         let manager = SftpManager::with_runner(TerminalManager::default(), runner);
@@ -1344,6 +1438,14 @@ mod tests {
             )),
             0,
             "a cancelled task must not also finish successfully"
+        );
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::FileCancelled { .. }
+            )),
+            0,
+            "task cancellation must not be reported as file cancellation"
         );
         assert!(!manager.cancel(&task_id).await, "cancel must be idempotent");
     }

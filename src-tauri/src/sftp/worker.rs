@@ -5,7 +5,7 @@
 //! before it starts. Execution streams one file at a time through a dedicated
 //! SFTP channel and reports throttled progress events.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -81,6 +81,11 @@ pub enum TransferEvent {
         file_id: String,
         name: String,
         message: String,
+    },
+    FileCancelled {
+        task_id: String,
+        file_id: String,
+        name: String,
     },
     TaskDone {
         task_id: String,
@@ -164,6 +169,54 @@ impl TaskQueue {
     }
 }
 
+/// Per-file cancellation state for one running or queued task.
+///
+/// Tokens are created lazily: `cancel_file` and the worker both go through
+/// [`FileCancellation::token`], so a file cancelled before it starts shares the
+/// same token the worker will check later. `active` is informational and lets
+/// callers tell an active file from a queued one.
+#[derive(Debug, Default)]
+pub struct FileCancellation {
+    tokens: HashMap<String, TransferCancel>,
+    active: Option<String>,
+}
+
+impl FileCancellation {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the shared token for `file_id`, creating it on first use.
+    pub fn token(&mut self, file_id: &str) -> TransferCancel {
+        self.tokens.entry(file_id.to_owned()).or_default().clone()
+    }
+
+    /// Marks one file cancelled. Safe whether the file is queued or active.
+    pub fn cancel(&mut self, file_id: &str) {
+        self.token(file_id).cancel();
+    }
+
+    pub fn is_cancelled(&self, file_id: &str) -> bool {
+        self.tokens
+            .get(file_id)
+            .is_some_and(TransferCancel::is_cancelled)
+    }
+
+    pub fn activate(&mut self, file_id: &str) {
+        self.active = Some(file_id.to_owned());
+    }
+
+    pub fn clear_active(&mut self, file_id: &str) {
+        if self.active.as_deref() == Some(file_id) {
+            self.active = None;
+        }
+    }
+
+    pub fn active(&self) -> Option<&str> {
+        self.active.as_deref()
+    }
+}
+
 /// Executes one upload or download plan.
 ///
 /// File-level failures are reported as events and counted; the task continues
@@ -174,6 +227,7 @@ pub async fn execute_plan(
     plan: &TransferPlan,
     task_id: &str,
     cancel: &TransferCancel,
+    files: &Arc<Mutex<FileCancellation>>,
     events: &EventSink,
 ) -> Result<TaskOutcome, CommandError> {
     if cancel.is_cancelled() {
@@ -202,7 +256,7 @@ pub async fn execute_plan(
                     Err(_) => client.create_dir(dir).await?,
                 }
             }
-            run_upload_files(client, plan, task_id, cancel, events, &blocked_dirs).await
+            run_upload_files(client, plan, task_id, cancel, files, events, &blocked_dirs).await
         }
         PlanKind::Download {
             local_dirs,
@@ -210,7 +264,7 @@ pub async fn execute_plan(
             ..
         } => {
             create_local_dirs(local_dirs.clone()).await?;
-            run_download_files(client, plan, task_id, cancel, events, *overwrite).await
+            run_download_files(client, plan, task_id, cancel, files, events, *overwrite).await
         }
     }
 }
@@ -220,16 +274,23 @@ async fn run_upload_files(
     plan: &TransferPlan,
     task_id: &str,
     cancel: &TransferCancel,
+    files: &Arc<Mutex<FileCancellation>>,
     events: &EventSink,
     blocked_dirs: &[String],
 ) -> Result<TaskOutcome, CommandError> {
-    let mut files = 0u64;
+    let mut completed = 0u64;
     let mut skipped = 0u64;
     let mut failed = 0u64;
 
     for file in &plan.files {
         if cancel.is_cancelled() {
             return Ok(TaskOutcome::Cancelled);
+        }
+
+        if file_cancel_requested(files, &file.file_id) {
+            skipped += 1;
+            emit_file_cancelled(task_id, file, events);
+            continue;
         }
 
         if blocked_dirs
@@ -264,14 +325,28 @@ async fn run_upload_files(
             continue;
         }
 
+        let file_cancel = begin_file(files, &file.file_id);
+        let combined = TransferCancel::any_of([cancel.clone(), file_cancel.clone()]);
+        if combined.is_cancelled() {
+            clear_file(files, &file.file_id);
+            if cancel.is_cancelled() {
+                return Ok(TaskOutcome::Cancelled);
+            }
+            skipped += 1;
+            emit_file_cancelled(task_id, file, events);
+            continue;
+        }
+
         file_started(task_id, file, TransferDirection::Upload, events);
         let progress = progress_callback(task_id, &file.file_id, events);
-        match client
-            .upload_file(&file.local_path, &file.remote_path, cancel, progress)
-            .await
-        {
+        let result = client
+            .upload_file(&file.local_path, &file.remote_path, &combined, progress)
+            .await;
+        clear_file(files, &file.file_id);
+
+        match result {
             Ok(()) => {
-                files += 1;
+                completed += 1;
                 emit(
                     events,
                     TransferEvent::FileDone {
@@ -281,6 +356,14 @@ async fn run_upload_files(
                 );
             }
             Err(quickshell_core::CoreError::SftpCancelled) => {
+                if cancel.is_cancelled() {
+                    return Ok(TaskOutcome::Cancelled);
+                }
+                if file_cancel.is_cancelled() {
+                    skipped += 1;
+                    emit_file_cancelled(task_id, file, events);
+                    continue;
+                }
                 return Ok(TaskOutcome::Cancelled);
             }
             Err(error) => {
@@ -299,7 +382,7 @@ async fn run_upload_files(
     }
 
     Ok(TaskOutcome::Done {
-        files,
+        files: completed,
         skipped,
         failed,
     })
@@ -310,16 +393,23 @@ async fn run_download_files(
     plan: &TransferPlan,
     task_id: &str,
     cancel: &TransferCancel,
+    files: &Arc<Mutex<FileCancellation>>,
     events: &EventSink,
     overwrite: bool,
 ) -> Result<TaskOutcome, CommandError> {
-    let mut files = 0u64;
+    let mut completed = 0u64;
     let mut skipped = 0u64;
     let mut failed = 0u64;
 
     for file in &plan.files {
         if cancel.is_cancelled() {
             return Ok(TaskOutcome::Cancelled);
+        }
+
+        if file_cancel_requested(files, &file.file_id) {
+            skipped += 1;
+            emit_file_cancelled(task_id, file, events);
+            continue;
         }
 
         if !overwrite && local_path_exists(file.local_path.clone()).await? {
@@ -336,14 +426,28 @@ async fn run_download_files(
             continue;
         }
 
+        let file_cancel = begin_file(files, &file.file_id);
+        let combined = TransferCancel::any_of([cancel.clone(), file_cancel.clone()]);
+        if combined.is_cancelled() {
+            clear_file(files, &file.file_id);
+            if cancel.is_cancelled() {
+                return Ok(TaskOutcome::Cancelled);
+            }
+            skipped += 1;
+            emit_file_cancelled(task_id, file, events);
+            continue;
+        }
+
         file_started(task_id, file, TransferDirection::Download, events);
         let progress = progress_callback(task_id, &file.file_id, events);
-        match client
-            .download_file(&file.remote_path, &file.local_path, cancel, progress)
-            .await
-        {
+        let result = client
+            .download_file(&file.remote_path, &file.local_path, &combined, progress)
+            .await;
+        clear_file(files, &file.file_id);
+
+        match result {
             Ok(()) => {
-                files += 1;
+                completed += 1;
                 emit(
                     events,
                     TransferEvent::FileDone {
@@ -353,6 +457,14 @@ async fn run_download_files(
                 );
             }
             Err(quickshell_core::CoreError::SftpCancelled) => {
+                if cancel.is_cancelled() {
+                    return Ok(TaskOutcome::Cancelled);
+                }
+                if file_cancel.is_cancelled() {
+                    skipped += 1;
+                    emit_file_cancelled(task_id, file, events);
+                    continue;
+                }
                 return Ok(TaskOutcome::Cancelled);
             }
             Err(error) => {
@@ -371,7 +483,7 @@ async fn run_download_files(
     }
 
     Ok(TaskOutcome::Done {
-        files,
+        files: completed,
         skipped,
         failed,
     })
@@ -397,6 +509,39 @@ async fn local_path_exists(path: std::path::PathBuf) -> Result<bool, CommandErro
 
 fn emit(events: &EventSink, event: TransferEvent) {
     events(event);
+}
+
+fn file_cancel_requested(files: &Arc<Mutex<FileCancellation>>, file_id: &str) -> bool {
+    files
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_cancelled(file_id)
+}
+
+fn begin_file(files: &Arc<Mutex<FileCancellation>>, file_id: &str) -> TransferCancel {
+    let mut state = files
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    state.activate(file_id);
+    state.token(file_id)
+}
+
+fn clear_file(files: &Arc<Mutex<FileCancellation>>, file_id: &str) {
+    files
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear_active(file_id);
+}
+
+fn emit_file_cancelled(task_id: &str, file: &PlanFile, events: &EventSink) {
+    emit(
+        events,
+        TransferEvent::FileCancelled {
+            task_id: task_id.to_owned(),
+            file_id: file.file_id.clone(),
+            name: file.name.clone(),
+        },
+    );
 }
 
 #[derive(Debug)]
@@ -502,9 +647,13 @@ fn file_started(task_id: &str, file: &PlanFile, direction: TransferDirection, ev
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use super::{ProgressState, TaskQueue, TransferDirection, TransferEvent};
+    use super::{
+        EventSink, FileCancellation, ProgressState, TaskOutcome, TaskQueue, TransferDirection,
+        TransferEvent, execute_plan,
+    };
 
     fn event_type(event: &TransferEvent) -> &'static str {
         match event {
@@ -515,6 +664,7 @@ mod tests {
             TransferEvent::FileDone { .. } => "fileDone",
             TransferEvent::FileSkipped { .. } => "fileSkipped",
             TransferEvent::FileFailed { .. } => "fileFailed",
+            TransferEvent::FileCancelled { .. } => "fileCancelled",
             TransferEvent::TaskDone { .. } => "taskDone",
             TransferEvent::TaskCancelled { .. } => "taskCancelled",
             TransferEvent::TaskFailed { .. } => "taskFailed",
@@ -563,6 +713,11 @@ mod tests {
                 file_id: "f3".into(),
                 name: "c.txt".into(),
                 message: "失败".into(),
+            },
+            TransferEvent::FileCancelled {
+                task_id: "task-1".into(),
+                file_id: "f4".into(),
+                name: "d.txt".into(),
             },
             TransferEvent::TaskDone {
                 task_id: "task-1".into(),
@@ -683,5 +838,327 @@ mod tests {
             later < speed,
             "the old 50 KB/s baseline must leave the one-second window: {later} < {speed}"
         );
+    }
+
+    #[test]
+    fn file_cancellation_is_per_file_and_idempotent() {
+        let mut state = FileCancellation::new();
+        state.cancel("f2");
+        assert!(state.is_cancelled("f2"));
+        assert!(!state.is_cancelled("f1"));
+        state.cancel("f2");
+        assert!(state.is_cancelled("f2"));
+
+        state.activate("f1");
+        assert_eq!(state.active(), Some("f1"));
+        state.clear_active("f2");
+        assert_eq!(state.active(), Some("f1"));
+        state.clear_active("f1");
+        assert_eq!(state.active(), None);
+    }
+
+    fn collector() -> (EventSink, Arc<Mutex<Vec<TransferEvent>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink_events = Arc::clone(&events);
+        (
+            Arc::new(move |event| sink_events.lock().unwrap().push(event)),
+            events,
+        )
+    }
+
+    fn event_count(
+        events: &Arc<Mutex<Vec<TransferEvent>>>,
+        predicate: impl Fn(&TransferEvent) -> bool,
+    ) -> usize {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| predicate(event))
+            .count()
+    }
+
+    async fn wait_for_progress(events: &Arc<Mutex<Vec<TransferEvent>>>, file_id: &str) {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let seen = events.lock().unwrap().iter().any(|event| {
+                    matches!(
+                        event,
+                        TransferEvent::Progress {
+                            file_id: id,
+                            transferred,
+                            ..
+                        } if id == file_id && *transferred > 0
+                    )
+                });
+                if seen {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("the transfer must report progress before cancellation");
+    }
+
+    async fn assert_no_temp_files(client: &quickshell_core::SftpClient, dir: &str) {
+        let listing = client.list_dir(dir).await.unwrap();
+        assert!(
+            listing
+                .entries
+                .iter()
+                .all(|entry| !entry.name.starts_with(".quickShell-part-")),
+            "cancel must remove the core temporary file: {:?}",
+            listing
+                .entries
+                .iter()
+                .map(|entry| entry.name.clone())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// Live per-file cancellation:
+    /// - queued file cancelled before it starts is reported and skipped;
+    /// - active file cancelled mid-transfer removes its remote temp and the
+    ///   next file still runs;
+    /// - task cancellation still yields the task-level outcome only.
+    #[tokio::test]
+    #[ignore = "requires a live sshd on 127.0.0.1:2222 (qs/qs-test)"]
+    async fn live_file_cancel_queued_active_and_task() {
+        use quickshell_core::{
+            AuthMethod, ConnectConfig, KnownHosts, SftpClient, SshClient, TransferCancel,
+            join_remote,
+        };
+        use secrecy::SecretString;
+
+        use crate::sftp::planner::plan_upload;
+
+        let host = std::env::var("QS_TEST_SSH_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port = std::env::var("QS_TEST_SSH_PORT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(2222);
+        let user = std::env::var("QS_TEST_SSH_USER").unwrap_or_else(|_| "qs".into());
+        let password = std::env::var("QS_TEST_SSH_PASSWORD").unwrap_or_else(|_| "qs-test".into());
+
+        let known_hosts = tempfile::tempdir().unwrap();
+        let ssh = SshClient::connect(
+            &ConnectConfig {
+                host,
+                port,
+                user,
+                auth: AuthMethod::Password {
+                    password: SecretString::from(password),
+                },
+            },
+            KnownHosts {
+                path: known_hosts.path().join("known_hosts"),
+                trust_new: true,
+            },
+        )
+        .await
+        .expect("live sshd should accept the test credentials");
+        let client: SftpClient = ssh.open_sftp().await.unwrap();
+
+        let home = client.canonicalize(".").await.unwrap();
+        let base = join_remote(
+            &home,
+            &format!("quickshell-filecancel-{}", uuid::Uuid::new_v4()),
+        )
+        .unwrap();
+        client.create_dir(&base).await.unwrap();
+
+        // ---- queued file cancelled before start ----
+        let target_queued = join_remote(&base, "queued").unwrap();
+        client.create_dir(&target_queued).await.unwrap();
+        let local_queued = tempfile::tempdir().unwrap();
+        for (name, bytes) in [("a.txt", b"aaa"), ("b.txt", b"bbb"), ("c.txt", b"ccc")] {
+            std::fs::write(local_queued.path().join(name), bytes).unwrap();
+        }
+        let paths: Vec<String> = ["a.txt", "b.txt", "c.txt"]
+            .into_iter()
+            .map(|name| {
+                local_queued
+                    .path()
+                    .join(name)
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        let plan_queued = plan_upload(&client, "t-live", &target_queued, &paths)
+            .await
+            .unwrap();
+        let file_state = Arc::new(Mutex::new(FileCancellation::new()));
+        file_state.lock().unwrap().cancel("f2");
+        let (sink, events) = collector();
+
+        let outcome = execute_plan(
+            &client,
+            &plan_queued,
+            "task-queued",
+            &TransferCancel::new(),
+            &file_state,
+            &sink,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            outcome,
+            TaskOutcome::Done {
+                files: 2,
+                skipped: 1,
+                failed: 0,
+            }
+        );
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::FileCancelled { file_id, .. } if file_id == "f2"
+            )),
+            1
+        );
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::FileDone { file_id, .. } if file_id == "f1" || file_id == "f3"
+            )),
+            2
+        );
+        assert!(
+            client
+                .stat(&join_remote(&target_queued, "b.txt").unwrap())
+                .await
+                .is_err(),
+            "the cancelled queued file must not be uploaded"
+        );
+        assert_eq!(
+            client
+                .stat(&join_remote(&target_queued, "c.txt").unwrap())
+                .await
+                .unwrap()
+                .size,
+            3
+        );
+
+        // ---- active file cancelled mid-transfer ----
+        let target_active = join_remote(&base, "active").unwrap();
+        client.create_dir(&target_active).await.unwrap();
+        let local_active = tempfile::tempdir().unwrap();
+        let big = local_active.path().join("big.bin");
+        let big_file = std::fs::File::create(&big).unwrap();
+        big_file.set_len(128 * 1024 * 1024).unwrap();
+        drop(big_file);
+        std::fs::write(local_active.path().join("next.txt"), b"next").unwrap();
+        let active_paths = vec![
+            big.to_string_lossy().into_owned(),
+            local_active
+                .path()
+                .join("next.txt")
+                .to_string_lossy()
+                .into_owned(),
+        ];
+        let plan_active = plan_upload(&client, "t-live", &target_active, &active_paths)
+            .await
+            .unwrap();
+        let file_state = Arc::new(Mutex::new(FileCancellation::new()));
+        let task_cancel = TransferCancel::new();
+        let (sink, events) = collector();
+
+        let handle = {
+            let client = client.clone();
+            let plan = plan_active.clone();
+            let cancel = task_cancel.clone();
+            let files = Arc::clone(&file_state);
+            let sink = Arc::clone(&sink);
+            tokio::spawn(async move {
+                execute_plan(&client, &plan, "task-active", &cancel, &files, &sink).await
+            })
+        };
+        wait_for_progress(&events, "f1").await;
+        file_state.lock().unwrap().cancel("f1");
+
+        let outcome = handle.await.unwrap().unwrap();
+        assert_eq!(
+            outcome,
+            TaskOutcome::Done {
+                files: 1,
+                skipped: 1,
+                failed: 0,
+            }
+        );
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::FileCancelled { file_id, .. } if file_id == "f1"
+            )),
+            1
+        );
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::FileFailed { .. }
+            )),
+            0,
+            "file cancellation is not a failure"
+        );
+        assert!(
+            client
+                .stat(&join_remote(&target_active, "big.bin").unwrap())
+                .await
+                .is_err(),
+            "the cancelled active file must not be published"
+        );
+        assert_no_temp_files(&client, &target_active).await;
+        assert_eq!(
+            client
+                .stat(&join_remote(&target_active, "next.txt").unwrap())
+                .await
+                .unwrap()
+                .size,
+            4
+        );
+
+        // ---- task cancellation still wins over file cancellation ----
+        let target_task = join_remote(&base, "task").unwrap();
+        client.create_dir(&target_task).await.unwrap();
+        let plan_task = plan_upload(&client, "t-live", &target_task, &active_paths)
+            .await
+            .unwrap();
+        let file_state = Arc::new(Mutex::new(FileCancellation::new()));
+        let task_cancel = TransferCancel::new();
+        let (sink, events) = collector();
+
+        let handle = {
+            let client = client.clone();
+            let plan = plan_task.clone();
+            let cancel = task_cancel.clone();
+            let files = Arc::clone(&file_state);
+            let sink = Arc::clone(&sink);
+            tokio::spawn(async move {
+                execute_plan(&client, &plan, "task-cancel", &cancel, &files, &sink).await
+            })
+        };
+        wait_for_progress(&events, "f1").await;
+        task_cancel.cancel();
+
+        let outcome = handle.await.unwrap().unwrap();
+        assert_eq!(outcome, TaskOutcome::Cancelled);
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::FileCancelled { .. }
+            )),
+            0,
+            "task cancellation must emit the task-level outcome only"
+        );
+        assert!(
+            client
+                .stat(&join_remote(&target_task, "big.bin").unwrap())
+                .await
+                .is_err()
+        );
+        assert_no_temp_files(&client, &target_task).await;
+
+        let _ = crate::commands::sftp::remove(&client, &base, true).await;
     }
 }

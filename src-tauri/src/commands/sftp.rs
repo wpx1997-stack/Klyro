@@ -479,6 +479,17 @@ pub async fn sftp_cancel_transfer(
     Ok(())
 }
 
+/// Cancels one file inside a task; the rest of the task continues. Idempotent.
+#[tauri::command]
+pub async fn sftp_cancel_file(
+    state: State<'_, AppState>,
+    task_id: String,
+    file_id: String,
+) -> Result<(), CommandError> {
+    state.sftp.cancel_file(&task_id, &file_id).await;
+    Ok(())
+}
+
 /// Releases a preflight plan without starting it. Idempotent.
 #[tauri::command]
 pub async fn sftp_discard_plan(

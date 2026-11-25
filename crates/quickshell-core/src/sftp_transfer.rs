@@ -22,11 +22,23 @@ pub const TRANSFER_CHUNK_SIZE: usize = 64 * 1024;
 /// written chunk.
 pub type ProgressFn = Arc<dyn Fn(u64, u64) + Send + Sync>;
 
+/// State shared by clones of one cancellation token plus any linked tokens.
+#[derive(Debug, Default)]
+struct CancelState {
+    cancelled: AtomicBool,
+    /// Cancellation propagates from any linked token (task cancel OR file
+    /// cancel). Links are immutable after construction.
+    sources: Vec<TransferCancel>,
+}
+
 /// A shared cancellation flag for in-flight transfers.
 ///
 /// Clones share the same flag, so cancelling any clone stops the transfer.
+/// `any_of` links several tokens: cancelling or already-cancelling any source
+/// cancels the combined token, which is what the transfer worker passes to the
+/// core when both task-level and file-level cancellation must stop it.
 #[derive(Debug, Clone, Default)]
-pub struct TransferCancel(Arc<AtomicBool>);
+pub struct TransferCancel(Arc<CancelState>);
 
 impl TransferCancel {
     pub fn new() -> Self {
@@ -36,11 +48,20 @@ impl TransferCancel {
     /// Requests cancellation. A transfer checks this flag before starting and
     /// before every chunk.
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.cancelled.store(true, Ordering::SeqCst);
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.cancelled.load(Ordering::SeqCst)
+            || self.0.sources.iter().any(TransferCancel::is_cancelled)
+    }
+
+    /// Builds a token that is cancelled when any source token is cancelled.
+    pub fn any_of(sources: impl IntoIterator<Item = TransferCancel>) -> Self {
+        TransferCancel(Arc::new(CancelState {
+            cancelled: AtomicBool::new(false),
+            sources: sources.into_iter().collect(),
+        }))
     }
 }
 
@@ -334,6 +355,23 @@ mod tests {
         let clone = cancel.clone();
         clone.cancel();
         assert!(cancel.is_cancelled());
+    }
+
+    #[test]
+    fn combined_cancel_propagates_from_any_source() {
+        let task = TransferCancel::new();
+        let file = TransferCancel::new();
+        let combined = TransferCancel::any_of([task.clone(), file.clone()]);
+        assert!(!combined.is_cancelled());
+
+        file.cancel();
+        assert!(combined.is_cancelled(), "file cancellation must propagate");
+        assert!(!task.is_cancelled());
+
+        let other_task = TransferCancel::new();
+        let combined = TransferCancel::any_of([other_task.clone(), TransferCancel::new()]);
+        other_task.cancel();
+        assert!(combined.is_cancelled(), "task cancellation must propagate");
     }
 
     #[test]

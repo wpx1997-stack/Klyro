@@ -10,6 +10,7 @@
 import { openMenu } from "../components/menu";
 import type { Session, TerminalCloseCause } from "../ipc/types";
 import { el, icon } from "../lib/dom";
+import type { SftpPlacement } from "../sftp/placement";
 import { MAX_RECONNECT_ATTEMPTS } from "../terminal/reconnect";
 import {
   HOME_TAB_ID,
@@ -34,6 +35,7 @@ export interface SftpPanelLike {
   rebind(terminalId: string): void | Promise<void>;
   close(terminalId?: string | null): void;
   setCollapsed?(collapsed: boolean): void;
+  setPlacement?(placement: SftpPlacement): void;
   focusFilter?(): void;
   /** Best-effort OSC 7 navigation from terminal output. */
   followCwd?(cwd: string): void;
@@ -90,6 +92,13 @@ const SFTP_MIN_WIDTH = 18;
 const SFTP_MAX_WIDTH = 40;
 const SFTP_WIDTH_STEP = 2;
 
+const SFTP_HEIGHT_STORAGE_KEY = "quickshell.sftp.height";
+const SFTP_PLACEMENT_STORAGE_KEY = "quickshell.sftp.placement";
+const SFTP_MIN_HEIGHT = 22;
+const SFTP_MAX_HEIGHT = 55;
+const SFTP_DEFAULT_HEIGHT = 35;
+const SFTP_HEIGHT_STEP = 2;
+
 function clampSftpWidth(percent: number): number {
   return Math.min(
     SFTP_MAX_WIDTH,
@@ -117,6 +126,54 @@ function storeSftpWidth(percent: number): void {
   }
 }
 
+function clampSftpHeight(percent: number): number {
+  return Math.min(
+    SFTP_MAX_HEIGHT,
+    Math.max(
+      SFTP_MIN_HEIGHT,
+      Number.isFinite(percent) ? percent : SFTP_DEFAULT_HEIGHT,
+    ),
+  );
+}
+
+function readStoredSftpHeight(): number {
+  try {
+    const raw = localStorage.getItem(SFTP_HEIGHT_STORAGE_KEY);
+    if (raw === null) {
+      return SFTP_DEFAULT_HEIGHT;
+    }
+    return clampSftpHeight(Number(raw));
+  } catch {
+    return SFTP_DEFAULT_HEIGHT;
+  }
+}
+
+function storeSftpHeight(percent: number): void {
+  try {
+    localStorage.setItem(SFTP_HEIGHT_STORAGE_KEY, String(percent));
+  } catch {
+    // Storage can be unavailable (private mode); the in-memory height still works.
+  }
+}
+
+function readStoredSftpPlacement(): SftpPlacement {
+  try {
+    return localStorage.getItem(SFTP_PLACEMENT_STORAGE_KEY) === "bottom"
+      ? "bottom"
+      : "left";
+  } catch {
+    return "left";
+  }
+}
+
+function storeSftpPlacement(placement: SftpPlacement): void {
+  try {
+    localStorage.setItem(SFTP_PLACEMENT_STORAGE_KEY, placement);
+  } catch {
+    // Storage can be unavailable (private mode); the in-memory placement works.
+  }
+}
+
 export class WorkspaceView {
   readonly element: HTMLElement;
   readonly workspace: HTMLElement;
@@ -139,6 +196,8 @@ export class WorkspaceView {
   private tabbarIds = "\u0000uninitialized";
   private homeNode: HTMLElement | null = null;
   private widthPercent = readStoredSftpWidth();
+  private heightPercent = readStoredSftpHeight();
+  private placement: SftpPlacement = readStoredSftpPlacement();
 
   constructor(
     private readonly workspaceStore: WorkspaceStore,
@@ -195,19 +254,58 @@ export class WorkspaceView {
     return this.widthPercent;
   }
 
+  /** Current SFTP panel placement; global for all tabs. */
+  get sftpPlacement(): SftpPlacement {
+    return this.placement;
+  }
+
+  /** Current bottom-panel height as a percentage of the pane. */
+  get sftpHeightPercent(): number {
+    return this.heightPercent;
+  }
+
   /** Clamps and applies a new SFTP column width (18%–40%). */
   setSftpWidth(percent: number): number {
     const clamped = clampSftpWidth(percent);
     this.widthPercent = clamped;
     storeSftpWidth(clamped);
-    for (const host of this.sftpHosts.values()) {
-      host.style.flexBasis = `${clamped}%`;
-    }
-    for (const resizer of this.resizers.values()) {
-      resizer.setAttribute("aria-valuenow", String(clamped));
-      resizer.setAttribute("aria-valuetext", `${clamped}%`);
+    if (this.placement === "left") {
+      for (const host of this.sftpHosts.values()) {
+        host.style.flexBasis = `${clamped}%`;
+      }
+      for (const resizer of this.resizers.values()) {
+        resizer.setAttribute("aria-valuenow", String(clamped));
+        resizer.setAttribute("aria-valuetext", `${clamped}%`);
+      }
     }
     return clamped;
+  }
+
+  /** Clamps and applies a new bottom-panel height (22%–55%). */
+  setSftpHeight(percent: number): number {
+    const clamped = clampSftpHeight(percent);
+    this.heightPercent = clamped;
+    storeSftpHeight(clamped);
+    if (this.placement === "bottom") {
+      for (const host of this.sftpHosts.values()) {
+        host.style.flexBasis = `${clamped}%`;
+      }
+      for (const resizer of this.resizers.values()) {
+        resizer.setAttribute("aria-valuenow", String(clamped));
+        resizer.setAttribute("aria-valuetext", `${clamped}%`);
+      }
+    }
+    return clamped;
+  }
+
+  /** Switches every open pane between the left column and the bottom drawer. */
+  setSftpPlacement(placement: SftpPlacement): SftpPlacement {
+    this.placement = placement === "bottom" ? "bottom" : "left";
+    storeSftpPlacement(this.placement);
+    for (const tabId of this.panes.keys()) {
+      this.applySftpPlacement(tabId);
+    }
+    return this.placement;
   }
 
   /** Collapses/expands one tab's SFTP column. */
@@ -524,18 +622,10 @@ export class WorkspaceView {
     expand.hidden = true;
 
     const host = el("div", "qs-pane-sftp");
-    host.style.flexBasis = `${this.widthPercent}%`;
 
     const resizer = el("div", "qs-pane-resizer");
     resizer.tabIndex = 0;
     resizer.setAttribute("role", "separator");
-    resizer.setAttribute("aria-orientation", "vertical");
-    resizer.setAttribute("aria-label", "调整文件树宽度");
-    resizer.setAttribute("aria-valuemin", String(SFTP_MIN_WIDTH));
-    resizer.setAttribute("aria-valuemax", String(SFTP_MAX_WIDTH));
-    resizer.setAttribute("aria-valuenow", String(this.widthPercent));
-    resizer.setAttribute("aria-valuetext", `${this.widthPercent}%`);
-    resizer.title = "拖动或使用左右方向键调整文件树宽度";
     resizer.addEventListener("mousedown", (event) => {
       this.startResize(tab.id, event);
     });
@@ -562,6 +652,51 @@ export class WorkspaceView {
       host.hidden = true;
       resizer.hidden = true;
     }
+
+    this.applySftpPlacement(tab.id);
+  }
+
+  /** Applies the global placement and matching size to one mounted pane. */
+  private applySftpPlacement(tabId: string): void {
+    const pane = this.panes.get(tabId);
+    const host = this.sftpHosts.get(tabId);
+    const resizer = this.resizers.get(tabId);
+    if (!pane || !host || !resizer) {
+      return;
+    }
+    const bottom = this.placement === "bottom";
+    const percent = bottom ? this.heightPercent : this.widthPercent;
+    pane.classList.toggle("is-sftp-bottom", bottom);
+    host.style.flexBasis = `${percent}%`;
+    this.configureSftpResizer(resizer);
+    this.sftpPanels.get(tabId)?.setPlacement?.(this.placement);
+  }
+
+  /** Updates the divider's axis, accessible range and tooltip. */
+  private configureSftpResizer(resizer: HTMLElement): void {
+    const bottom = this.placement === "bottom";
+    const percent = bottom ? this.heightPercent : this.widthPercent;
+    resizer.setAttribute(
+      "aria-orientation",
+      bottom ? "horizontal" : "vertical",
+    );
+    resizer.setAttribute(
+      "aria-label",
+      bottom ? "调整文件区高度" : "调整文件树宽度",
+    );
+    resizer.setAttribute(
+      "aria-valuemin",
+      String(bottom ? SFTP_MIN_HEIGHT : SFTP_MIN_WIDTH),
+    );
+    resizer.setAttribute(
+      "aria-valuemax",
+      String(bottom ? SFTP_MAX_HEIGHT : SFTP_MAX_WIDTH),
+    );
+    resizer.setAttribute("aria-valuenow", String(percent));
+    resizer.setAttribute("aria-valuetext", `${percent}%`);
+    resizer.title = bottom
+      ? "拖动或使用上下方向键调整文件区高度"
+      : "拖动或使用左右方向键调整文件树宽度";
   }
 
   private applySftpCollapsed(tabId: string, collapsed: boolean): void {
@@ -590,6 +725,16 @@ export class WorkspaceView {
 
   /** Arrow keys move the divider; Shift accelerates the step. */
   private handleResizeKeydown(event: KeyboardEvent): void {
+    if (this.placement === "bottom") {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+        return;
+      }
+      event.preventDefault();
+      const step = event.shiftKey ? SFTP_HEIGHT_STEP * 2.5 : SFTP_HEIGHT_STEP;
+      const direction = event.key === "ArrowUp" ? 1 : -1;
+      this.setSftpHeight(this.heightPercent + step * direction);
+      return;
+    }
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
       return;
     }
@@ -599,7 +744,7 @@ export class WorkspaceView {
     this.setSftpWidth(this.widthPercent + step * direction);
   }
 
-  /** Drags the divider, clamping the panel to 18%–40% of the pane width. */
+  /** Drags the divider: width on the left, height in the bottom drawer. */
   private startResize(tabId: string, event: MouseEvent): void {
     const pane = this.panes.get(tabId);
     if (!pane || event.button !== 0) {
@@ -607,11 +752,17 @@ export class WorkspaceView {
     }
     event.preventDefault();
     const rect = pane.getBoundingClientRect();
-    if (rect.width <= 0) {
+    const bottom = this.placement === "bottom";
+    if (bottom ? rect.height <= 0 : rect.width <= 0) {
       return;
     }
 
     const move = (moveEvent: MouseEvent): void => {
+      if (this.placement === "bottom") {
+        const percent = ((rect.bottom - moveEvent.clientY) / rect.height) * 100;
+        this.setSftpHeight(percent);
+        return;
+      }
       const percent = ((moveEvent.clientX - rect.left) / rect.width) * 100;
       this.setSftpWidth(percent);
     };

@@ -88,6 +88,7 @@ interface FakeSftpPanel {
   rebind: ReturnType<typeof vi.fn>;
   close: ReturnType<typeof vi.fn>;
   setCollapsed: ReturnType<typeof vi.fn>;
+  setPlacement: ReturnType<typeof vi.fn>;
   followCwd: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
 }
@@ -107,6 +108,7 @@ function mountWithSftp(
           rebind: vi.fn(),
           close: vi.fn(),
           setCollapsed: vi.fn(),
+          setPlacement: vi.fn(),
           followCwd: vi.fn(),
           dispose: vi.fn(),
         };
@@ -628,5 +630,131 @@ describe("workspace sftp layout", () => {
     expect(panel.element.querySelector<HTMLElement>(".qs-sftp-body")?.hidden).toBe(
       false,
     );
+  });
+
+  it("switches the file panel below the terminal and restores it left", () => {
+    const { view, workspaceStore, panels } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    const pane = view.element.querySelector<HTMLElement>(".qs-workspace-pane")!;
+    const host = pane.querySelector<HTMLElement>(".qs-pane-sftp")!;
+    const resizer = pane.querySelector<HTMLElement>(".qs-pane-resizer")!;
+
+    expect(view.sftpPlacement).toBe("left");
+    expect(pane.classList.contains("is-sftp-bottom")).toBe(false);
+
+    expect(view.setSftpPlacement("bottom")).toBe("bottom");
+    expect(pane.classList.contains("is-sftp-bottom")).toBe(true);
+    expect(host.style.flexBasis).toBe("35%");
+    expect(resizer.getAttribute("aria-orientation")).toBe("horizontal");
+    expect(resizer.getAttribute("aria-label")).toBe("调整文件区高度");
+    expect(panels[0].setPlacement).toHaveBeenLastCalledWith("bottom");
+
+    expect(view.setSftpPlacement("left")).toBe("left");
+    expect(pane.classList.contains("is-sftp-bottom")).toBe(false);
+    expect(host.style.flexBasis).toBe("25%");
+    expect(resizer.getAttribute("aria-orientation")).toBe("vertical");
+  });
+
+  it("clamps and restores the persisted bottom height", () => {
+    const first = mountWithSftp();
+    first.workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    first.view.setSftpPlacement("bottom");
+    expect(first.view.setSftpHeight(90)).toBe(55);
+    expect(first.view.setSftpHeight(5)).toBe(22);
+    expect(first.view.setSftpHeight(41)).toBe(41);
+
+    const second = mountWithSftp();
+    second.workspaceStore.addTab(tab({ id: "t2", sessionId: "s1" }));
+    expect(second.view.sftpPlacement).toBe("bottom");
+    expect(second.view.sftpHeightPercent).toBe(41);
+    expect(
+      second.view.element.querySelector<HTMLElement>(".qs-pane-sftp")!.style
+        .flexBasis,
+    ).toBe("41%");
+
+    localStorage.setItem("quickshell.sftp.height", "90");
+    const third = mountWithSftp();
+    third.workspaceStore.addTab(tab({ id: "t3", sessionId: "s1" }));
+    expect(third.view.sftpHeightPercent).toBe(55);
+
+    localStorage.setItem("quickshell.sftp.placement", "right");
+    const fourth = mountWithSftp();
+    fourth.workspaceStore.addTab(tab({ id: "t4", sessionId: "s1" }));
+    expect(fourth.view.sftpPlacement).toBe("left");
+  });
+
+  it("drags the bottom divider by clientY and clamps it", () => {
+    const { view, workspaceStore } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    const pane = view.element.querySelector<HTMLElement>(".qs-workspace-pane")!;
+    const resizer = pane.querySelector<HTMLElement>(".qs-pane-resizer")!;
+    view.setSftpPlacement("bottom");
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      bottom: 1000,
+      height: 1000,
+      left: 0,
+      right: 1000,
+      width: 1000,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    resizer.dispatchEvent(
+      new MouseEvent("mousedown", { button: 0, clientY: 650, bubbles: true }),
+    );
+    window.dispatchEvent(new MouseEvent("mousemove", { clientY: 700 }));
+    expect(view.sftpHeightPercent).toBe(30);
+    window.dispatchEvent(new MouseEvent("mousemove", { clientY: 990 }));
+    expect(view.sftpHeightPercent).toBe(22);
+    window.dispatchEvent(new MouseEvent("mouseup"));
+    expect(resizer.getAttribute("aria-valuenow")).toBe("22");
+  });
+
+  it("resizes the bottom panel with ArrowUp/ArrowDown", () => {
+    const { view, workspaceStore } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    const resizer = view.element.querySelector<HTMLElement>(
+      ".qs-pane-resizer",
+    )!;
+    view.setSftpPlacement("bottom");
+
+    resizer.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowUp",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(view.sftpHeightPercent).toBe(37);
+    resizer.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(view.sftpHeightPercent).toBe(32);
+  });
+
+  it("collapses the bottom panel to the rail and restores its height", () => {
+    const { view, workspaceStore } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    const pane = view.element.querySelector<HTMLElement>(".qs-workspace-pane")!;
+    const host = pane.querySelector<HTMLElement>(".qs-pane-sftp")!;
+    const rail = pane.querySelector<HTMLElement>(".qs-pane-sftp-expand")!;
+    view.setSftpPlacement("bottom");
+    view.setSftpHeight(40);
+
+    view.setSftpCollapsed("t1", true);
+    expect(host.hidden).toBe(true);
+    expect(rail.hidden).toBe(false);
+    expect(pane.classList.contains("is-sftp-bottom")).toBe(true);
+
+    rail.querySelector<HTMLButtonElement>("button")!.click();
+    expect(host.hidden).toBe(false);
+    expect(host.style.flexBasis).toBe("40%");
   });
 });

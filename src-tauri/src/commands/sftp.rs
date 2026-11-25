@@ -7,9 +7,13 @@
 
 use quickshell_core::{MAX_TEXT_BYTES, RemoteEntryKind, SftpClient};
 use tauri::State;
+use tauri::ipc::Channel;
 
-use crate::dto::{DirListingDto, RemoteEntryDto, SftpTextFileDto, SftpWriteTextRequest};
+use crate::dto::{
+    DirListingDto, RemoteEntryDto, SftpTextFileDto, SftpWriteTextRequest, TransferPlanSummary,
+};
 use crate::error::CommandError;
+use crate::sftp::{TransferEvent, channel_sink};
 use crate::state::AppState;
 
 fn path_error(message: &str) -> CommandError {
@@ -21,7 +25,7 @@ fn path_error(message: &str) -> CommandError {
 /// The frontend starts from `sftp_canonicalize` output, so absolute paths are
 /// the norm; accepting relative ones would silently make an operation depend
 /// on the server-side working directory.
-fn absolute_remote_path(path: &str) -> Result<&str, CommandError> {
+pub(crate) fn absolute_remote_path(path: &str) -> Result<&str, CommandError> {
     if path.is_empty() {
         return Err(path_error("远端路径不能为空"));
     }
@@ -52,7 +56,7 @@ fn resolvable_remote_path(path: &str) -> Result<&str, CommandError> {
 /// that mutate entries must run [`ensure_not_root`] on the result. Because the
 /// server never sees a `.` or `..` component, the root check cannot be bypassed
 /// with a path alias.
-fn normalize_remote_path(path: &str) -> Result<String, CommandError> {
+pub(crate) fn normalize_remote_path(path: &str) -> Result<String, CommandError> {
     let path = absolute_remote_path(path)?;
 
     let mut components: Vec<&str> = Vec::new();
@@ -417,6 +421,64 @@ pub async fn sftp_write_text(
     write_text(state.inner(), &request).await
 }
 
+/// Scans local paths and returns an upload plan summary.
+#[tauri::command]
+pub async fn sftp_preflight_upload(
+    state: State<'_, AppState>,
+    terminal_id: String,
+    target_dir: String,
+    local_paths: Vec<String>,
+) -> Result<TransferPlanSummary, CommandError> {
+    state
+        .sftp
+        .preflight_upload(&terminal_id, &target_dir, &local_paths)
+        .await
+}
+
+/// Starts an upload plan and streams events through `on_event`.
+#[tauri::command]
+pub async fn sftp_upload(
+    state: State<'_, AppState>,
+    plan_id: String,
+    on_event: Channel<TransferEvent>,
+) -> Result<String, CommandError> {
+    state.sftp.start(&plan_id, channel_sink(on_event)).await
+}
+
+/// Walks a remote path and returns a download plan summary.
+#[tauri::command]
+pub async fn sftp_preflight_download(
+    state: State<'_, AppState>,
+    terminal_id: String,
+    remote_path: String,
+    local_dir: String,
+) -> Result<TransferPlanSummary, CommandError> {
+    state
+        .sftp
+        .preflight_download(&terminal_id, &remote_path, &local_dir)
+        .await
+}
+
+/// Starts a download plan and streams events through `on_event`.
+#[tauri::command]
+pub async fn sftp_download(
+    state: State<'_, AppState>,
+    plan_id: String,
+    on_event: Channel<TransferEvent>,
+) -> Result<String, CommandError> {
+    state.sftp.start(&plan_id, channel_sink(on_event)).await
+}
+
+/// Cancels one queued or running transfer. Unknown ids are ignored.
+#[tauri::command]
+pub async fn sftp_cancel_transfer(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<(), CommandError> {
+    state.sftp.cancel(&task_id).await;
+    Ok(())
+}
+
 /// Drops the cached browsing session. Idempotent: unknown ids are ignored.
 #[tauri::command]
 pub async fn sftp_close(
@@ -528,6 +590,216 @@ mod tests {
                 "invalid_input",
                 "value {value:?} must be rejected"
             );
+        }
+    }
+
+    /// Live upload/download plan + queue test against the WSL sshd.
+    ///
+    /// Ignored by default; override with `QS_TEST_SSH_HOST`,
+    /// `QS_TEST_SSH_PORT`, `QS_TEST_SSH_USER`, and `QS_TEST_SSH_PASSWORD`.
+    #[tokio::test]
+    #[ignore = "requires a live sshd on 127.0.0.1:2222 (qs/qs-test)"]
+    async fn live_sftp_upload_download_plans_and_events() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        use quickshell_core::{AuthMethod, ConnectConfig, KnownHosts, SshClient, join_remote};
+        use quickshell_store::Store;
+        use secrecy::SecretString;
+        use tauri::ipc::{Channel, InvokeResponseBody};
+
+        use super::{canonicalize, remove, stat};
+        use crate::sftp::{TransferDirection, TransferEvent, channel_sink};
+        use crate::state::AppPaths;
+        use crate::terminal::{ManagedTerminal, TerminalControl};
+        use crate::vault::{CredentialStore, MemoryCredentialStore};
+
+        let host = std::env::var("QS_TEST_SSH_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port = std::env::var("QS_TEST_SSH_PORT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(2222);
+        let user = std::env::var("QS_TEST_SSH_USER").unwrap_or_else(|_| "qs".into());
+        let password = std::env::var("QS_TEST_SSH_PASSWORD").unwrap_or_else(|_| "qs-test".into());
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::state::AppState::new(
+            Store::open_in_memory().unwrap(),
+            Arc::new(MemoryCredentialStore::default()) as Arc<dyn CredentialStore>,
+            AppPaths {
+                db: dir.path().join("quickshell.db"),
+                known_hosts: dir.path().join("known_hosts"),
+                app_data: dir.path().to_path_buf(),
+            },
+        );
+
+        let client = SshClient::connect(
+            &ConnectConfig {
+                host,
+                port,
+                user,
+                auth: AuthMethod::Password {
+                    password: SecretString::from(password),
+                },
+            },
+            KnownHosts {
+                path: state.paths.known_hosts.clone(),
+                trust_new: true,
+            },
+        )
+        .await
+        .expect("live sshd should accept the test credentials");
+        let (control, _commands) = TerminalControl::channel();
+        state
+            .terminals
+            .insert(
+                "t-live".into(),
+                ManagedTerminal {
+                    client: Arc::new(client),
+                    control,
+                },
+            )
+            .await
+            .unwrap();
+
+        let home = canonicalize(&state, "t-live", ".").await.unwrap();
+        let work =
+            join_remote(&home, &format!("quickshell-task5-{}", uuid::Uuid::new_v4())).unwrap();
+        let browsing = state.sftp.open("t-live").await.unwrap();
+        let _ = remove(&browsing, &work, true).await;
+        browsing.create_dir(&work).await.unwrap();
+
+        let source_root = tempfile::tempdir().unwrap();
+        let payload = source_root.path().join("payload");
+        std::fs::create_dir_all(payload.join("sub")).unwrap();
+        std::fs::create_dir_all(payload.join("empty")).unwrap();
+        std::fs::write(payload.join("a.txt"), b"abc").unwrap();
+        std::fs::write(payload.join("sub").join("b.txt"), b"hello").unwrap();
+
+        let upload = state
+            .sftp
+            .preflight_upload("t-live", &work, &[payload.to_string_lossy().into_owned()])
+            .await
+            .unwrap();
+        assert_eq!(upload.direction, TransferDirection::Upload);
+        assert_eq!(upload.total_files, 2);
+        assert_eq!(upload.total_bytes, 8);
+        assert!(upload.conflicts.is_empty());
+
+        let (sink, events) = collecting_channel();
+        let upload_task = state.sftp.start(&upload.plan_id, sink).await.unwrap();
+        let finished = wait_for_terminal_event(&events, &upload_task).await;
+        assert!(
+            matches!(
+                finished,
+                TransferEvent::TaskDone {
+                    files: 2,
+                    skipped: 0,
+                    failed: 0,
+                    ..
+                }
+            ),
+            "unexpected upload outcome: {finished:?}"
+        );
+
+        let remote_payload = join_remote(&work, "payload").unwrap();
+        let remote_file = join_remote(&remote_payload, "a.txt").unwrap();
+        assert_eq!(stat(&state, "t-live", &remote_file).await.unwrap().size, 3);
+        let remote_sub =
+            join_remote(&join_remote(&remote_payload, "sub").unwrap(), "b.txt").unwrap();
+        assert_eq!(stat(&state, "t-live", &remote_sub).await.unwrap().size, 5);
+        let remote_empty = join_remote(&remote_payload, "empty").unwrap();
+        assert_eq!(
+            stat(&state, "t-live", &remote_empty).await.unwrap().kind,
+            quickshell_core::RemoteEntryKind::Dir
+        );
+
+        let download_root = tempfile::tempdir().unwrap();
+        let download = state
+            .sftp
+            .preflight_download(
+                "t-live",
+                &join_remote(&work, "payload").unwrap(),
+                &download_root.path().to_string_lossy(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(download.direction, TransferDirection::Download);
+        assert_eq!(download.total_files, 2);
+        assert_eq!(download.total_bytes, 8);
+        assert!(download.conflicts.is_empty());
+
+        let (sink, events) = collecting_channel();
+        let download_task = state.sftp.start(&download.plan_id, sink).await.unwrap();
+        let finished = wait_for_terminal_event(&events, &download_task).await;
+        assert!(
+            matches!(
+                finished,
+                TransferEvent::TaskDone {
+                    files: 2,
+                    skipped: 0,
+                    failed: 0,
+                    ..
+                }
+            ),
+            "unexpected download outcome: {finished:?}"
+        );
+
+        let downloaded = download_root.path().join("payload");
+        assert_eq!(std::fs::read(downloaded.join("a.txt")).unwrap(), b"abc");
+        assert_eq!(
+            std::fs::read(downloaded.join("sub").join("b.txt")).unwrap(),
+            b"hello"
+        );
+        assert!(
+            downloaded.join("empty").is_dir(),
+            "the empty directory must be created locally"
+        );
+
+        // Re-running preflight now reports the uploaded files as conflicts.
+        let again = state
+            .sftp
+            .preflight_upload("t-live", &work, &[payload.to_string_lossy().into_owned()])
+            .await
+            .unwrap();
+        assert_eq!(again.conflicts.len(), 2, "conflicts: {:?}", again.conflicts);
+
+        let _ = remove(&browsing, &work, true).await;
+        assert!(state.sftp.close("t-live").await);
+
+        fn collecting_channel() -> (crate::sftp::EventSink, Arc<Mutex<Vec<TransferEvent>>>) {
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let sink = Arc::clone(&events);
+            let channel = Channel::new(move |body: InvokeResponseBody| {
+                if let InvokeResponseBody::Json(json) = body
+                    && let Ok(event) = serde_json::from_str::<TransferEvent>(&json)
+                {
+                    sink.lock().unwrap().push(event);
+                }
+                Ok(())
+            });
+            (channel_sink(channel), events)
+        }
+
+        async fn wait_for_terminal_event(
+            events: &Arc<Mutex<Vec<TransferEvent>>>,
+            task_id: &str,
+        ) -> TransferEvent {
+            for _ in 0..400 {
+                {
+                    let events = events.lock().unwrap();
+                    if let Some(event) = events.iter().find(|event| match event {
+                        TransferEvent::TaskDone { task_id: id, .. }
+                        | TransferEvent::TaskFailed { task_id: id, .. }
+                        | TransferEvent::TaskCancelled { task_id: id } => id == task_id,
+                        _ => false,
+                    }) {
+                        return event.clone();
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("transfer {task_id} did not finish in time");
         }
     }
 

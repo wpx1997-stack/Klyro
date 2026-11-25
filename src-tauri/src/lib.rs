@@ -72,6 +72,11 @@ pub fn run() {
             commands::sftp::sftp_chmod,
             commands::sftp::sftp_read_text,
             commands::sftp::sftp_write_text,
+            commands::sftp::sftp_preflight_upload,
+            commands::sftp::sftp_upload,
+            commands::sftp::sftp_preflight_download,
+            commands::sftp::sftp_download,
+            commands::sftp::sftp_cancel_transfer,
             commands::sftp::sftp_close,
         ])
         .run(tauri::generate_context!())

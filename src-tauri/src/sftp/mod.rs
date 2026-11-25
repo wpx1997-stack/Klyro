@@ -4,5 +4,12 @@
 //! editing and directory operations all share the terminal's SSH connection.
 
 pub mod manager;
+pub mod planner;
+pub mod worker;
 
 pub use manager::{SessionCache, SftpManager};
+pub use planner::{
+    LocalUploadScan, PlanFile, PlanKind, TransferDirection, TransferPlan, plan_download,
+    plan_upload,
+};
+pub use worker::{EventSink, TaskOutcome, TaskQueue, TransferEvent, channel_sink, execute_plan};

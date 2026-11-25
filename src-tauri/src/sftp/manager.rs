@@ -2,13 +2,20 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+#[cfg(test)]
 use std::future::Future;
+#[cfg(test)]
+use std::pin::Pin;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use quickshell_core::{SftpClient, SshClient};
+use quickshell_core::{SftpClient, SshClient, TransferCancel};
 use tokio::sync::Mutex;
 
+use crate::dto::TransferPlanSummary;
 use crate::error::CommandError;
+use crate::sftp::planner::{TransferPlan, plan_download, plan_upload};
+use crate::sftp::worker::{self, EventSink, TaskOutcome, TaskQueue, TransferEvent};
 use crate::terminal::TerminalManager;
 
 /// Cache contents plus the per-key generations used to detect close races.
@@ -175,21 +182,87 @@ where
     cache.get_or_open(key, || open(source), discard).await
 }
 
+/// How long a preflight plan stays valid before it must be computed again.
+pub const PLAN_TTL: Duration = Duration::from_secs(10 * 60);
+
 /// A browsing session cached for one terminal.
 #[derive(Debug, Clone)]
 struct BrowsingSession {
     /// Held next to the channel so the SSH connection outlives the terminal
     /// entry after a shell exit; it is released by `sftp_close` / tab close.
-    #[allow(dead_code)] // only kept alive; never read
     client: Arc<SshClient>,
     sftp: SftpClient,
 }
 
-/// Owns the browsing SFTP session for every live terminal.
+/// A plan waiting for `start`, with its creation time for the TTL check.
+#[derive(Debug, Clone)]
+struct StoredPlan {
+    plan: TransferPlan,
+    created_at: Instant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaskState {
+    Queued,
+    Running,
+}
+
+#[derive(Clone)]
+struct TaskControl {
+    plan: TransferPlan,
+    cancel: TransferCancel,
+    events: EventSink,
+    state: TaskState,
+}
+
+#[cfg(test)]
+type BoxedTaskFuture = Pin<Box<dyn Future<Output = Result<TaskOutcome, CommandError>> + Send>>;
+
+/// Test seam replacing the live SFTP execution in queue/cancel tests.
+#[cfg(test)]
+pub(crate) trait TestRunner: Send + Sync {
+    fn run(
+        &self,
+        task_id: String,
+        plan: TransferPlan,
+        cancel: TransferCancel,
+        events: EventSink,
+    ) -> BoxedTaskFuture;
+}
+
+struct TransferRegistry {
+    plans: Mutex<HashMap<String, StoredPlan>>,
+    tasks: Mutex<HashMap<String, TaskControl>>,
+    queues: Mutex<HashMap<String, TaskQueue>>,
+    #[cfg(test)]
+    runner: Option<Arc<dyn TestRunner>>,
+}
+
+impl std::fmt::Debug for TransferRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TransferRegistry").finish_non_exhaustive()
+    }
+}
+
+impl Default for TransferRegistry {
+    fn default() -> Self {
+        TransferRegistry {
+            plans: Mutex::new(HashMap::new()),
+            tasks: Mutex::new(HashMap::new()),
+            queues: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            runner: None,
+        }
+    }
+}
+
+/// Owns the browsing SFTP session for every live terminal, plus transfer plans
+/// and the per-terminal execution queues.
 #[derive(Debug, Clone)]
 pub struct SftpManager {
     terminals: TerminalManager,
     cache: SessionCache<BrowsingSession>,
+    transfers: Arc<TransferRegistry>,
 }
 
 impl SftpManager {
@@ -197,6 +270,20 @@ impl SftpManager {
         SftpManager {
             terminals,
             cache: SessionCache::new(),
+            transfers: Arc::new(TransferRegistry::default()),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_runner(terminals: TerminalManager, runner: Arc<dyn TestRunner>) -> Self {
+        let transfers = TransferRegistry {
+            runner: Some(runner),
+            ..TransferRegistry::default()
+        };
+        SftpManager {
+            terminals,
+            cache: SessionCache::new(),
+            transfers: Arc::new(transfers),
         }
     }
 
@@ -229,12 +316,179 @@ impl SftpManager {
         }
     }
 
-    /// Drops the cached session for `terminal_id` and closes it best-effort.
+    /// Returns the SSH connection for `terminal_id` without opening a second
+    /// SSH session.
+    ///
+    /// The cached browsing session wins: after the shell exits the terminal
+    /// entry may be gone while the connection is still alive for file work.
+    /// Transfers use this handle to open their own dedicated SFTP channel.
+    pub async fn client(&self, terminal_id: &str) -> Result<Arc<SshClient>, CommandError> {
+        if let Some(session) = self.cache.get(terminal_id).await {
+            return Ok(session.client);
+        }
+        self.terminals
+            .client(terminal_id)
+            .await
+            .ok_or_else(|| CommandError::new("not_found", "终端不存在或已断开"))
+    }
+
+    /// Scans a local upload source and stores the full plan for `start`.
+    pub async fn preflight_upload(
+        &self,
+        terminal_id: &str,
+        target_dir: &str,
+        local_paths: &[String],
+    ) -> Result<TransferPlanSummary, CommandError> {
+        let client = self.open(terminal_id).await?;
+        let plan = plan_upload(&client, terminal_id, target_dir, local_paths).await?;
+        self.store_plan(plan).await
+    }
+
+    /// Walks a remote download source and stores the full plan for `start`.
+    pub async fn preflight_download(
+        &self,
+        terminal_id: &str,
+        remote_path: &str,
+        local_dir: &str,
+    ) -> Result<TransferPlanSummary, CommandError> {
+        let client = self.open(terminal_id).await?;
+        let plan = plan_download(&client, terminal_id, remote_path, local_dir).await?;
+        self.store_plan(plan).await
+    }
+
+    /// Starts a stored plan and returns its task id immediately.
+    ///
+    /// `taskQueued` is emitted before this returns; execution continues in the
+    /// background on the terminal's queue. The plan is released here, whether
+    /// the task later succeeds, fails or is cancelled.
+    pub async fn start(&self, plan_id: &str, events: EventSink) -> Result<String, CommandError> {
+        let stored = self.transfers.plans.lock().await.remove(plan_id);
+        let Some(stored) = stored else {
+            return Err(expired_plan());
+        };
+        if stored.created_at.elapsed() > PLAN_TTL {
+            return Err(expired_plan());
+        }
+
+        let plan = stored.plan;
+        let task_id = uuid::Uuid::new_v4().to_string();
+        events(TransferEvent::TaskQueued {
+            task_id: task_id.clone(),
+            direction: plan.direction(),
+            total_files: plan.total_files,
+            total_bytes: plan.total_bytes,
+        });
+
+        let task = TaskControl {
+            plan,
+            cancel: TransferCancel::new(),
+            events: Arc::clone(&events),
+            state: TaskState::Queued,
+        };
+
+        let start_now = {
+            let mut tasks = self.transfers.tasks.lock().await;
+            let terminal_id = task.plan.terminal_id.clone();
+            tasks.insert(task_id.clone(), task);
+
+            let mut queues = self.transfers.queues.lock().await;
+            let start_now = queues
+                .entry(terminal_id)
+                .or_default()
+                .enqueue(task_id.clone());
+            if start_now && let Some(control) = tasks.get_mut(&task_id) {
+                control.state = TaskState::Running;
+            }
+            start_now
+        };
+
+        if start_now {
+            self.spawn_task(task_id.clone());
+        }
+        Ok(task_id)
+    }
+
+    /// Cancels a queued or running task.
+    ///
+    /// Returns `false` when the id is unknown (already finished or cancelled).
+    pub async fn cancel(&self, task_id: &str) -> bool {
+        let cancelled_queued = {
+            let mut tasks = self.transfers.tasks.lock().await;
+            let mut queues = self.transfers.queues.lock().await;
+
+            let Some(control) = tasks.get(task_id) else {
+                return false;
+            };
+
+            match control.state {
+                TaskState::Running => {
+                    control.cancel.cancel();
+                    return true;
+                }
+                TaskState::Queued => {
+                    let terminal_id = control.plan.terminal_id.clone();
+                    let events = Arc::clone(&control.events);
+                    if let Some(queue) = queues.get_mut(&terminal_id) {
+                        queue.cancel_queued(task_id);
+                    }
+                    tasks.remove(task_id);
+                    Some(events)
+                }
+            }
+        };
+
+        if let Some(events) = cancelled_queued {
+            events(TransferEvent::TaskCancelled {
+                task_id: task_id.to_owned(),
+            });
+        }
+        true
+    }
+
+    /// Cancels every queued/running transfer for one terminal.
+    ///
+    /// Queued tasks are removed immediately; running tasks are signalled and
+    /// finish asynchronously after cleaning up their temporary file.
+    pub async fn cancel_terminal(&self, terminal_id: &str) {
+        let cancelled_queued = {
+            let mut tasks = self.transfers.tasks.lock().await;
+            let mut queues = self.transfers.queues.lock().await;
+            queues.remove(terminal_id);
+
+            let mut cancelled = Vec::new();
+            let mut remove = Vec::new();
+            for (task_id, control) in tasks.iter_mut() {
+                if control.plan.terminal_id != terminal_id {
+                    continue;
+                }
+                match control.state {
+                    TaskState::Queued => {
+                        cancelled.push((task_id.clone(), Arc::clone(&control.events)));
+                        remove.push(task_id.clone());
+                    }
+                    TaskState::Running => control.cancel.cancel(),
+                }
+            }
+            for task_id in remove {
+                tasks.remove(&task_id);
+            }
+            cancelled
+        };
+
+        for (task_id, events) in cancelled_queued {
+            events(TransferEvent::TaskCancelled { task_id });
+        }
+    }
+
+    /// Drops the cached session for `terminal_id`, cancels its transfers and
+    /// closes the browse channel best-effort.
     ///
     /// Unknown ids are a no-op so tab close, reconnect and repeated calls are
     /// all safe. A close that races the first open invalidates the in-flight
     /// handshake. Returns whether a session was cached.
     pub async fn close(&self, terminal_id: &str) -> bool {
+        self.cancel_terminal(terminal_id).await;
+
         let Some(session) = self.cache.remove(terminal_id).await else {
             return false;
         };
@@ -246,14 +500,184 @@ impl SftpManager {
         });
         true
     }
+
+    async fn store_plan(&self, plan: TransferPlan) -> Result<TransferPlanSummary, CommandError> {
+        let plan_id = uuid::Uuid::new_v4().to_string();
+        {
+            let mut plans = self.transfers.plans.lock().await;
+            plans.retain(|_, stored| stored.created_at.elapsed() <= PLAN_TTL);
+            plans.insert(
+                plan_id.clone(),
+                StoredPlan {
+                    plan: plan.clone(),
+                    created_at: Instant::now(),
+                },
+            );
+        }
+
+        Ok(TransferPlanSummary {
+            plan_id,
+            direction: plan.direction(),
+            total_files: plan.total_files,
+            total_bytes: plan.total_bytes,
+            conflicts: plan.conflicts,
+            warnings: plan.warnings,
+        })
+    }
+
+    fn spawn_task(&self, task_id: String) {
+        let manager = self.clone();
+        tokio::spawn(async move {
+            manager.run_task(task_id).await;
+        });
+    }
+
+    async fn run_task(&self, task_id: String) {
+        let control = {
+            let tasks = self.transfers.tasks.lock().await;
+            tasks.get(&task_id).cloned()
+        };
+        let Some(control) = control else {
+            return;
+        };
+
+        // A close can cancel a task after it was scheduled but before its
+        // worker got polled. Do not open a network channel for it.
+        if control.cancel.is_cancelled() {
+            self.finish_task(&task_id, &control, TaskOutcome::Cancelled)
+                .await;
+            return;
+        }
+
+        (control.events)(TransferEvent::TaskStarted {
+            task_id: task_id.clone(),
+        });
+
+        let outcome = self.execute_task(&task_id, &control).await;
+        self.finish_task(&task_id, &control, outcome).await;
+    }
+
+    async fn execute_task(&self, task_id: &str, control: &TaskControl) -> TaskOutcome {
+        if control.cancel.is_cancelled() {
+            return TaskOutcome::Cancelled;
+        }
+
+        #[cfg(test)]
+        if let Some(runner) = self.transfers.runner.clone() {
+            return match runner
+                .run(
+                    task_id.to_owned(),
+                    control.plan.clone(),
+                    control.cancel.clone(),
+                    Arc::clone(&control.events),
+                )
+                .await
+            {
+                Ok(outcome) => outcome,
+                Err(error) => TaskOutcome::Failed {
+                    message: error.message,
+                },
+            };
+        }
+
+        let client = match self.client(&control.plan.terminal_id).await {
+            Ok(client) => client,
+            Err(error) => {
+                return TaskOutcome::Failed {
+                    message: error.message,
+                };
+            }
+        };
+        let sftp = match client.open_sftp().await {
+            Ok(sftp) => sftp,
+            Err(error) => {
+                return TaskOutcome::Failed {
+                    message: CommandError::from(error).message,
+                };
+            }
+        };
+
+        let outcome = worker::execute_plan(
+            &sftp,
+            &control.plan,
+            task_id,
+            &control.cancel,
+            &control.events,
+        )
+        .await;
+        let _ = sftp.close().await;
+
+        match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => TaskOutcome::Failed {
+                message: error.message,
+            },
+        }
+    }
+
+    async fn finish_task(&self, task_id: &str, control: &TaskControl, outcome: TaskOutcome) {
+        let next = {
+            let mut tasks = self.transfers.tasks.lock().await;
+            let mut queues = self.transfers.queues.lock().await;
+
+            tasks.remove(task_id);
+            let next = queues
+                .get_mut(&control.plan.terminal_id)
+                .and_then(|queue| queue.finish(task_id));
+            if let Some(next_id) = &next
+                && let Some(next_control) = tasks.get_mut(next_id)
+            {
+                next_control.state = TaskState::Running;
+            }
+            next
+        };
+
+        match outcome {
+            TaskOutcome::Done {
+                files,
+                skipped,
+                failed,
+            } => (control.events)(TransferEvent::TaskDone {
+                task_id: task_id.to_owned(),
+                files,
+                skipped,
+                failed,
+            }),
+            TaskOutcome::Cancelled => (control.events)(TransferEvent::TaskCancelled {
+                task_id: task_id.to_owned(),
+            }),
+            TaskOutcome::Failed { message } => (control.events)(TransferEvent::TaskFailed {
+                task_id: task_id.to_owned(),
+                message,
+            }),
+        }
+
+        if let Some(next) = next {
+            self.spawn_task(next);
+        }
+    }
+}
+
+fn expired_plan() -> CommandError {
+    CommandError::new("sftp_plan_expired", "传输计划已过期或已使用")
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::Mutex as StdMutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
-    use super::{SessionCache, SftpManager, open_with_cache};
+    use tokio::sync::Notify;
+    use tokio::time::timeout;
+
+    use super::{
+        BoxedTaskFuture, PLAN_TTL, SessionCache, SftpManager, StoredPlan, TaskOutcome, TestRunner,
+        TransferEvent, TransferPlan, open_with_cache,
+    };
+    use crate::sftp::worker::EventSink;
+    use crate::sftp::{PlanKind, TransferDirection};
     use crate::terminal::TerminalManager;
 
     /// Stand-in for a browsing session; identity is observable through the Arc.
@@ -486,6 +910,258 @@ mod tests {
         );
     }
 
+    #[derive(Default)]
+    struct BlockingRunner {
+        started: Arc<Notify>,
+        finish: Arc<Notify>,
+    }
+
+    impl TestRunner for BlockingRunner {
+        fn run(
+            &self,
+            _task_id: String,
+            _plan: TransferPlan,
+            cancel: quickshell_core::TransferCancel,
+            _events: EventSink,
+        ) -> BoxedTaskFuture {
+            let started = Arc::clone(&self.started);
+            let finish = Arc::clone(&self.finish);
+            Box::pin(async move {
+                started.notify_one();
+                loop {
+                    if cancel.is_cancelled() {
+                        return Ok(TaskOutcome::Cancelled);
+                    }
+                    if timeout(Duration::from_millis(5), finish.notified())
+                        .await
+                        .is_ok()
+                    {
+                        return if cancel.is_cancelled() {
+                            Ok(TaskOutcome::Cancelled)
+                        } else {
+                            Ok(TaskOutcome::Done {
+                                files: 1,
+                                skipped: 0,
+                                failed: 0,
+                            })
+                        };
+                    }
+                }
+            })
+        }
+    }
+
+    fn plan(terminal_id: &str) -> TransferPlan {
+        TransferPlan {
+            terminal_id: terminal_id.into(),
+            direction: TransferDirection::Upload,
+            kind: PlanKind::Upload {
+                target_dir: "/remote".into(),
+                remote_dirs: Vec::new(),
+            },
+            files: Vec::new(),
+            total_files: 0,
+            total_bytes: 0,
+            conflicts: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    async fn store(manager: &SftpManager, terminal_id: &str) -> String {
+        manager
+            .store_plan(plan(terminal_id))
+            .await
+            .expect("a valid plan must be stored")
+            .plan_id
+    }
+
+    fn collector() -> (EventSink, Arc<StdMutex<Vec<TransferEvent>>>) {
+        let events = Arc::new(StdMutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        (
+            Arc::new(move |event| sink.lock().unwrap().push(event)),
+            events,
+        )
+    }
+
+    async fn wait_for(
+        events: &Arc<StdMutex<Vec<TransferEvent>>>,
+        predicate: impl Fn(&TransferEvent) -> bool,
+    ) -> TransferEvent {
+        timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some(event) = events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|event| predicate(event))
+                    .cloned()
+                {
+                    return event;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the expected transfer event must arrive")
+    }
+
+    fn event_count(
+        events: &Arc<StdMutex<Vec<TransferEvent>>>,
+        predicate: impl Fn(&TransferEvent) -> bool,
+    ) -> usize {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| predicate(event))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn expired_plan_start_is_rejected() {
+        let manager = SftpManager::new(TerminalManager::default());
+        let plan_id = "expired-plan".to_string();
+        manager.transfers.plans.lock().await.insert(
+            plan_id.clone(),
+            StoredPlan {
+                plan: plan("t1"),
+                created_at: Instant::now() - PLAN_TTL - Duration::from_secs(1),
+            },
+        );
+
+        let (sink, events) = collector();
+        let error = manager.start(&plan_id, sink).await.unwrap_err();
+        assert_eq!(error.code, "sftp_plan_expired");
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "an expired plan must not emit taskQueued"
+        );
+        assert!(manager.transfers.plans.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn queue_serializes_tasks_per_terminal_and_removes_cancelled_queued() {
+        let runner = Arc::new(BlockingRunner::default());
+        let manager = SftpManager::with_runner(TerminalManager::default(), runner.clone());
+        let (sink, events) = collector();
+
+        let first_plan = store(&manager, "t1").await;
+        let first = manager.start(&first_plan, Arc::clone(&sink)).await.unwrap();
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskStarted { task_id } if task_id == &first),
+        )
+        .await;
+
+        let second_plan = store(&manager, "t1").await;
+        let second = manager
+            .start(&second_plan, Arc::clone(&sink))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::TaskStarted { task_id } if task_id == &second
+            )),
+            0,
+            "the second task must wait for the first one"
+        );
+
+        assert!(manager.cancel(&second).await);
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskCancelled { task_id } if task_id == &second),
+        )
+        .await;
+
+        runner.finish.notify_one();
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskDone { task_id, .. } if task_id == &first),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::TaskStarted { task_id } if task_id == &second
+            )),
+            0,
+            "a cancelled queued task must never start"
+        );
+
+        let queued = events
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|event| match event {
+                TransferEvent::TaskQueued {
+                    task_id,
+                    direction,
+                    total_files,
+                    total_bytes,
+                } if task_id == &first => Some((*direction, *total_files, *total_bytes)),
+                _ => None,
+            })
+            .expect("taskQueued must be emitted immediately");
+        assert_eq!(queued, (TransferDirection::Upload, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_running_task_emits_task_cancelled() {
+        let runner = Arc::new(BlockingRunner::default());
+        let manager = SftpManager::with_runner(TerminalManager::default(), runner);
+        let (sink, events) = collector();
+
+        let plan_id = store(&manager, "t1").await;
+        let task_id = manager.start(&plan_id, sink).await.unwrap();
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskStarted { task_id: id } if id == &task_id),
+        )
+        .await;
+
+        assert!(manager.cancel(&task_id).await);
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskCancelled { task_id: id } if id == &task_id),
+        )
+        .await;
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::TaskDone { .. }
+            )),
+            0,
+            "a cancelled task must not also finish successfully"
+        );
+        assert!(!manager.cancel(&task_id).await, "cancel must be idempotent");
+    }
+
+    #[tokio::test]
+    async fn closing_a_terminal_cancels_its_tasks() {
+        let runner = Arc::new(BlockingRunner::default());
+        let manager = SftpManager::with_runner(TerminalManager::default(), runner);
+        let (sink, events) = collector();
+
+        let plan_id = store(&manager, "t1").await;
+        let task_id = manager.start(&plan_id, sink).await.unwrap();
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskStarted { task_id: id } if id == &task_id),
+        )
+        .await;
+
+        assert!(!manager.close("t1").await, "no browse session was cached");
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskCancelled { task_id: id } if id == &task_id),
+        )
+        .await;
+    }
+
     /// Live lifecycle test: a cached session must survive removal of the
     /// terminal entry (shell exit) and be dropped by `sftp_close`.
     ///
@@ -546,6 +1222,12 @@ mod tests {
         // The shell exited: the reader removed the terminal entry.
         assert!(terminals.remove("t-live").await);
         assert!(terminals.client("t-live").await.is_none());
+
+        // Transfers can still get the cached connection after the shell exits.
+        assert!(
+            manager.client("t-live").await.is_ok(),
+            "the cached SSH connection must outlive the terminal entry"
+        );
 
         // The cached browsing session still serves the file tree.
         let cached = manager.open("t-live").await.unwrap();

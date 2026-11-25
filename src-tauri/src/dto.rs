@@ -424,6 +424,21 @@ impl From<TextFile> for SftpTextFileDto {
     }
 }
 
+/// Preflight result for an upload or download plan.
+///
+/// The full file list stays in the backend; the frontend receives only the
+/// totals needed for the size threshold and conflict summary dialogs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferPlanSummary {
+    pub plan_id: String,
+    pub direction: crate::sftp::TransferDirection,
+    pub total_files: u64,
+    pub total_bytes: u64,
+    pub conflicts: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
 /// A text save submitted by the editor.
 ///
 /// Carries the file content, so it deliberately does **not** derive `Debug`
@@ -449,7 +464,9 @@ mod tests {
     use super::{
         ConnectSessionRequest, ConnectSessionResult, CredentialState, DirListingDto, FolderDto,
         RemoteEntryDto, SessionDto, SessionFormDto, SftpTextFileDto, SftpWriteTextRequest,
+        TransferPlanSummary,
     };
+    use crate::sftp::TransferDirection;
     use quickshell_core::{DirListing, RemoteEntry, RemoteEntryKind, TextEncoding, TextFile};
     use quickshell_store::{AuthType, Folder, ForwardType};
 
@@ -680,6 +697,26 @@ mod tests {
         assert_eq!(value["hadBom"], true);
         assert_eq!(value["encoding"], "utf8");
         assert_eq!(value["mode"], 0o640);
+    }
+
+    #[test]
+    fn transfer_plan_summary_uses_camel_case_and_lowercase_direction() {
+        let dto = TransferPlanSummary {
+            plan_id: "p-1".into(),
+            direction: TransferDirection::Download,
+            total_files: 12,
+            total_bytes: 34,
+            conflicts: vec!["/remote/a.txt".into()],
+            warnings: vec!["跳过符号链接".into()],
+        };
+        let value = serde_json::to_value(&dto).unwrap();
+        assert_eq!(value["planId"], "p-1");
+        assert_eq!(value["direction"], "download");
+        assert_eq!(value["totalFiles"], 12);
+        assert_eq!(value["totalBytes"], 34);
+        assert_eq!(value["conflicts"][0], "/remote/a.txt");
+        assert_eq!(value["warnings"][0], "跳过符号链接");
+        assert!(value.get("plan_id").is_none());
     }
 
     #[test]

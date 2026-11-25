@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   DirListing,
@@ -7,6 +9,11 @@ import type {
 import { SftpPanel } from "./panel";
 import { TransferPanel } from "./transfer-panel";
 import { TransferStore, type TransferApi } from "./transfer-store";
+
+const sftpCss = readFileSync(
+  resolve(process.cwd(), "src/styles/views/sftp.css"),
+  "utf8",
+);
 
 async function flush(times = 12): Promise<void> {
   for (let index = 0; index < times; index += 1) {
@@ -145,11 +152,53 @@ describe("TransferPanel", () => {
     expect(panel.element.hidden).toBe(false);
     const row = panel.element.querySelector<HTMLElement>(".qs-transfer-file")!;
     expect(row.textContent).toContain("a.txt");
-    expect(row.textContent).toContain("/home/qs/a.txt");
     expect(row.textContent).toContain("50%");
     expect(row.textContent).toContain("1000 B");
     expect(row.textContent).toContain("2.0 KB/s");
-    expect(row.querySelector("progress")?.value).toBe(50);
+    expect(row.title).toContain("/home/qs/a.txt");
+    expect(row.querySelector("progress")).toBeNull();
+    const taskBar = panel.element.querySelector<HTMLProgressElement>(
+      ".qs-transfer-task-progress",
+    )!;
+    expect(taskBar.value).toBe(50);
+  });
+
+  it("shows one task bar and a target/reason detail line for finished files", () => {
+    const store = new TransferStore(transferApi());
+    const panel = new TransferPanel({ store });
+    document.body.append(panel.element);
+
+    store.applyEvent(queued);
+    store.applyEvent(startEvent());
+    store.applyEvent(fileStarted());
+    store.applyEvent({ type: "fileDone", payload: { taskId: "task-1", fileId: "f1" } });
+    store.applyEvent({
+      type: "taskDone",
+      payload: { taskId: "task-1", files: 1, skipped: 0, failed: 0 },
+    });
+
+    const task = panel.element.querySelector<HTMLElement>(".qs-transfer-task")!;
+    expect(task.querySelectorAll(".qs-transfer-task-progress")).toHaveLength(1);
+    expect(
+      task.querySelector<HTMLProgressElement>(".qs-transfer-task-progress")!
+        .value,
+    ).toBe(100);
+    expect(task.querySelectorAll(".qs-transfer-task-status")).toHaveLength(1);
+    expect(task.querySelector(".qs-transfer-task-state")).toBeNull();
+    expect(task.querySelector(".qs-transfer-task-speed")).toBeNull();
+
+    const row = task.querySelector<HTMLElement>(".qs-transfer-file")!;
+    expect(row.querySelector("progress")).toBeNull();
+    expect(row.textContent).toContain("/home/qs/a.txt");
+  });
+
+  it("keeps file rows name-first without horizontal scrolling", () => {
+    const fileRule = /\.qs-transfer-file\s*\{([^}]*)\}/.exec(sftpCss)?.[1] ?? "";
+    expect(fileRule).toContain("12px minmax(0, 1fr) auto 18px");
+    const bodyRule =
+      /\.qs-sftp-transfers-body\s*\{([^}]*)\}/.exec(sftpCss)?.[1] ?? "";
+    expect(bodyRule).toContain("overflow-x: hidden");
+    expect(sftpCss).not.toContain(".qs-transfer-file-progress");
   });
 
   it("renders skipped/cancelled rows once without pretending they were zero-byte transfers", () => {

@@ -243,17 +243,18 @@ export class TransferPanel {
       el("span", "qs-transfer-task-size", [
         `${formatBytes(taskTransferred(task))} / ${formatBytes(task.totalBytes)}`,
       ]),
-      active ? cancel : el("span", "qs-transfer-task-state", [
-        TASK_STATUS_LABEL[task.status],
-      ]),
+      ...(active ? [cancel] : []),
     ]);
 
+    const speed = taskSpeed(task);
     const meta = el("div", "qs-transfer-task-meta", [
       progressBar(percent, "qs-transfer-task-progress"),
       el("span", `qs-transfer-task-status is-${task.status}`, [
         TASK_STATUS_LABEL[task.status],
       ]),
-      el("span", "qs-transfer-task-speed", [formatSpeed(taskSpeed(task))]),
+      ...(speed > 0
+        ? [el("span", "qs-transfer-task-speed", [formatSpeed(speed)])]
+        : []),
     ]);
 
     const taskNode = el("div", `qs-transfer-task is-${task.status}`, [
@@ -312,29 +313,30 @@ export class TransferPanel {
     const detail =
       file.cancelRequested && active
         ? "取消中…"
-        : (file.reason ?? file.message ?? FILE_STATUS_LABEL[file.status]);
-
-    const main: Node[] = [
-      el("span", "qs-transfer-file-name", [file.name]),
-    ];
-    if (location) {
-      main.push(el("span", "qs-transfer-file-target", [location]));
-    }
+        : active
+          ? hasSize
+            ? [
+                `${percent}%`,
+                `${formatBytes(file.transferred)} / ${formatBytes(file.size)}`,
+                ...(file.bytesPerSecond > 0
+                  ? [formatSpeed(file.bytesPerSecond)]
+                  : []),
+              ].join(" · ")
+            : (file.reason ?? file.message ?? FILE_STATUS_LABEL[file.status])
+          : (file.reason ??
+            file.message ??
+            location ??
+            FILE_STATUS_LABEL[file.status]);
 
     const row = el("div", `qs-transfer-file is-${file.status}`, [
       el("span", "qs-transfer-file-icon", [icon("i-file")]),
-      el("div", "qs-transfer-file-main", main),
-      hasSize
-        ? progressBar(percent, "qs-transfer-file-progress")
-        : el("span", "qs-transfer-file-progress is-empty"),
-      el("span", "qs-transfer-file-percent", [hasSize ? `${percent}%` : "—"]),
-      el("span", "qs-transfer-file-size", [
-        hasSize
-          ? `${formatBytes(file.transferred)} / ${formatBytes(file.size)}`
-          : "—",
+      el("div", "qs-transfer-file-main", [
+        el("span", "qs-transfer-file-name", [file.name]),
+        el("span", "qs-transfer-file-detail", [detail]),
       ]),
-      el("span", "qs-transfer-file-speed", [formatSpeed(file.bytesPerSecond)]),
-      el("span", `qs-transfer-file-status is-${file.status}`, [detail]),
+      el("span", `qs-transfer-file-status is-${file.status}`, [
+        FILE_STATUS_LABEL[file.status],
+      ]),
       active ? cancel : el("span", "qs-transfer-file-action"),
     ]);
     row.title = location || file.name;

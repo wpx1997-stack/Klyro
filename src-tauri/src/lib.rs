@@ -77,6 +77,7 @@ pub fn run() {
             commands::sftp::sftp_preflight_download,
             commands::sftp::sftp_download,
             commands::sftp::sftp_cancel_transfer,
+            commands::sftp::sftp_discard_plan,
             commands::sftp::sftp_close,
         ])
         .run(tauri::generate_context!())

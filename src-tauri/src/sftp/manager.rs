@@ -1,7 +1,7 @@
 //! Per-terminal SFTP browsing session cache.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 use std::future::Future;
 #[cfg(test)]
@@ -194,11 +194,11 @@ struct BrowsingSession {
     sftp: SftpClient,
 }
 
-/// A plan waiting for `start`, with its creation time for the TTL check.
+/// A plan waiting for `start`, with its expiry for the TTL check.
 #[derive(Debug, Clone)]
 struct StoredPlan {
     plan: TransferPlan,
-    created_at: Instant,
+    expires_at: Instant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,6 +231,11 @@ pub(crate) trait TestRunner: Send + Sync {
 }
 
 struct TransferRegistry {
+    /// Terminal ids explicitly closed by `sftp_close`. Terminal ids are UUIDs
+    /// and are never reused, so a tombstone is permanent. `start` checks it
+    /// under the same lock as queue insertion so a close cannot race a start
+    /// into a fresh queue on a closed tab.
+    closed: Mutex<HashSet<String>>,
     plans: Mutex<HashMap<String, StoredPlan>>,
     tasks: Mutex<HashMap<String, TaskControl>>,
     queues: Mutex<HashMap<String, TaskQueue>>,
@@ -247,6 +252,7 @@ impl std::fmt::Debug for TransferRegistry {
 impl Default for TransferRegistry {
     fn default() -> Self {
         TransferRegistry {
+            closed: Mutex::new(HashSet::new()),
             plans: Mutex::new(HashMap::new()),
             tasks: Mutex::new(HashMap::new()),
             queues: Mutex::new(HashMap::new()),
@@ -339,6 +345,7 @@ impl SftpManager {
         target_dir: &str,
         local_paths: &[String],
     ) -> Result<TransferPlanSummary, CommandError> {
+        self.ensure_terminal_open(terminal_id).await?;
         let client = self.open(terminal_id).await?;
         let plan = plan_upload(&client, terminal_id, target_dir, local_paths).await?;
         self.store_plan(plan).await
@@ -351,6 +358,7 @@ impl SftpManager {
         remote_path: &str,
         local_dir: &str,
     ) -> Result<TransferPlanSummary, CommandError> {
+        self.ensure_terminal_open(terminal_id).await?;
         let client = self.open(terminal_id).await?;
         let plan = plan_download(&client, terminal_id, remote_path, local_dir).await?;
         self.store_plan(plan).await
@@ -360,52 +368,75 @@ impl SftpManager {
     ///
     /// `taskQueued` is emitted before this returns; execution continues in the
     /// background on the terminal's queue. The plan is released here, whether
-    /// the task later succeeds, fails or is cancelled.
+    /// the task later succeeds, fails or is cancelled. A terminal explicitly
+    /// closed by `sftp_close` is tombstoned and refuses new tasks.
     pub async fn start(&self, plan_id: &str, events: EventSink) -> Result<String, CommandError> {
-        let stored = self.transfers.plans.lock().await.remove(plan_id);
-        let Some(stored) = stored else {
-            return Err(expired_plan());
-        };
-        if stored.created_at.elapsed() > PLAN_TTL {
-            return Err(expired_plan());
-        }
+        let (direction, total_files, total_bytes, task_id, start_now) = {
+            // Keep the closed check and queue insertion under one lock so a
+            // concurrent close cannot remove the queue between them.
+            let closed = self.transfers.closed.lock().await;
+            let mut plans = self.transfers.plans.lock().await;
+            let Some(stored) = plans.remove(plan_id) else {
+                return Err(expired_plan());
+            };
+            if Instant::now() >= stored.expires_at {
+                return Err(expired_plan());
+            }
 
-        let plan = stored.plan;
-        let task_id = uuid::Uuid::new_v4().to_string();
+            let plan = stored.plan;
+            if closed.contains(&plan.terminal_id) {
+                return Err(closed_terminal());
+            }
+
+            let direction = plan.direction();
+            let total_files = plan.total_files;
+            let total_bytes = plan.total_bytes;
+            let task_id = uuid::Uuid::new_v4().to_string();
+            let terminal_id = plan.terminal_id.clone();
+            let task = TaskControl {
+                plan,
+                cancel: TransferCancel::new(),
+                events: Arc::clone(&events),
+                state: TaskState::Queued,
+            };
+
+            let start_now = {
+                let mut tasks = self.transfers.tasks.lock().await;
+                tasks.insert(task_id.clone(), task);
+
+                let mut queues = self.transfers.queues.lock().await;
+                let start_now = queues
+                    .entry(terminal_id)
+                    .or_default()
+                    .enqueue(task_id.clone());
+                if start_now && let Some(control) = tasks.get_mut(&task_id) {
+                    control.state = TaskState::Running;
+                }
+                start_now
+            };
+
+            (direction, total_files, total_bytes, task_id, start_now)
+        };
+
         events(TransferEvent::TaskQueued {
             task_id: task_id.clone(),
-            direction: plan.direction(),
-            total_files: plan.total_files,
-            total_bytes: plan.total_bytes,
+            direction,
+            total_files,
+            total_bytes,
         });
-
-        let task = TaskControl {
-            plan,
-            cancel: TransferCancel::new(),
-            events: Arc::clone(&events),
-            state: TaskState::Queued,
-        };
-
-        let start_now = {
-            let mut tasks = self.transfers.tasks.lock().await;
-            let terminal_id = task.plan.terminal_id.clone();
-            tasks.insert(task_id.clone(), task);
-
-            let mut queues = self.transfers.queues.lock().await;
-            let start_now = queues
-                .entry(terminal_id)
-                .or_default()
-                .enqueue(task_id.clone());
-            if start_now && let Some(control) = tasks.get_mut(&task_id) {
-                control.state = TaskState::Running;
-            }
-            start_now
-        };
 
         if start_now {
             self.spawn_task(task_id.clone());
         }
         Ok(task_id)
+    }
+
+    /// Releases a stored plan that the user chose not to start.
+    ///
+    /// Returns whether a plan was present. Repeated calls are no-ops so the
+    /// frontend can discard on every dialog exit path.
+    pub async fn discard_plan(&self, plan_id: &str) -> bool {
+        self.transfers.plans.lock().await.remove(plan_id).is_some()
     }
 
     /// Cancels a queued or running task.
@@ -445,12 +476,19 @@ impl SftpManager {
         true
     }
 
-    /// Cancels every queued/running transfer for one terminal.
+    /// Cancels every queued/running transfer for one terminal, releases its
+    /// pending plans and tombstones the terminal id.
     ///
     /// Queued tasks are removed immediately; running tasks are signalled and
     /// finish asynchronously after cleaning up their temporary file.
     pub async fn cancel_terminal(&self, terminal_id: &str) {
         let cancelled_queued = {
+            let mut closed = self.transfers.closed.lock().await;
+            closed.insert(terminal_id.to_owned());
+
+            let mut plans = self.transfers.plans.lock().await;
+            plans.retain(|_, stored| stored.plan.terminal_id != terminal_id);
+
             let mut tasks = self.transfers.tasks.lock().await;
             let mut queues = self.transfers.queues.lock().await;
             queues.remove(terminal_id);
@@ -480,6 +518,13 @@ impl SftpManager {
         }
     }
 
+    async fn ensure_terminal_open(&self, terminal_id: &str) -> Result<(), CommandError> {
+        if self.transfers.closed.lock().await.contains(terminal_id) {
+            return Err(closed_terminal());
+        }
+        Ok(())
+    }
+
     /// Drops the cached session for `terminal_id`, cancels its transfers and
     /// closes the browse channel best-effort.
     ///
@@ -504,13 +549,18 @@ impl SftpManager {
     async fn store_plan(&self, plan: TransferPlan) -> Result<TransferPlanSummary, CommandError> {
         let plan_id = uuid::Uuid::new_v4().to_string();
         {
+            let closed = self.transfers.closed.lock().await;
+            if closed.contains(&plan.terminal_id) {
+                return Err(closed_terminal());
+            }
             let mut plans = self.transfers.plans.lock().await;
-            plans.retain(|_, stored| stored.created_at.elapsed() <= PLAN_TTL);
+            let now = Instant::now();
+            plans.retain(|_, stored| stored.expires_at > now);
             plans.insert(
                 plan_id.clone(),
                 StoredPlan {
                     plan: plan.clone(),
-                    created_at: Instant::now(),
+                    expires_at: now + PLAN_TTL,
                 },
             );
         }
@@ -662,6 +712,10 @@ fn expired_plan() -> CommandError {
     CommandError::new("sftp_plan_expired", "传输计划已过期或已使用")
 }
 
+fn closed_terminal() -> CommandError {
+    CommandError::new("not_found", "终端已关闭或已断开")
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -673,7 +727,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::{
-        BoxedTaskFuture, PLAN_TTL, SessionCache, SftpManager, StoredPlan, TaskOutcome, TestRunner,
+        BoxedTaskFuture, SessionCache, SftpManager, StoredPlan, TaskOutcome, TestRunner,
         TransferEvent, TransferPlan, open_with_cache,
     };
     use crate::sftp::worker::EventSink;
@@ -1026,7 +1080,10 @@ mod tests {
             plan_id.clone(),
             StoredPlan {
                 plan: plan("t1"),
-                created_at: Instant::now() - PLAN_TTL - Duration::from_secs(1),
+                // No subtraction from `Instant::now`: this is expired on every
+                // platform, even when the process started less than PLAN_TTL
+                // after boot.
+                expires_at: Instant::now(),
             },
         );
 
@@ -1038,6 +1095,80 @@ mod tests {
             "an expired plan must not emit taskQueued"
         );
         assert!(manager.transfers.plans.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn discarded_plan_is_released_idempotently() {
+        let manager = SftpManager::new(TerminalManager::default());
+        let plan_id = store(&manager, "t1").await;
+
+        assert!(manager.discard_plan(&plan_id).await);
+        assert!(
+            !manager.discard_plan(&plan_id).await,
+            "discarding twice must be a no-op"
+        );
+
+        let (sink, events) = collector();
+        let error = manager.start(&plan_id, sink).await.unwrap_err();
+        assert_eq!(error.code, "sftp_plan_expired");
+        assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn start_after_close_is_rejected_even_with_a_stored_plan() {
+        let manager = SftpManager::new(TerminalManager::default());
+        assert!(!manager.close("t1").await, "no browse session was cached");
+
+        // Simulate a plan that was already handed to start when close won the
+        // race: it must still be refused by the tombstone. Insert directly:
+        // `store_plan` would also refuse because the terminal is closed.
+        let plan_id = "raced-plan".to_string();
+        manager.transfers.plans.lock().await.insert(
+            plan_id.clone(),
+            StoredPlan {
+                plan: plan("t1"),
+                expires_at: Instant::now() + Duration::from_secs(60),
+            },
+        );
+        let (sink, events) = collector();
+        let error = manager.start(&plan_id, sink).await.unwrap_err();
+        assert_eq!(error.code, "not_found");
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "a closed terminal must not emit taskQueued"
+        );
+
+        let other_plan = "second-raced-plan".to_string();
+        manager.transfers.plans.lock().await.insert(
+            other_plan.clone(),
+            StoredPlan {
+                plan: plan("t1"),
+                expires_at: Instant::now() + Duration::from_secs(60),
+            },
+        );
+        let (sink, events) = collector();
+        let error = manager.start(&other_plan, sink).await.unwrap_err();
+        assert_eq!(error.code, "not_found");
+        assert!(events.lock().unwrap().is_empty());
+
+        let error = manager.store_plan(plan("t1")).await.unwrap_err();
+        assert_eq!(
+            error.code, "not_found",
+            "a preflight that races close must not store a new plan"
+        );
+    }
+
+    #[tokio::test]
+    async fn close_releases_only_the_closed_terminals_plans() {
+        let manager = SftpManager::new(TerminalManager::default());
+        let closed_plan = store(&manager, "t1").await;
+        let kept_plan = store(&manager, "t2").await;
+
+        manager.close("t1").await;
+
+        let plans = manager.transfers.plans.lock().await;
+        assert!(!plans.contains_key(&closed_plan));
+        assert!(plans.contains_key(&kept_plan));
     }
 
     #[tokio::test]
@@ -1107,6 +1238,83 @@ mod tests {
             })
             .expect("taskQueued must be emitted immediately");
         assert_eq!(queued, (TransferDirection::Upload, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_second_terminal_starts_while_the_first_is_running() {
+        let runner = Arc::new(BlockingRunner::default());
+        let manager = SftpManager::with_runner(TerminalManager::default(), runner);
+        let (sink, events) = collector();
+
+        let first_plan = store(&manager, "t1").await;
+        let first = manager.start(&first_plan, Arc::clone(&sink)).await.unwrap();
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskStarted { task_id } if task_id == &first),
+        )
+        .await;
+
+        let second_plan = store(&manager, "t2").await;
+        let second = manager
+            .start(&second_plan, Arc::clone(&sink))
+            .await
+            .unwrap();
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskQueued { task_id, .. } if task_id == &second),
+        )
+        .await;
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskStarted { task_id } if task_id == &second),
+        )
+        .await;
+        assert_eq!(
+            event_count(&events, |event| matches!(
+                event,
+                TransferEvent::TaskDone { .. }
+            )),
+            0,
+            "the first terminal's task must still be running"
+        );
+
+        assert!(manager.cancel(&first).await);
+        assert!(manager.cancel(&second).await);
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskCancelled { task_id } if task_id == &first),
+        )
+        .await;
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskCancelled { task_id } if task_id == &second),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn start_with_a_missing_terminal_reports_task_failed() {
+        let manager = SftpManager::new(TerminalManager::default());
+        let plan_id = store(&manager, "missing").await;
+        let (sink, events) = collector();
+
+        let task_id = manager.start(&plan_id, sink).await.unwrap();
+        wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskStarted { task_id: id } if id == &task_id),
+        )
+        .await;
+        let failed = wait_for(
+            &events,
+            |event| matches!(event, TransferEvent::TaskFailed { task_id: id, .. } if id == &task_id),
+        )
+        .await;
+        match failed {
+            TransferEvent::TaskFailed { message, .. } => {
+                assert!(message.contains("终端"), "message: {message}");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
     }
 
     #[tokio::test]

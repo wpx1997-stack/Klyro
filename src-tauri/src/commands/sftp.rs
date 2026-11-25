@@ -479,6 +479,16 @@ pub async fn sftp_cancel_transfer(
     Ok(())
 }
 
+/// Releases a preflight plan without starting it. Idempotent.
+#[tauri::command]
+pub async fn sftp_discard_plan(
+    state: State<'_, AppState>,
+    plan_id: String,
+) -> Result<(), CommandError> {
+    state.sftp.discard_plan(&plan_id).await;
+    Ok(())
+}
+
 /// Drops the cached browsing session. Idempotent: unknown ids are ignored.
 #[tauri::command]
 pub async fn sftp_close(
@@ -763,6 +773,174 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(again.conflicts.len(), 2, "conflicts: {:?}", again.conflicts);
+
+        // --- Remote file where a local directory must merge ----------
+        let collision_source = source_root.path().join("collide");
+        std::fs::create_dir_all(collision_source.join("blocked")).unwrap();
+        std::fs::write(collision_source.join("blocked").join("a.txt"), b"a").unwrap();
+        std::fs::write(collision_source.join("ok.txt"), b"ok").unwrap();
+
+        let remote_collide = join_remote(&work, "collide").unwrap();
+        let remote_blocked = join_remote(&remote_collide, "blocked").unwrap();
+        browsing.create_dir(&remote_collide).await.unwrap();
+        browsing.create_file(&remote_blocked).await.unwrap();
+
+        let collision_plan = state
+            .sftp
+            .preflight_upload(
+                "t-live",
+                &work,
+                &[collision_source.to_string_lossy().into_owned()],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            collision_plan.total_files, 1,
+            "the blocked subtree must be removed from the plan"
+        );
+        assert!(
+            collision_plan
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("已被文件占用")),
+            "warnings: {:?}",
+            collision_plan.warnings
+        );
+        let (sink, events) = collecting_channel();
+        let collision_task = state
+            .sftp
+            .start(&collision_plan.plan_id, sink)
+            .await
+            .unwrap();
+        let finished = wait_for_terminal_event(&events, &collision_task).await;
+        assert!(
+            matches!(
+                finished,
+                TransferEvent::TaskDone {
+                    files: 1,
+                    skipped: 0,
+                    failed: 0,
+                    ..
+                }
+            ),
+            "a directory collision must not abort the task: {finished:?}"
+        );
+        assert_eq!(
+            stat(
+                &state,
+                "t-live",
+                &join_remote(&remote_collide, "ok.txt").unwrap()
+            )
+            .await
+            .unwrap()
+            .size,
+            2
+        );
+
+        // --- Start-time revalidation: upload ----------
+        let late_source = source_root.path().join("late");
+        std::fs::create_dir_all(&late_source).unwrap();
+        std::fs::write(late_source.join("keep.txt"), b"keep").unwrap();
+        std::fs::write(late_source.join("late.txt"), b"late").unwrap();
+
+        let late_plan = state
+            .sftp
+            .preflight_upload(
+                "t-live",
+                &work,
+                &[late_source.to_string_lossy().into_owned()],
+            )
+            .await
+            .unwrap();
+        assert!(late_plan.conflicts.is_empty());
+
+        // The remote file appears after preflight but before start.
+        let remote_late_dir = join_remote(&work, "late").unwrap();
+        let remote_late_file = join_remote(&remote_late_dir, "late.txt").unwrap();
+        browsing.create_dir(&remote_late_dir).await.unwrap();
+        browsing.create_file(&remote_late_file).await.unwrap();
+
+        let (sink, events) = collecting_channel();
+        let late_task = state.sftp.start(&late_plan.plan_id, sink).await.unwrap();
+        let finished = wait_for_terminal_event(&events, &late_task).await;
+        assert!(
+            matches!(
+                finished,
+                TransferEvent::TaskDone {
+                    files: 1,
+                    skipped: 1,
+                    failed: 0,
+                    ..
+                }
+            ),
+            "the new remote conflict must be skipped, other files continue: {finished:?}"
+        );
+        assert!(
+            events.lock().unwrap().iter().any(|event| matches!(
+                event,
+                TransferEvent::FileSkipped { name, .. } if name == "late.txt"
+            )),
+            "the skipped file must be reported"
+        );
+        assert_eq!(
+            stat(
+                &state,
+                "t-live",
+                &join_remote(&remote_late_dir, "keep.txt").unwrap()
+            )
+            .await
+            .unwrap()
+            .size,
+            4
+        );
+
+        // --- Start-time revalidation: download ----------
+        let late_download_root = tempfile::tempdir().unwrap();
+        let late_download = state
+            .sftp
+            .preflight_download(
+                "t-live",
+                &remote_late_dir,
+                &late_download_root.path().to_string_lossy(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(late_download.total_files, 2);
+        assert!(late_download.conflicts.is_empty());
+
+        // A local file appears after preflight but before start.
+        let local_late_root = late_download_root.path().join("late");
+        std::fs::create_dir_all(&local_late_root).unwrap();
+        std::fs::write(local_late_root.join("late.txt"), b"do-not-touch").unwrap();
+
+        let (sink, events) = collecting_channel();
+        let late_task = state
+            .sftp
+            .start(&late_download.plan_id, sink)
+            .await
+            .unwrap();
+        let finished = wait_for_terminal_event(&events, &late_task).await;
+        assert!(
+            matches!(
+                finished,
+                TransferEvent::TaskDone {
+                    files: 1,
+                    skipped: 1,
+                    failed: 0,
+                    ..
+                }
+            ),
+            "the new local conflict must be skipped, other files continue: {finished:?}"
+        );
+        assert_eq!(
+            std::fs::read(local_late_root.join("late.txt")).unwrap(),
+            b"do-not-touch",
+            "a skipped download must not overwrite the local file"
+        );
+        assert_eq!(
+            std::fs::read(local_late_root.join("keep.txt")).unwrap(),
+            b"keep"
+        );
 
         let _ = remove(&browsing, &work, true).await;
         assert!(state.sftp.close("t-live").await);

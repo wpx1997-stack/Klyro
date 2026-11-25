@@ -15,7 +15,7 @@ use tauri::ipc::Channel;
 use crate::error::CommandError;
 use crate::sftp::planner::{PlanKind, TransferDirection, TransferPlan};
 
-use super::planner::PlanFile;
+use super::planner::{PlanFile, remote_path_within};
 
 /// How often progress events may be sent for one file.
 pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -182,22 +182,27 @@ pub async fn execute_plan(
 
     match &plan.kind {
         PlanKind::Upload { remote_dirs, .. } => {
+            let mut blocked_dirs: Vec<String> = Vec::new();
             for dir in remote_dirs {
                 if cancel.is_cancelled() {
                     return Ok(TaskOutcome::Cancelled);
                 }
+                // A file that appeared where a directory belongs blocks this
+                // subtree only; files under it are reported as skipped and
+                // the rest of the plan continues.
+                if blocked_dirs
+                    .iter()
+                    .any(|blocked| remote_path_within(dir, blocked))
+                {
+                    continue;
+                }
                 match client.stat(dir).await {
                     Ok(entry) if entry.kind == RemoteEntryKind::Dir => {}
-                    Ok(_) => {
-                        return Err(CommandError::new(
-                            "sftp_path",
-                            format!("远端路径不是目录：{dir}"),
-                        ));
-                    }
+                    Ok(_) => blocked_dirs.push(dir.clone()),
                     Err(_) => client.create_dir(dir).await?,
                 }
             }
-            run_upload_files(client, plan, task_id, cancel, events).await
+            run_upload_files(client, plan, task_id, cancel, events, &blocked_dirs).await
         }
         PlanKind::Download {
             local_dirs,
@@ -216,6 +221,7 @@ async fn run_upload_files(
     task_id: &str,
     cancel: &TransferCancel,
     events: &EventSink,
+    blocked_dirs: &[String],
 ) -> Result<TaskOutcome, CommandError> {
     let mut files = 0u64;
     let mut skipped = 0u64;
@@ -224,6 +230,23 @@ async fn run_upload_files(
     for file in &plan.files {
         if cancel.is_cancelled() {
             return Ok(TaskOutcome::Cancelled);
+        }
+
+        if blocked_dirs
+            .iter()
+            .any(|blocked| remote_path_within(&file.remote_path, blocked))
+        {
+            skipped += 1;
+            emit(
+                events,
+                TransferEvent::FileSkipped {
+                    task_id: task_id.to_owned(),
+                    file_id: file.file_id.clone(),
+                    name: file.name.clone(),
+                    reason: "远端目录位置已被文件占用".into(),
+                },
+            );
+            continue;
         }
 
         // Revalidate at start: a file may have appeared since preflight.
@@ -481,7 +504,7 @@ fn file_started(task_id: &str, file: &PlanFile, direction: TransferDirection, ev
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{ProgressState, SPEED_WINDOW, TaskQueue, TransferDirection, TransferEvent};
+    use super::{ProgressState, TaskQueue, TransferDirection, TransferEvent};
 
     fn event_type(event: &TransferEvent) -> &'static str {
         match event {
@@ -648,12 +671,17 @@ mod tests {
         let speed = state
             .record(base + Duration::from_millis(200), 10_000, 10_000)
             .expect("the final sample must be emitted");
-        assert!(speed > 0, "speed should be based on the elapsed window");
+        assert_eq!(speed, 50_000, "10 KB over 200ms is 50 KB/s");
 
         // The first sample is older than one second, so it is dropped from the
         // averaging window.
-        let later = state.record(base + Duration::from_millis(1_500), 20_000, 20_000);
-        assert!(later.is_some());
-        assert!(SPEED_WINDOW <= Duration::from_secs(1));
+        let later = state
+            .record(base + Duration::from_millis(1_500), 20_000, 20_000)
+            .expect("a later final sample must be emitted");
+        assert!(later > 0, "speed must reflect bytes inside the window");
+        assert!(
+            later < speed,
+            "the old 50 KB/s baseline must leave the one-second window: {later} < {speed}"
+        );
     }
 }

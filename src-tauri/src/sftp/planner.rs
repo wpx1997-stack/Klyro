@@ -102,6 +102,46 @@ pub fn download_conflicts(files: &[PlanFile], existing: &HashSet<PathBuf>) -> Ve
         .collect()
 }
 
+/// Whether `path` is `dir` itself or a descendant of it.
+pub(crate) fn remote_path_within(path: &str, dir: &str) -> bool {
+    path == dir
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Drops a planned remote directory subtree that collides with a remote file.
+///
+/// Same-name directories merge, but a file at a directory path cannot be
+/// traversed. Preflight skips that subtree with a warning instead of letting
+/// the task abort when it tries to create the directory.
+pub fn apply_upload_dir_collisions(scan: &mut LocalUploadScan, colliding_dirs: &HashSet<String>) {
+    if colliding_dirs.is_empty() {
+        return;
+    }
+
+    scan.remote_dirs.retain(|dir| {
+        !colliding_dirs
+            .iter()
+            .any(|blocked| remote_path_within(dir, blocked))
+    });
+    scan.files.retain(|file| {
+        !colliding_dirs
+            .iter()
+            .any(|blocked| remote_path_within(&file.remote_path, blocked))
+    });
+    scan.total_bytes = scan.files.iter().map(|file| file.size).sum();
+
+    let mut blocked: Vec<&String> = colliding_dirs.iter().collect();
+    blocked.sort();
+    for dir in blocked {
+        let warning = format!("远端目录位置已被文件占用，已跳过：{dir}");
+        if !scan.warnings.contains(&warning) {
+            scan.warnings.push(warning);
+        }
+    }
+}
+
 /// Scans local paths for upload without touching the network.
 ///
 /// Relative directory structure is preserved beneath `target_dir`. Symlinks,
@@ -200,9 +240,23 @@ pub async fn plan_upload(
 
     let scan_target = target_dir.clone();
     let scan_paths = local_paths.to_vec();
-    let scan = tokio::task::spawn_blocking(move || scan_local_upload(&scan_target, &scan_paths))
-        .await
-        .map_err(|error| CommandError::internal(format!("本地扫描失败：{error}")))??;
+    let mut scan =
+        tokio::task::spawn_blocking(move || scan_local_upload(&scan_target, &scan_paths))
+            .await
+            .map_err(|error| CommandError::internal(format!("本地扫描失败：{error}")))??;
+
+    // A remote file where a local directory must be merged cannot be
+    // traversed. Skip that whole subtree at plan time so the rest of the
+    // upload can still run.
+    let mut colliding_dirs = HashSet::new();
+    for dir in &scan.remote_dirs {
+        if let Ok(entry) = client.stat(dir).await
+            && entry.kind != RemoteEntryKind::Dir
+        {
+            colliding_dirs.insert(dir.clone());
+        }
+    }
+    apply_upload_dir_collisions(&mut scan, &colliding_dirs);
 
     let mut existing = HashSet::new();
     for file in &scan.files {
@@ -528,7 +582,10 @@ mod tests {
     use std::collections::HashSet;
     use std::path::PathBuf;
 
-    use super::{PlanFile, download_conflicts, scan_local_upload, upload_conflicts};
+    use super::{
+        PlanFile, apply_upload_dir_collisions, download_conflicts, scan_local_upload,
+        upload_conflicts,
+    };
 
     fn file(id: &str, local: &str, remote: &str) -> PlanFile {
         PlanFile {
@@ -617,6 +674,47 @@ mod tests {
         assert!(
             scan.warnings.iter().any(|warning| warning.contains("链接")),
             "a skipped link must be reported: {:?}",
+            scan.warnings
+        );
+    }
+
+    #[test]
+    fn upload_dir_collision_skips_the_whole_subtree() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("project");
+        std::fs::create_dir_all(source.join("blocked")).unwrap();
+        std::fs::write(source.join("blocked").join("lost.txt"), b"lost").unwrap();
+        std::fs::write(source.join("kept.txt"), b"keep").unwrap();
+
+        let mut scan =
+            scan_local_upload("/remote/target", &[source.to_string_lossy().into_owned()]).unwrap();
+        assert_eq!(scan.files.len(), 2);
+        assert_eq!(scan.total_bytes, 8);
+
+        apply_upload_dir_collisions(
+            &mut scan,
+            &std::collections::HashSet::from(["/remote/target/project/blocked".to_string()]),
+        );
+
+        assert_eq!(
+            scan.files
+                .iter()
+                .map(|file| file.remote_path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["/remote/target/project/kept.txt"],
+            "files under the blocked directory must be removed"
+        );
+        assert_eq!(scan.total_bytes, 4);
+        assert_eq!(
+            scan.remote_dirs,
+            vec!["/remote/target/project".to_string()],
+            "the blocked directory itself must not be created"
+        );
+        assert!(
+            scan.warnings
+                .iter()
+                .any(|warning| warning.contains("已被文件占用")),
+            "the skip must be reported: {:?}",
             scan.warnings
         );
     }

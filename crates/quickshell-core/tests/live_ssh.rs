@@ -1082,9 +1082,10 @@ async fn sftp_edit_preserves_mode_and_detects_conflict() {
         .await
         .expect("create base should succeed");
 
-    // Saving over an existing file must keep its permission bits. 0600 is not
-    // writable by `other`, so it also proves the save does not depend on the
-    // file's own mode.
+    // Saving over an existing file must keep its permission bits. 0600 is a
+    // restrictive mode and 0755 is executable: both must survive replacing the
+    // inode, because the temporary file is created with the server's default
+    // mode and only then given the original bits.
     for (name, mode) in [("secret.sh", 0o600), ("script.sh", 0o755)] {
         let path = join_remote(&base, name).expect("file path");
         sftp.create_file(&path).await.expect("create file");
@@ -1305,6 +1306,110 @@ async fn sftp_edit_preserves_mode_and_detects_conflict() {
             .iter()
             .all(|entry| !entry.name.starts_with(".quickShell-")),
         "saves must clean up temporary and backup files: {listing:?}"
+    );
+
+    let _ = client.exec(&cleanup).await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn sftp_text_in_place_fallback_preserves_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+
+    let mut client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+    let sftp = client.open_sftp().await.expect("sftp should open");
+
+    let home = sftp
+        .canonicalize(".")
+        .await
+        .expect("canonicalize . should succeed");
+    let base = join_remote(
+        &home,
+        &format!("quickshell-sftp-inplace-{}", std::process::id()),
+    )
+    .expect("test directory name should be valid");
+    let cleanup = format!("rm -rf -- '{}'", base);
+
+    client
+        .exec(&cleanup)
+        .await
+        .expect("pre-test cleanup should succeed");
+    sftp.create_dir(&base)
+        .await
+        .expect("create base should succeed");
+
+    let path = join_remote(&base, "script.sh").expect("file path");
+    sftp.create_file(&path).await.expect("create file");
+    sftp.chmod(&path, 0o640).await.expect("chmod file");
+
+    let baseline = sftp
+        .read_text(&path, MAX_TEXT_BYTES)
+        .await
+        .expect("open empty file");
+    assert_eq!(baseline.content, "");
+
+    // A read-only directory cannot host a temporary sibling, so the save must
+    // fall back to truncating the still-writable file in place.
+    client
+        .exec(&format!("chmod 0555 '{}'", base))
+        .await
+        .expect("directory should become read-only");
+
+    // Prove the directory really refuses new siblings, otherwise the save
+    // below would exercise the atomic path instead of the fallback.
+    let probe = join_remote(&base, ".probe").expect("probe path");
+    assert!(
+        sftp.create_file(&probe).await.is_err(),
+        "the read-only directory must reject a new sibling"
+    );
+
+    let save = sftp
+        .write_text(
+            &path,
+            "#!/bin/sh\necho inplace\n",
+            TextEncoding::Utf8,
+            false,
+            &baseline.sha256,
+            false,
+        )
+        .await;
+
+    // Restore directory permissions even when the save failed, otherwise the
+    // cleanup below cannot remove the directory.
+    client
+        .exec(&format!("chmod 0755 '{}'", base))
+        .await
+        .expect("directory permissions should be restored");
+
+    save.expect("in-place save should succeed for a writable file");
+
+    let meta = sftp.stat(&path).await.expect("stat after in-place save");
+    assert_eq!(
+        meta.mode,
+        Some(0o640),
+        "truncating in place must keep the existing mode"
+    );
+    assert_eq!(
+        sftp.read_text(&path, MAX_TEXT_BYTES)
+            .await
+            .expect("reread in-place save")
+            .content,
+        "#!/bin/sh\necho inplace\n"
+    );
+
+    let listing = sftp
+        .list_dir(&base)
+        .await
+        .expect("final listing should succeed");
+    assert!(
+        listing
+            .entries
+            .iter()
+            .all(|entry| !entry.name.starts_with(".quickShell-")),
+        "the in-place fallback must not leave temporary files: {listing:?}"
     );
 
     let _ = client.exec(&cleanup).await;

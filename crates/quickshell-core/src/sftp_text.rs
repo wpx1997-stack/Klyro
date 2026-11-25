@@ -44,6 +44,12 @@ pub struct TextFile {
 /// Files containing NUL bytes are rejected as binary. A UTF-8 BOM is only
 /// recognized when the remaining bytes are valid UTF-8; otherwise the whole
 /// input is retried as GBK.
+///
+/// Note the decoder/encoder asymmetry of the `encoding_rs` "GBK" label: it is
+/// the Encoding Standard encoding, so decoding accepts GB18030 four-byte
+/// sequences, and encoding may emit them for characters outside the legacy
+/// GBK repertoire. Such a file stays fully readable here but may be rejected
+/// by strict GBK-only tools.
 pub fn decode_text(bytes: &[u8]) -> Result<(String, TextEncoding, bool), CoreError> {
     if bytes.contains(&0) {
         return Err(CoreError::SftpBinary);
@@ -73,6 +79,12 @@ pub fn decode_text(bytes: &[u8]) -> Result<(String, TextEncoding, bool), CoreErr
 /// UTF-8. Line endings are never normalized. Characters the GBK/GB18030
 /// encoder cannot represent are reported as `CoreError::SftpEncoding` instead
 /// of being silently replaced.
+///
+/// The `GBK` label in `encoding_rs` is the GB18030-compatible Encoding
+/// Standard encoding: characters outside the legacy GBK repertoire are written
+/// as GB18030 four-byte sequences rather than rejected. This is intentional
+/// (the file remains readable) but reduces interoperability with strict GBK
+/// consumers, so the UI's encoding choice matters.
 pub fn encode_text(
     content: &str,
     encoding: TextEncoding,
@@ -112,6 +124,21 @@ fn is_no_such_file(error: &SftpError) -> bool {
     matches!(error, SftpError::Status(status) if status.status_code == StatusCode::NoSuchFile)
 }
 
+/// Returns `true` only for an explicit permission denial, the single condition
+/// that justifies rewriting a file in place instead of through a sibling.
+fn is_permission_denied(error: &SftpError) -> bool {
+    matches!(error, SftpError::Status(status) if status.status_code == StatusCode::PermissionDenied)
+}
+
+/// Rejects encoded content that `read_text` would later refuse to open.
+fn ensure_size_within_limit(len: usize) -> Result<(), CoreError> {
+    if len as u64 > MAX_TEXT_BYTES {
+        Err(CoreError::SftpTooLarge)
+    } else {
+        Ok(())
+    }
+}
+
 impl SftpClient {
     /// Reads and decodes a remote text file, rejecting files larger than
     /// `max_bytes`.
@@ -139,13 +166,24 @@ impl SftpClient {
     /// Saves `content` to `path`, refusing to overwrite a file whose SHA-256 no
     /// longer matches `expected_sha256` unless `force` is set.
     ///
-    /// The new bytes are written to a temporary sibling and installed with a
-    /// rename. OpenSSH's SFTP v3 rename refuses to replace an existing target,
-    /// so when that happens the old file is first renamed aside and restored if
-    /// installing the new file fails. The previous file is therefore never
-    /// deleted before the replacement is known to be installable. Only when the
-    /// directory cannot host a temporary file at all does saving fall back to
-    /// truncating and rewriting the file in place.
+    /// The new bytes are written to a temporary sibling, given the original
+    /// permission bits, and installed with a rename. OpenSSH's SFTP v3 rename
+    /// refuses to replace an existing target, so when that happens the old file
+    /// is renamed aside first and restored if installing the new file fails. If
+    /// restoring it also fails, the returned
+    /// [`CoreError::SftpRestoreFailed`] carries the backup path so the user can
+    /// recover the original bytes.
+    ///
+    /// The baseline is checked once before the temporary file is written and
+    /// again immediately before it is installed. SFTP v3 has no atomic
+    /// compare-and-swap, so a change made between that final check and the
+    /// rename can still be overwritten; minimizing that window is the most the
+    /// protocol allows.
+    ///
+    /// Only when the directory refuses to create the temporary file with
+    /// `PermissionDenied` does saving fall back to truncating the target in
+    /// place (which keeps its inode and therefore its mode). All other
+    /// temporary-file failures are returned without touching the target.
     pub async fn write_text(
         &self,
         path: &str,
@@ -156,23 +194,20 @@ impl SftpClient {
         force: bool,
     ) -> Result<(), CoreError> {
         let bytes = encode_text(content, encoding, had_bom)?;
-        let mode = self.stat(path).await.ok().and_then(|entry| entry.mode);
+        ensure_size_within_limit(bytes.len())?;
 
-        if !force {
-            let changed = match self.read_raw(path, MAX_TEXT_BYTES).await {
-                Ok(current) => sha256_bytes(&current) != *expected_sha256,
-                // A file that grew past the editable limit has certainly
-                // changed since it was opened.
-                Err(CoreError::SftpTooLarge) => true,
-                Err(CoreError::Sftp(error)) if is_no_such_file(&error) => true,
-                Err(error) => return Err(error),
-            };
-            if changed {
-                return Err(CoreError::SftpConflict);
-            }
-        }
+        // A missing file is legitimate (the UI may create an empty file and
+        // save it right away), but any other stat failure must not be mistaken
+        // for "no mode to preserve".
+        let mode = match self.stat(path).await {
+            Ok(entry) => entry.mode,
+            Err(CoreError::Sftp(error)) if is_no_such_file(&error) => None,
+            Err(error) => return Err(error),
+        };
 
-        self.write_bytes_atomic(path, &bytes, mode).await
+        self.ensure_baseline(path, expected_sha256, force).await?;
+        self.write_bytes_atomic(path, &bytes, mode, expected_sha256, force)
+            .await
     }
 
     /// Reads at most `max_bytes` of a remote file into memory.
@@ -195,11 +230,41 @@ impl SftpClient {
         Ok(bytes)
     }
 
+    /// Returns `SftpConflict` when the current file no longer matches the
+    /// baseline recorded when it was opened. `force` skips the check.
+    async fn ensure_baseline(
+        &self,
+        path: &str,
+        expected_sha256: &[u8; 32],
+        force: bool,
+    ) -> Result<(), CoreError> {
+        if force {
+            return Ok(());
+        }
+
+        let changed = match self.read_raw(path, MAX_TEXT_BYTES).await {
+            Ok(current) => sha256_bytes(&current) != *expected_sha256,
+            // A file that grew past the editable limit has certainly changed
+            // since it was opened.
+            Err(CoreError::SftpTooLarge) => true,
+            Err(CoreError::Sftp(error)) if is_no_such_file(&error) => true,
+            Err(error) => return Err(error),
+        };
+
+        if changed {
+            Err(CoreError::SftpConflict)
+        } else {
+            Ok(())
+        }
+    }
+
     async fn write_bytes_atomic(
         &self,
         path: &str,
         bytes: &[u8],
         mode: Option<u32>,
+        expected_sha256: &[u8; 32],
+        force: bool,
     ) -> Result<(), CoreError> {
         let temp = temp_sibling(path);
         let mut file = match self
@@ -211,10 +276,13 @@ impl SftpClient {
             .await
         {
             Ok(file) => file,
-            // The directory cannot host a temporary file (read-only or no
-            // write permission). Writing in place is the only way to save; the
-            // caller has already verified the SHA-256 baseline.
-            Err(_) => return self.write_in_place(path, bytes, mode).await,
+            // Only a permission problem justifies rewriting the target in
+            // place. Failures such as ENOSPC, timeouts or a dropped channel
+            // must never truncate the original file.
+            Err(error) if is_permission_denied(&error) => {
+                return self.write_in_place(path, bytes).await;
+            }
+            Err(error) => return Err(error.into()),
         };
 
         if let Err(error) = file.write_all(bytes).await {
@@ -228,25 +296,48 @@ impl SftpClient {
             return Err(error.into());
         }
 
+        // Last-moment conflict check. Anything that changed while the
+        // temporary file was written is refused before the target is touched.
+        if let Err(error) = self.ensure_baseline(path, expected_sha256, force).await {
+            let _ = self.remove_file(&temp).await;
+            return Err(error);
+        }
+
+        // Apply the original mode to the temporary file before installing it:
+        // a chmod failure then leaves the target untouched instead of
+        // publishing a file with the wrong permissions.
+        if let Some(mode) = mode {
+            if let Err(error) = self.chmod(&temp, mode).await {
+                let _ = self.remove_file(&temp).await;
+                return Err(error);
+            }
+        }
+
         if let Err(error) = self.install_temp(&temp, path).await {
             let _ = self.remove_file(&temp).await;
             return Err(error);
         }
 
-        if let Some(mode) = mode {
-            self.chmod(path, mode).await?;
-        }
         Ok(())
     }
 
-    /// Truncates and rewrites `path` directly. Only used when a temporary file
-    /// cannot be created; a failure midway can leave a partially written file.
-    async fn write_in_place(
-        &self,
-        path: &str,
-        bytes: &[u8],
-        mode: Option<u32>,
-    ) -> Result<(), CoreError> {
+    /// Truncates and rewrites `path` directly. Only used when the directory
+    /// refuses a temporary file with `PermissionDenied`; a failure midway can
+    /// leave a partially written file. Truncating keeps the inode, so the mode
+    /// is preserved without a separate chmod.
+    async fn write_in_place(&self, path: &str, bytes: &[u8]) -> Result<(), CoreError> {
+        // The same guard as the rename path: never truncate anything that is
+        // not a regular file.
+        match self.stat(path).await {
+            Ok(metadata) if metadata.kind != RemoteEntryKind::File => {
+                return Err(CoreError::SftpPath("目标不是普通文件".to_owned()));
+            }
+            Ok(_) => {}
+            // A missing target may be created; other stat errors are real.
+            Err(CoreError::Sftp(error)) if is_no_such_file(&error) => {}
+            Err(error) => return Err(error),
+        }
+
         let mut file = self
             .session()
             .open_with_flags(
@@ -261,9 +352,6 @@ impl SftpClient {
         }
         file.close().await?;
 
-        if let Some(mode) = mode {
-            self.chmod(path, mode).await?;
-        }
         Ok(())
     }
 
@@ -272,7 +360,7 @@ impl SftpClient {
     /// The direct rename is tried first. If the server refuses to replace the
     /// target (OpenSSH SFTP v3), the current file is renamed aside, the new
     /// file is installed, and the previous file is restored if that install
-    /// fails.
+    /// fails. A failed restore reports the backup path instead of losing it.
     async fn install_temp(&self, temp: &str, path: &str) -> Result<(), CoreError> {
         match self.rename(temp, path).await {
             Ok(()) => Ok(()),
@@ -294,7 +382,9 @@ impl SftpClient {
                         Ok(())
                     }
                     Err(error) => {
-                        let _ = self.rename(&backup, path).await;
+                        if self.rename(&backup, path).await.is_err() {
+                            return Err(CoreError::SftpRestoreFailed { backup });
+                        }
                         Err(error)
                     }
                 }
@@ -413,6 +503,65 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&TextEncoding::Gbk).unwrap(),
             "\"gbk\""
+        );
+    }
+
+    #[test]
+    fn decode_text_accepts_an_empty_file() {
+        let (text, encoding, had_bom) = decode_text(b"").unwrap();
+        assert_eq!(text, "");
+        assert_eq!(encoding, TextEncoding::Utf8);
+        assert!(!had_bom);
+    }
+
+    #[test]
+    fn save_size_limit_matches_the_read_limit() {
+        assert!(ensure_size_within_limit(0).is_ok());
+        assert!(ensure_size_within_limit(MAX_TEXT_BYTES as usize).is_ok());
+
+        let error = ensure_size_within_limit(MAX_TEXT_BYTES as usize + 1)
+            .expect_err("content over the limit must be refused");
+        assert!(matches!(error, CoreError::SftpTooLarge), "{error:?}");
+    }
+
+    fn status_error(code: StatusCode) -> SftpError {
+        SftpError::Status(russh_sftp::protocol::Status {
+            id: 1,
+            status_code: code,
+            error_message: String::new(),
+            language_tag: String::new(),
+        })
+    }
+
+    #[test]
+    fn in_place_fallback_is_limited_to_permission_denied() {
+        assert!(is_permission_denied(&status_error(
+            StatusCode::PermissionDenied
+        )));
+
+        for code in [
+            StatusCode::Failure,
+            StatusCode::NoSuchFile,
+            StatusCode::NoConnection,
+            StatusCode::ConnectionLost,
+        ] {
+            assert!(
+                !is_permission_denied(&status_error(code)),
+                "{code:?} must not trigger an in-place rewrite"
+            );
+        }
+        assert!(!is_permission_denied(&SftpError::Timeout));
+    }
+
+    #[test]
+    fn restore_failure_names_the_backup_path() {
+        let error = CoreError::SftpRestoreFailed {
+            backup: "/home/qs/.quickShell-part-abc".to_owned(),
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("/home/qs/.quickShell-part-abc"),
+            "the recovery path must be actionable: {message}"
         );
     }
 }

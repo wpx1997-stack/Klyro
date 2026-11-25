@@ -66,6 +66,11 @@ impl CommandError {
             }
             CoreError::SftpEncoding(_) => CommandError::new("sftp_encoding", "文本编码无法转换"),
             CoreError::SftpConflict => CommandError::new("sftp_conflict", "远端文件已被修改"),
+            CoreError::SftpRestoreFailed { backup } => CommandError::new(
+                "sftp_restore_failed",
+                format!("保存失败，原文件未恢复，内容保存在 {backup}"),
+            )
+            .with_details(serde_json::json!({ "backup": backup })),
             CoreError::Terminal(_) => CommandError::new("ssh", "终端错误"),
             CoreError::Io(_) => CommandError::new("io", "网络错误"),
             CoreError::InvalidConfig(_) => CommandError::new("invalid_input", "输入无效"),
@@ -105,6 +110,7 @@ impl From<SecretError> for CommandError {
 #[cfg(test)]
 mod tests {
     use super::CommandError;
+    use quickshell_core::CoreError;
     use quickshell_store::StoreError;
 
     #[test]
@@ -117,6 +123,42 @@ mod tests {
         assert_eq!(
             CommandError::from(StoreError::Migration("x".into())).code,
             "database"
+        );
+    }
+
+    #[test]
+    fn core_text_errors_map_to_sftp_codes() {
+        assert_eq!(
+            CommandError::from(CoreError::SftpBinary).code,
+            "sftp_binary"
+        );
+        assert_eq!(
+            CommandError::from(CoreError::SftpTooLarge).code,
+            "sftp_too_large"
+        );
+        assert_eq!(
+            CommandError::from(CoreError::SftpEncoding("gbk".into())).code,
+            "sftp_encoding"
+        );
+        assert_eq!(
+            CommandError::from(CoreError::SftpConflict).code,
+            "sftp_conflict"
+        );
+
+        let restore = CommandError::from(CoreError::SftpRestoreFailed {
+            backup: "/home/qs/.quickShell-part-abc".into(),
+        });
+        assert_eq!(restore.code, "sftp_restore_failed");
+        assert!(
+            restore.message.contains("/home/qs/.quickShell-part-abc"),
+            "the message must tell the user where the bytes went: {}",
+            restore.message
+        );
+        assert_eq!(
+            restore
+                .details
+                .expect("the backup path must be machine-readable")["backup"],
+            "/home/qs/.quickShell-part-abc"
         );
     }
 }

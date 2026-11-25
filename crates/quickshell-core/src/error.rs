@@ -43,6 +43,9 @@ pub enum CoreError {
     #[error("远端文件已被修改")]
     SftpConflict,
 
+    #[error("保存失败且未能恢复原文件；原内容保存在 {backup}")]
+    SftpRestoreFailed { backup: String },
+
     #[error("终端错误：{0}")]
     Terminal(String),
 

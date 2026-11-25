@@ -25,6 +25,9 @@ pub enum CoreError {
     #[error("SFTP 错误：{0}")]
     Sftp(#[from] russh_sftp::client::error::Error),
 
+    #[error("SFTP 路径无效：{0}")]
+    SftpPath(String),
+
     #[error("终端错误：{0}")]
     Terminal(String),
 

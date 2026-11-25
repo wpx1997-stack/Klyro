@@ -1,7 +1,8 @@
 use crate::ssh::SshClient;
 use crate::CoreError;
 use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::FileType;
+use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteEntryKind {
@@ -17,36 +18,302 @@ pub struct RemoteEntry {
     pub path: String,
     pub kind: RemoteEntryKind,
     pub size: u64,
+    /// Last modification time in seconds since the Unix epoch.
+    pub modified: Option<u64>,
+    /// Unix mode bits (including the file type bits) when the server reports them.
+    pub mode: Option<u32>,
+}
+
+/// Result of listing one remote directory.
+///
+/// `russh-sftp` decodes filenames lossily, so names containing U+FFFD are
+/// treated as non-UTF-8: they are omitted from `entries` and counted in
+/// `hidden_non_utf8` so the UI can warn about them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DirListing {
+    pub entries: Vec<RemoteEntry>,
+    pub hidden_non_utf8: usize,
+}
+
+/// A reusable SFTP session opened on an existing SSH connection.
+///
+/// Cloning is cheap: every clone shares the same underlying session.
+#[derive(Clone)]
+pub struct SftpClient {
+    session: Arc<SftpSession>,
+}
+
+impl std::fmt::Debug for SftpClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SftpClient").finish_non_exhaustive()
+    }
+}
+
+/// Outcome of the U+FFFD heuristic used to detect lossily decoded names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryNameClass {
+    Utf8,
+    NonUtf8,
+}
+
+fn classify_entry_name(name: &str) -> EntryNameClass {
+    if name.contains('\u{FFFD}') {
+        EntryNameClass::NonUtf8
+    } else {
+        EntryNameClass::Utf8
+    }
+}
+
+/// Joins a directory and an entry name into an absolute or relative POSIX path.
+///
+/// Entry names are validated: empty names, `.`, `..`, `/` and NUL are rejected.
+pub fn join_remote(parent: &str, name: &str) -> Result<String, CoreError> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
+        return Err(CoreError::SftpPath(format!("远端路径名称无效：{name:?}")));
+    }
+
+    Ok(entry_path(parent, name))
+}
+
+fn entry_path(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else if parent.ends_with('/') {
+        format!("{parent}{name}")
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
+/// Returns `true` when a remote entry name can be used as a single local file
+/// name without escaping the target directory.
+///
+/// Rejects empty names, `.`, `..`, both path separators, NUL and drive prefixes.
+pub fn is_safe_local_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.chars().any(|ch| matches!(ch, '/' | '\\' | '\0' | ':'))
+}
+
+fn remote_name(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    match trimmed.rsplit('/').next() {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => path.to_owned(),
+    }
+}
+
+fn kind_of(file_type: FileType) -> RemoteEntryKind {
+    match file_type {
+        FileType::File => RemoteEntryKind::File,
+        FileType::Dir => RemoteEntryKind::Dir,
+        FileType::Symlink => RemoteEntryKind::Symlink,
+        FileType::Other => RemoteEntryKind::Other,
+    }
+}
+
+fn entry_from_metadata(name: String, path: String, metadata: &FileAttributes) -> RemoteEntry {
+    RemoteEntry {
+        name,
+        path,
+        kind: kind_of(metadata.file_type()),
+        size: metadata.len(),
+        modified: metadata.mtime.map(u64::from),
+        mode: metadata.permissions,
+    }
+}
+
+impl SftpClient {
+    pub(crate) fn new(session: SftpSession) -> Self {
+        Self {
+            session: Arc::new(session),
+        }
+    }
+
+    /// Exposes the raw session for transfer helpers.
+    pub fn session(&self) -> &SftpSession {
+        &self.session
+    }
+
+    /// Closes the underlying SFTP channel.
+    pub async fn close(&self) -> Result<(), CoreError> {
+        self.session.close().await?;
+        Ok(())
+    }
+
+    pub async fn list_dir(&self, path: &str) -> Result<DirListing, CoreError> {
+        let read_dir = self.session.read_dir(path).await?;
+
+        let mut listing = DirListing::default();
+        for entry in read_dir {
+            let name = entry.file_name();
+            if classify_entry_name(&name) == EntryNameClass::NonUtf8 {
+                listing.hidden_non_utf8 += 1;
+                continue;
+            }
+
+            let metadata = entry.metadata();
+            let entry_path = entry_path(path, &name);
+            listing
+                .entries
+                .push(entry_from_metadata(name, entry_path, &metadata));
+        }
+
+        listing
+            .entries
+            .sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(listing)
+    }
+
+    pub async fn stat(&self, path: &str) -> Result<RemoteEntry, CoreError> {
+        let metadata = self.session.symlink_metadata(path).await?;
+        Ok(entry_from_metadata(
+            remote_name(path),
+            path.to_owned(),
+            &metadata,
+        ))
+    }
+
+    /// Resolves `path` (including relative paths such as `.`) to an absolute path.
+    pub async fn canonicalize(&self, path: &str) -> Result<String, CoreError> {
+        Ok(self.session.canonicalize(path).await?)
+    }
+
+    pub async fn create_dir(&self, path: &str) -> Result<(), CoreError> {
+        self.session.create_dir(path).await?;
+        Ok(())
+    }
+
+    /// Creates an empty file, failing if the path already exists.
+    pub async fn create_file(&self, path: &str) -> Result<(), CoreError> {
+        let file = self
+            .session
+            .open_with_flags(
+                path,
+                OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+            )
+            .await?;
+        file.close().await?;
+        Ok(())
+    }
+
+    pub async fn rename(&self, from: &str, to: &str) -> Result<(), CoreError> {
+        self.session.rename(from, to).await?;
+        Ok(())
+    }
+
+    pub async fn remove_file(&self, path: &str) -> Result<(), CoreError> {
+        self.session.remove_file(path).await?;
+        Ok(())
+    }
+
+    pub async fn remove_dir(&self, path: &str) -> Result<(), CoreError> {
+        self.session.remove_dir(path).await?;
+        Ok(())
+    }
+
+    /// Changes Unix permission bits (`0o755`, ...) without touching the file type.
+    pub async fn chmod(&self, path: &str, mode: u32) -> Result<(), CoreError> {
+        let attributes = FileAttributes {
+            permissions: Some(mode & 0o7777),
+            ..FileAttributes::default()
+        };
+        self.session.set_metadata(path, attributes).await?;
+        Ok(())
+    }
 }
 
 impl SshClient {
-    pub async fn list_dir(&mut self, path: &str) -> Result<Vec<RemoteEntry>, CoreError> {
+    /// Opens a reusable SFTP session on this connection.
+    pub async fn open_sftp(&self) -> Result<SftpClient, CoreError> {
         let channel = self.open_session().await?;
         channel.request_subsystem(true, "sftp").await?;
-        let sftp = SftpSession::new(channel.into_stream()).await?;
+        let session = SftpSession::new(channel.into_stream()).await?;
+        Ok(SftpClient::new(session))
+    }
 
-        let read_dir = sftp.read_dir(path).await?;
-        let mut entries: Vec<RemoteEntry> = read_dir
-            .map(|entry| {
-                let kind = match entry.file_type() {
-                    FileType::File => RemoteEntryKind::File,
-                    FileType::Dir => RemoteEntryKind::Dir,
-                    FileType::Symlink => RemoteEntryKind::Symlink,
-                    FileType::Other => RemoteEntryKind::Other,
-                };
-
-                RemoteEntry {
-                    name: entry.file_name(),
-                    path: entry.path(),
-                    kind,
-                    size: entry.metadata().len(),
-                }
-            })
-            .collect();
-
-        entries.sort_by(|left, right| left.name.cmp(&right.name));
+    /// Lists a remote directory using a short-lived SFTP session.
+    pub async fn list_dir(&mut self, path: &str) -> Result<DirListing, CoreError> {
+        let sftp = self.open_sftp().await?;
+        let listing = sftp.list_dir(path).await?;
         sftp.close().await?;
+        Ok(listing)
+    }
+}
 
-        Ok(entries)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_remote_builds_posix_paths() {
+        assert_eq!(join_remote("/tmp", "a b").unwrap(), "/tmp/a b");
+        assert_eq!(join_remote("/", "x").unwrap(), "/x");
+        assert_eq!(join_remote("/tmp/", "x").unwrap(), "/tmp/x");
+        assert_eq!(join_remote("", "x").unwrap(), "x");
+    }
+
+    #[test]
+    fn join_remote_rejects_unsafe_names() {
+        for name in ["", ".", "..", "/", "a/b", "bad\0name"] {
+            assert!(
+                join_remote("/tmp", name).is_err(),
+                "name {name:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn is_safe_local_name_accepts_plain_names() {
+        assert!(is_safe_local_name("a.txt"));
+        assert!(is_safe_local_name("正常 文件.txt"));
+    }
+
+    #[test]
+    fn is_safe_local_name_rejects_traversal_and_separators() {
+        for name in [
+            "",
+            ".",
+            "..",
+            "../x",
+            "/x",
+            "a/b",
+            "a\\b",
+            "bad\0name",
+            "C:x",
+        ] {
+            assert!(!is_safe_local_name(name), "name {name:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn classify_entry_name_marks_lossy_names() {
+        assert_eq!(classify_entry_name("正常.txt"), EntryNameClass::Utf8);
+        assert_eq!(
+            classify_entry_name("bad\u{FFFD}.txt"),
+            EntryNameClass::NonUtf8
+        );
+    }
+
+    #[test]
+    fn remote_name_uses_last_segment() {
+        assert_eq!(remote_name("/tmp/a.txt"), "a.txt");
+        assert_eq!(remote_name("/tmp/dir/"), "dir");
+        assert_eq!(remote_name("/"), "/");
+        assert_eq!(remote_name("relative.txt"), "relative.txt");
+    }
+
+    #[test]
+    fn dir_listing_defaults_to_empty() {
+        let listing = DirListing::default();
+        assert!(listing.entries.is_empty());
+        assert_eq!(listing.hidden_non_utf8, 0);
+    }
+
+    #[test]
+    fn sftp_client_is_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<SftpClient>();
     }
 }

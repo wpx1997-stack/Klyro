@@ -1,6 +1,6 @@
 use quickshell_core::{
-    AuthMethod, ConnectConfig, CoreError, KnownHosts, RemoteEntryKind, SshClient, TerminalOutput,
-    TerminalReader,
+    join_remote, AuthMethod, ConnectConfig, CoreError, KnownHosts, RemoteEntryKind, SshClient,
+    TerminalOutput, TerminalReader,
 };
 use secrecy::SecretString;
 use std::path::PathBuf;
@@ -227,7 +227,8 @@ async fn sftp_lists_root_and_reports_missing_dir() {
         .await
         .expect("password login should succeed");
 
-    let entries = client.list_dir("/").await.expect("list / should succeed");
+    let listing = client.list_dir("/").await.expect("list / should succeed");
+    let entries = &listing.entries;
     assert!(!entries.is_empty(), "root listing should not be empty");
     assert!(
         entries
@@ -269,10 +270,12 @@ async fn sftp_lists_space_and_utf8_paths() {
         .await
         .expect("setup command should succeed");
 
-    let entries = client
+    let listing = client
         .list_dir("/tmp/quick shell")
         .await
         .expect("list should handle spaces and UTF-8");
+    assert_eq!(listing.hidden_non_utf8, 0);
+    let entries = &listing.entries;
 
     let dir_entry = entries
         .iter()
@@ -292,6 +295,106 @@ async fn sftp_lists_space_and_utf8_paths() {
         .exec("rm -rf '/tmp/quick shell'")
         .await
         .expect("cleanup should succeed");
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn sftp_stat_and_file_operations() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+
+    let mut client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+    let sftp = client.open_sftp().await.expect("sftp should open");
+
+    let home = sftp
+        .canonicalize(".")
+        .await
+        .expect("canonicalize . should succeed");
+    let base = join_remote(
+        &home,
+        &format!("quickshell-sftp-ops-{}", std::process::id()),
+    )
+    .expect("test directory name should be valid");
+    let cleanup = format!("rm -rf -- '{}'", base);
+
+    // Make the test repeatable even if a previous run failed midway.
+    client
+        .exec(&cleanup)
+        .await
+        .expect("pre-test cleanup should succeed");
+
+    sftp.create_dir(&base)
+        .await
+        .expect("create_dir should succeed");
+
+    let file = join_remote(&base, "note.txt").expect("file path should be valid");
+    sftp.create_file(&file)
+        .await
+        .expect("create_file should succeed");
+
+    let meta = sftp.stat(&file).await.expect("stat should succeed");
+    assert_eq!(meta.name, "note.txt");
+    assert_eq!(meta.path, file);
+    assert_eq!(meta.size, 0);
+    assert!(matches!(meta.kind, RemoteEntryKind::File));
+    assert!(meta.mode.is_some(), "stat should report a mode: {meta:?}");
+    assert!(
+        meta.modified.is_some(),
+        "stat should report an mtime: {meta:?}"
+    );
+
+    sftp.chmod(&file, 0o640)
+        .await
+        .expect("chmod should succeed");
+    let meta = sftp.stat(&file).await.expect("stat after chmod");
+    assert_eq!(meta.mode.map(|mode| mode & 0o777), Some(0o640));
+
+    let listing = sftp.list_dir(&base).await.expect("list should succeed");
+    assert_eq!(listing.hidden_non_utf8, 0);
+    assert!(
+        listing.entries.iter().any(|entry| entry.name == "note.txt"),
+        "created file should be listed: {listing:?}"
+    );
+
+    let renamed = join_remote(&base, "renamed.txt").expect("renamed path should be valid");
+    sftp.rename(&file, &renamed)
+        .await
+        .expect("rename should succeed");
+    assert!(
+        sftp.stat(&file).await.is_err(),
+        "old name must not exist after rename"
+    );
+    assert_eq!(
+        sftp.stat(&renamed).await.expect("stat renamed").name,
+        "renamed.txt"
+    );
+
+    sftp.remove_file(&renamed)
+        .await
+        .expect("remove_file should succeed");
+
+    let sub = join_remote(&base, "sub").expect("sub dir path should be valid");
+    sftp.create_dir(&sub)
+        .await
+        .expect("create sub directory should succeed");
+    assert!(matches!(
+        sftp.stat(&sub).await.expect("stat sub").kind,
+        RemoteEntryKind::Dir
+    ));
+    sftp.remove_dir(&sub)
+        .await
+        .expect("remove_dir should succeed");
+
+    sftp.remove_dir(&base)
+        .await
+        .expect("remove base directory should succeed");
+
+    client
+        .exec(&cleanup)
+        .await
+        .expect("post-test cleanup should succeed");
 }
 
 #[tokio::test]

@@ -134,7 +134,11 @@ async fn run(
     }
 
     if let Some(path) = sftp_list {
-        for entry in client.list_dir(&path).await? {
+        let listing = client.list_dir(&path).await?;
+        if listing.hidden_non_utf8 > 0 {
+            eprintln!("{} 个非 UTF-8 文件名已隐藏", listing.hidden_non_utf8);
+        }
+        for entry in listing.entries {
             let kind = match entry.kind {
                 RemoteEntryKind::File => "file",
                 RemoteEntryKind::Dir => "dir",

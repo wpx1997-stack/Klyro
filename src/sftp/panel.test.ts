@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteEntry } from "../ipc/types";
-import { SftpPanel } from "./panel";
+import { SftpPanel, formatModified } from "./panel";
 
 function entry(overrides: Partial<RemoteEntry> & { path: string }): RemoteEntry {
   return {
@@ -488,5 +488,67 @@ describe("SftpPanel", () => {
     panel.followCwd("relative/dir");
     await flush();
     expect(sftpList).toHaveBeenCalledTimes(1);
+  });
+
+  it("formats compact dates by current year", () => {
+    const now = new Date();
+    const sameYear = new Date(now.getFullYear(), 4, 6, 7, 8).getTime() / 1000;
+    expect(formatModified(sameYear, true)).toBe("05-06");
+    const otherYear = new Date(2001, 0, 2, 3, 4).getTime() / 1000;
+    expect(formatModified(otherYear, true)).toBe("01-01-02");
+  });
+
+  it("uses compact rows on the left and full rows below", async () => {
+    const { api } = fakeApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    expect(panel.element.classList.contains("is-placement-left")).toBe(true);
+    const row = panel.element.querySelector<HTMLElement>(
+      '.qs-sftp-row[data-path="/home/qs/README.md"]',
+    )!;
+    expect(row.querySelector(".qs-sftp-time")!.textContent).toBe(
+      formatModified(1_700_000_000, true),
+    );
+    expect(row.title).toContain(formatModified(1_700_000_000, false));
+    expect(row.title).toContain("权限 644");
+
+    panel.setPlacement("bottom");
+    expect(panel.element.classList.contains("is-placement-bottom")).toBe(true);
+    const bottomRow = panel.element.querySelector<HTMLElement>(
+      '.qs-sftp-row[data-path="/home/qs/README.md"]',
+    )!;
+    expect(bottomRow.querySelector(".qs-sftp-time")!.textContent).toBe(
+      formatModified(1_700_000_000, false),
+    );
+  });
+
+  it("toggles placement through the toolbar button", () => {
+    const { api } = fakeApi();
+    const onTogglePlacement = vi.fn();
+    const panel = new SftpPanel({ api, onTogglePlacement });
+    document.body.append(panel.element);
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-placement")!
+      .click();
+
+    expect(onTogglePlacement).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates the placement button when set externally", () => {
+    const { api } = fakeApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+
+    panel.setPlacement("bottom");
+    const button = panel.element.querySelector<HTMLButtonElement>(
+      ".qs-sftp-placement",
+    )!;
+    expect(button.title).toBe("文件区移至左侧");
+    expect(button.querySelector("use")!.getAttribute("href")).toBe(
+      "#i-panel-left",
+    );
   });
 });

@@ -29,6 +29,7 @@ import {
   visibleEntries,
   type SftpState,
 } from "./store";
+import type { SftpPlacement } from "./placement";
 import { TransferPanel, confirmTransferSummary } from "./transfer-panel";
 import type { TransferStore } from "./transfer-store";
 
@@ -80,6 +81,8 @@ export interface SftpPanelOptions {
   onOpenFile?: (entry: RemoteEntry) => void;
   /** Lets the workspace hide/restore the left column. */
   onCollapseChange?: (collapsed: boolean) => void;
+  /** Switches the workspace between the left column and the bottom drawer. */
+  onTogglePlacement?: () => void;
 }
 
 /** Returns the parent directory for the "up" action, or null at the root. */
@@ -123,7 +126,10 @@ export function formatPermissions(mode: number | null): string {
 }
 
 /** Renders a Unix timestamp as local `YYYY-MM-DD HH:mm`. */
-export function formatModified(modified: number | null): string {
+export function formatModified(
+  modified: number | null,
+  compact = false,
+): string {
   if (modified === null || !Number.isFinite(modified)) {
     return "—";
   }
@@ -132,6 +138,12 @@ export function formatModified(modified: number | null): string {
     return "—";
   }
   const pad = (value: number): string => String(value).padStart(2, "0");
+  if (compact) {
+    const monthDay = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    return date.getFullYear() === new Date().getFullYear()
+      ? monthDay
+      : `${pad(date.getFullYear() % 100)}-${monthDay}`;
+  }
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
     date.getDate(),
   )} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -179,6 +191,7 @@ export class SftpPanel {
   private readonly upButton: HTMLButtonElement;
   private readonly followButton: HTMLButtonElement;
   private readonly collapseButton: HTMLButtonElement;
+  private readonly placementButton: HTMLButtonElement;
   private readonly downloadButton: HTMLButtonElement;
   private readonly unsubscribe: () => void;
   private readonly transfer: TransferStore | null;
@@ -192,6 +205,7 @@ export class SftpPanel {
   /** Invalidates initial-path/canonicalize work after close/rebind. */
   private generation = 0;
   private collapsedValue = false;
+  private placementValue: SftpPlacement = "left";
   /** Avoids rebuilding rows when only the selection changed. */
   private renderedRowKey = "";
   private dropRow: HTMLElement | null = null;
@@ -251,6 +265,12 @@ export class SftpPanel {
       this.setCollapsed(!this.collapsedValue);
     });
 
+    this.placementButton = iconButton("i-panel-bottom", "文件区移至下方");
+    this.placementButton.classList.add("qs-sftp-placement");
+    this.placementButton.addEventListener("click", () => {
+      this.options.onTogglePlacement?.();
+    });
+
     this.transfer = options.transfer ?? null;
 
     const toolbar: Array<Node> = [
@@ -306,6 +326,7 @@ export class SftpPanel {
       this.transferBadge = null;
     }
 
+    toolbar.push(this.placementButton);
     toolbar.push(this.collapseButton);
     this.toolbar = el("div", "qs-sftp-toolbar", toolbar);
 
@@ -372,7 +393,10 @@ export class SftpPanel {
 
     this.body = el("div", "qs-sftp-body", bodyChildren);
 
-    this.element = el("section", "qs-sftp", [this.toolbar, this.body]);
+    this.element = el("section", "qs-sftp is-placement-left", [
+      this.toolbar,
+      this.body,
+    ]);
     this.element.setAttribute("aria-label", "SFTP 文件");
     this.element.addEventListener("keydown", (event) =>
       this.handlePanelKeydown(event),
@@ -543,6 +567,34 @@ export class SftpPanel {
     if (changed) {
       this.options.onCollapseChange?.(collapsed);
     }
+  }
+
+  /**
+   * Applies the workspace placement. Only row density changes here: the panel
+   * element moves in the DOM through CSS order, never by re-parenting, so the
+   * listing, selection and transfer state survive a switch.
+   */
+  setPlacement(placement: SftpPlacement): void {
+    const normalized: SftpPlacement =
+      placement === "bottom" ? "bottom" : "left";
+    if (
+      this.placementValue === normalized &&
+      this.element.classList.contains(`is-placement-${normalized}`)
+    ) {
+      return;
+    }
+    this.placementValue = normalized;
+    this.element.classList.toggle("is-placement-left", normalized === "left");
+    this.element.classList.toggle("is-placement-bottom", normalized === "bottom");
+    const label =
+      normalized === "bottom" ? "文件区移至左侧" : "文件区移至下方";
+    this.placementButton.replaceChildren(
+      icon(normalized === "bottom" ? "i-panel-left" : "i-panel-bottom"),
+    );
+    this.placementButton.title = label;
+    this.placementButton.setAttribute("aria-label", label);
+    this.renderedRowKey = "";
+    this.render();
   }
 
   focusFilter(): void {
@@ -1279,14 +1331,18 @@ export class SftpPanel {
   }
 
   private createRow(entry: RemoteEntry, index: number): HTMLElement {
+    const compact = this.placementValue === "left";
+    const permissions = formatPermissions(entry.mode);
     const row = el("div", `qs-sftp-row is-${entry.kind}`, [
       el("span", "qs-sftp-row-icon", [icon(entryIcon(entry))]),
       this.rowName(entry),
       el("span", "qs-sftp-size", [
         entry.kind === "dir" ? "—" : formatSize(entry.size),
       ]),
-      el("span", "qs-sftp-mode", [formatPermissions(entry.mode)]),
-      el("span", "qs-sftp-time", [formatModified(entry.modified)]),
+      el("span", "qs-sftp-mode", [permissions]),
+      el("span", "qs-sftp-time", [
+        formatModified(entry.modified, compact),
+      ]),
     ]);
     row.id = this.optionId(index);
     row.dataset.path = entry.path;
@@ -1294,9 +1350,14 @@ export class SftpPanel {
     row.setAttribute("role", "option");
     row.setAttribute("aria-selected", "false");
     row.setAttribute("aria-posinset", String(index + 1));
+    const details = [
+      formatModified(entry.modified, false),
+      `权限 ${permissions}`,
+    ];
     if (entry.kind === "symlink") {
-      row.title = "符号链接";
+      details.push("符号链接");
     }
+    row.title = details.join(" · ");
     row.addEventListener("click", () => {
       this.store.select(entry.path);
       this.list.focus();

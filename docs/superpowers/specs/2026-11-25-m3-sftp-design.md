@@ -1,6 +1,6 @@
 # QuickShell M3 · SFTP 文件工作区设计
 
-> 状态：设计待实现
+> 状态：已实现（2026-11-25）
 > 日期：2026-11-25
 > 上位规格：`docs/SPEC.md`、`docs/ARCHITECTURE.md`
 > 前置：M2 真实终端已完成（`master` `ae7daa5`）

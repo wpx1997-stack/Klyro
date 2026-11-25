@@ -436,14 +436,39 @@ describe("SftpPanel", () => {
     expect(sftpCanonicalize).not.toHaveBeenCalled();
   });
 
-  it("disables the unwired follow toggle with an explanatory tooltip", () => {
+  it("enables the follow toggle and flips the store flag", () => {
     const { api } = fakeApi();
     const panel = new SftpPanel({ api });
     const follow = panel.element.querySelector<HTMLButtonElement>(
       ".qs-sftp-follow",
     )!;
 
-    expect(follow.disabled).toBe(true);
+    expect(follow.disabled).toBe(false);
     expect(follow.title).toContain("OSC 7");
+    expect(follow.getAttribute("aria-pressed")).toBe("true");
+
+    follow.click();
+    expect(panel.store.snapshot().follow).toBe(false);
+    expect(follow.getAttribute("aria-pressed")).toBe("false");
+
+    follow.click();
+    expect(panel.store.snapshot().follow).toBe(true);
+    expect(follow.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("navigates on followCwd and ignores relative values", async () => {
+    const { api, sftpList } = fakeApi();
+    const panel = new SftpPanel({ api });
+    await panel.open("term-1", "/home/qs");
+    sftpList.mockClear();
+
+    panel.followCwd("/home/qs/src");
+    await flush();
+    expect(sftpList).toHaveBeenCalledWith("term-1", "/home/qs/src");
+    expect(panel.store.snapshot().path).toBe("/home/qs/src");
+
+    panel.followCwd("relative/dir");
+    await flush();
+    expect(sftpList).toHaveBeenCalledTimes(1);
   });
 });

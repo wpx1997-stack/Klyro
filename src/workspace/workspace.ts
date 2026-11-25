@@ -35,6 +35,8 @@ export interface SftpPanelLike {
   close(terminalId?: string | null): void;
   setCollapsed?(collapsed: boolean): void;
   focusFilter?(): void;
+  /** Best-effort OSC 7 navigation from terminal output. */
+  followCwd?(cwd: string): void;
   /** Native drag-drop target resolution (logical/CSS coordinates). */
   dropAt?(paths: string[], x: number, y: number): void | Promise<void>;
   dragOverAt?(x: number, y: number): void;
@@ -245,6 +247,11 @@ export class WorkspaceView {
     const bound = this.boundSftpTerminals.get(tabId) ?? null;
     this.boundSftpTerminals.delete(tabId);
     panel?.close(bound ?? terminalId);
+  }
+
+  /** Terminal output hook: forwards OSC 7 cwd to the tab's file panel. */
+  followTabCwd(tabId: string, cwd: string): void {
+    this.sftpPanelFor(tabId)?.followCwd?.(cwd);
   }
 
   /**

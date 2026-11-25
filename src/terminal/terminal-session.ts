@@ -29,6 +29,7 @@ import type {
 import { hostKeyInfoFromError, type HostKeyInfo } from "../lib/connection-flow";
 import { el, showToast, type ToastKind } from "../lib/dom";
 import { DEFAULT_SETTINGS } from "../lib/settings-draft";
+import { parseOsc7 } from "../sftp/osc7";
 import { confirmUnknownHostKey } from "../views/host-key-dialog";
 import {
   HOME_TAB_ID,
@@ -82,6 +83,8 @@ export interface SftpTabLifecycle {
     initialPath: string | null,
   ): void;
   unbindTabSftp(tabId: string, terminalId: string | null): void;
+  /** Best-effort OSC 7 cwd notification for the active terminal output. */
+  followTabCwd?(tabId: string, cwd: string): void;
 }
 
 type TimerId = number;
@@ -162,6 +165,8 @@ interface ConnectBridge {
   /** Whether this is the tab's first successful connect (startCommand gate). */
   firstConnect: boolean;
   firstDataSeen: boolean;
+  /** Trailing partial OSC 7 bytes carried between output chunks. */
+  oscCarry: Uint8Array;
   startupSent: boolean;
   closed: boolean;
   closeCause: TerminalCloseCause | null;
@@ -738,6 +743,7 @@ export class TerminalController {
       terminalId: null,
       firstConnect,
       firstDataSeen: false,
+      oscCarry: new Uint8Array(0),
       startupSent: false,
       closed: false,
       closeCause: null,
@@ -814,10 +820,27 @@ export class TerminalController {
     if (!this.isBridgeCurrent(bridge)) {
       return;
     }
+    // xterm gets the untouched bytes; OSC 7 is only sniffed for the SFTP
+    // panel and never stripped or rewritten.
     bridge.view.write(data);
+    this.followOsc7Cwd(bridge, data);
     if (!bridge.firstDataSeen) {
       bridge.firstDataSeen = true;
       this.sendStartup(bridge);
+    }
+  }
+
+  /** Best-effort OSC 7 scan of one output chunk (never throws). */
+  private followOsc7Cwd(bridge: ConnectBridge, data: ArrayBuffer): void {
+    const lifecycle = this.sftp;
+    const tabId = bridge.tabId;
+    if (!lifecycle?.followTabCwd || tabId === null) {
+      return;
+    }
+    const parsed = parseOsc7(new Uint8Array(data), bridge.oscCarry);
+    bridge.oscCarry = parsed.carry;
+    for (const cwd of parsed.paths) {
+      lifecycle.followTabCwd(tabId, cwd);
     }
   }
 

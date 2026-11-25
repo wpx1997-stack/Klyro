@@ -142,6 +142,7 @@ describe("SftpStore", () => {
     expect(store.snapshot().follow).toBe(false);
 
     await store.load("/home/qs");
+    expect(store.snapshot().follow).toBe(false);
     store.select("/home/qs/src");
     expect(store.snapshot().selection).toBe("/home/qs/src");
 
@@ -219,5 +220,127 @@ describe("SftpStore", () => {
     expect(store.snapshot().entries.map((item) => item.path)).toEqual([
       "/new/file.txt",
     ]);
+  });
+
+  it("follows an absolute cwd only while the follow flag is on", async () => {
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+    api.sftpList.mockClear();
+
+    store.setFollow(false);
+    await expect(store.navigateFromTerminal("/srv/app")).resolves.toBe(false);
+    expect(store.snapshot().path).toBe("/home/qs");
+    expect(api.sftpList).not.toHaveBeenCalled();
+
+    store.setFollow(true);
+    api.sftpList.mockResolvedValueOnce({
+      entries: [entry({ path: "/srv/app/main.ts" })],
+      hiddenNonUtf8: 1,
+    });
+    await expect(store.navigateFromTerminal("/srv/app")).resolves.toBe(true);
+    expect(api.sftpList).toHaveBeenCalledWith("term-1", "/srv/app");
+    expect(store.snapshot()).toMatchObject({
+      path: "/srv/app",
+      hiddenNonUtf8: 1,
+      loading: false,
+      error: null,
+      filter: "",
+      selection: null,
+    });
+    expect(store.snapshot().entries.map((item) => item.path)).toEqual([
+      "/srv/app/main.ts",
+    ]);
+  });
+
+  it("keeps the current listing while a followed path is loading", async () => {
+    let resolveListing!: (value: {
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }) => void;
+    const pending = new Promise<{
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }>((resolve) => {
+      resolveListing = resolve;
+    });
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+    store.select("/home/qs/src");
+    store.setFilter("src");
+    api.sftpList.mockImplementationOnce(() => pending);
+
+    const following = store.navigateFromTerminal("/srv/app");
+    expect(store.snapshot()).toMatchObject({
+      path: "/home/qs",
+      loading: true,
+      selection: "/home/qs/src",
+    });
+    expect(store.snapshot().entries.map((item) => item.path)).toEqual([
+      "/home/qs/report.txt",
+      "/home/qs/src",
+    ]);
+
+    resolveListing({
+      entries: [entry({ path: "/srv/app/main.ts" })],
+      hiddenNonUtf8: 0,
+    });
+    await expect(following).resolves.toBe(true);
+    expect(store.snapshot()).toMatchObject({
+      path: "/srv/app",
+      loading: false,
+      filter: "",
+      selection: null,
+    });
+  });
+
+  it("silently preserves path, entries and selection when a follow fails", async () => {
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+    store.select("/home/qs/src");
+    store.setFilter("src");
+    const before = store.snapshot();
+
+    api.sftpList.mockRejectedValueOnce({
+      code: "sftp_path",
+      message: "路径不存在",
+    });
+    await expect(store.navigateFromTerminal("/missing")).resolves.toBe(false);
+
+    const after = store.snapshot();
+    expect(after).toMatchObject({
+      path: "/home/qs",
+      loading: false,
+      error: null,
+      selection: "/home/qs/src",
+      filter: "src",
+      hiddenNonUtf8: before.hiddenNonUtf8,
+    });
+    expect(after.entries).toEqual(before.entries);
+  });
+
+  it("ignores relative cwd values, the current path and an unbound store", async () => {
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+    api.sftpList.mockClear();
+
+    await expect(store.navigateFromTerminal("/home/qs")).resolves.toBe(false);
+    await expect(store.navigateFromTerminal("relative/dir")).resolves.toBe(
+      false,
+    );
+    await expect(store.navigateFromTerminal("")).resolves.toBe(false);
+    await expect(store.navigateFromTerminal(null)).resolves.toBe(false);
+    expect(api.sftpList).not.toHaveBeenCalled();
+
+    store.reset(null);
+    await expect(store.navigateFromTerminal("/srv/app")).resolves.toBe(false);
+    expect(api.sftpList).not.toHaveBeenCalled();
   });
 });

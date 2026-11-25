@@ -949,4 +949,53 @@ describe("TerminalController sftp lifecycle", () => {
     expect(unbindTabSftp).not.toHaveBeenCalled();
     expect(workspaceStore.tabForSession("s1")?.status).toBe("exited");
   });
+
+  it("forwards OSC 7 cwd per tab without altering the xterm bytes", async () => {
+    const bindTabSftp = vi.fn();
+    const unbindTabSftp = vi.fn();
+    const followTabCwd = vi.fn();
+    const { controller, workspaceStore, api, views } = setup({
+      sftp: { bindTabSftp, unbindTabSftp, followTabCwd },
+    });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+    const write = vi.spyOn(views[0].view, "write");
+
+    const raw = buffer("out\x1b]7;file://host/srv/app\x07done");
+    api.calls[0].onData(raw);
+    expect(write).toHaveBeenCalledWith(raw);
+    expect(followTabCwd).toHaveBeenCalledWith(tabId, "/srv/app");
+
+    // A sequence split across two output chunks still reaches the hook once.
+    api.calls[0].onData(buffer("\x1b]7;file://host/va"));
+    api.calls[0].onData(buffer("r/log\x07"));
+    expect(followTabCwd).toHaveBeenLastCalledWith(tabId, "/var/log");
+    expect(followTabCwd).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores OSC 7 when the sftp lifecycle is absent or has no cwd hook", async () => {
+    const bare = setup();
+    const bareOpening = bare.controller.openSession(session());
+    bare.api.calls[0].resolve(result("term-1"));
+    await bareOpening;
+
+    expect(() =>
+      bare.api.calls[0].onData(buffer("\x1b]7;file://host/srv/app\x07")),
+    ).not.toThrow();
+
+    const bindTabSftp = vi.fn();
+    const unbindTabSftp = vi.fn();
+    const { controller, api } = setup({
+      sftp: { bindTabSftp, unbindTabSftp },
+    });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+
+    expect(() =>
+      api.calls[0].onData(buffer("\x1b]7;file://host/srv/app\x07")),
+    ).not.toThrow();
+  });
 });

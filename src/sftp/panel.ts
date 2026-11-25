@@ -227,14 +227,8 @@ export class SftpPanel {
       el("span", "qs-sftp-follow-label", ["跟随"]),
     ]);
     this.followButton.type = "button";
-    // OSC 7 cwd following lands in Task 11; keep the affordance visible but
-    // clearly inactive instead of pretending to work.
-    this.followButton.disabled = true;
-    this.followButton.title = "跟随终端目录将在后续任务接入（OSC 7）";
-    this.followButton.setAttribute(
-      "aria-label",
-      "跟随终端目录（尚未接入 OSC 7）",
-    );
+    this.followButton.title = "跟随终端目录（OSC 7）";
+    this.followButton.setAttribute("aria-label", "跟随终端目录（OSC 7）");
     this.followButton.addEventListener("click", () => {
       this.store.setFollow(!this.store.snapshot().follow);
     });
@@ -507,6 +501,14 @@ export class SftpPanel {
 
   focusFilter(): void {
     this.filterInput.focus();
+  }
+
+  /**
+   * Best-effort OSC 7 cwd navigation. The store ignores relative paths and a
+   * disabled follow flag, and a failed listing keeps the current tree.
+   */
+  followCwd(cwd: string): void {
+    void this.store.navigateFromTerminal(cwd);
   }
 
   /**

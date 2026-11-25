@@ -247,6 +247,56 @@ export class SftpStore {
     return this.load(path);
   }
 
+  /**
+   * Best-effort navigation requested by the terminal's OSC 7 cwd.
+   *
+   * Unlike `load`, a failure is silent: the current path, entries and
+   * selection stay untouched and no error state is stored. The listing is
+   * only committed after it succeeds, so a transient failed follow never
+   * blanks the tree. Relative paths, a disabled follow flag and a repeat of
+   * the current directory are ignored.
+   */
+  async navigateFromTerminal(path: string | null | undefined): Promise<boolean> {
+    const terminalId = this.state.terminalId;
+    if (
+      !this.state.follow ||
+      !terminalId ||
+      !path ||
+      !path.startsWith("/") ||
+      path === this.state.path
+    ) {
+      return false;
+    }
+
+    const generation = ++this.generation;
+    this.patch({ loading: true });
+    try {
+      const listing = await this.api.sftpList(terminalId, path);
+      if (generation !== this.generation) {
+        return false;
+      }
+      const entries = listing.entries ?? [];
+      this.patch({
+        path,
+        entries,
+        hiddenNonUtf8: listing.hiddenNonUtf8 ?? 0,
+        loading: false,
+        error: null,
+        filter: "",
+        selection: null,
+      });
+      return true;
+    } catch {
+      if (generation !== this.generation) {
+        return false;
+      }
+      // Path/entries/selection/error were never replaced, so only the
+      // transient loading flag needs clearing.
+      this.patch({ loading: false });
+      return false;
+    }
+  }
+
   private pickSelection(
     entries: readonly RemoteEntry[],
     selection: string | null,

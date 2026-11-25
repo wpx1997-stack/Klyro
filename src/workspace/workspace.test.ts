@@ -88,6 +88,7 @@ interface FakeSftpPanel {
   rebind: ReturnType<typeof vi.fn>;
   close: ReturnType<typeof vi.fn>;
   setCollapsed: ReturnType<typeof vi.fn>;
+  followCwd: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
 }
 
@@ -106,6 +107,7 @@ function mountWithSftp(
           rebind: vi.fn(),
           close: vi.fn(),
           setCollapsed: vi.fn(),
+          followCwd: vi.fn(),
           dispose: vi.fn(),
         };
         panels.push(panel);
@@ -484,6 +486,17 @@ describe("workspace sftp layout", () => {
 
     view.unbindTabSftp("t1", "term-2");
     expect(panels[0].close).toHaveBeenCalledWith("term-2");
+  });
+
+  it("routes OSC 7 cwd to the matching tab's panel", () => {
+    const { view, workspaceStore, panels } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    view.followTabCwd("t1", "/srv/app");
+    expect(panels[0].followCwd).toHaveBeenCalledWith("/srv/app");
+
+    view.followTabCwd("missing", "/nowhere");
+    expect(panels[0].followCwd).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the same terminal slot and file panel when switching tabs", () => {

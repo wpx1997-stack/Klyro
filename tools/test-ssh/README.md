@@ -123,3 +123,72 @@ sudo /usr/sbin/sshd
 ```
 
 正常退出用 `exit`；应显示“已退出 / 重新打开”，不会自动重连。
+
+## 7. SFTP live 测试与手工验收（M3）
+
+### 自动 live 测试
+
+先按上文第 1–3 节启动 sshd、创建用户并配置密钥，再运行：
+
+```powershell
+$env:QS_TEST_SSH_HOST="127.0.0.1"
+$env:QS_TEST_SSH_PORT="2222"
+$env:QS_TEST_SSH_USER="qs"
+$env:QS_TEST_SSH_PASSWORD="qs-test"
+$env:QS_TEST_SSH_KEY_PATH="$PWD\.tmp\qs_test_key"
+
+cargo test -p quickshell-core --test live_ssh sftp_ -- --ignored --test-threads=1
+cargo test -p quickshell sftp:: -- --ignored --test-threads=1
+```
+
+第二条命令里的 Tauri live 测试固定连接 `127.0.0.1:2222`、用户 `qs`、密码
+`qs-test`，不读取 `QS_TEST_SSH_*`。覆盖目录列表/stat、上传下载、递归下载计划、
+chmod、UTF-8/GBK 文本、保存冲突、取消清理与浏览会话生命周期。测试会自行清理
+临时远端目录。
+
+### 手工验收（debug App）
+
+```powershell
+npm run tauri build -- --debug --no-bundle
+.\target\debug\quickshell.exe
+```
+
+打开一个真实 SFTP 会话后确认：
+
+1. 左侧文件区默认 25%，可拖宽到 18%–40%，工具栏可折叠/展开；面包屑、上一级、
+   刷新、过滤可用。
+2. 拖入单文件/多文件/文件夹，或使用工具栏上传；目录结构保留，同名文件在开始前
+   汇总提示并跳过；传输面板显示进度/速度，可取消。
+3. 右键或工具栏下载单文件/文件夹；超过 50MB 或 100 个文件先弹确认；同名文件跳过；
+   取消后远端临时文件清理。
+4. 双击文本文件打开编辑器：UTF-8/GBK 切换、Ctrl+S 保存、关闭时未保存确认；
+   在外部修改文件后保存应出现“重新加载/覆盖/取消”。
+5. 新建文件/文件夹、重命名、删除；权限 3×3 复选框保存后 `stat` 结果一致，
+   文件夹递归权限生效。
+6. 5000 项目录与 100+ 文件传输：
+
+   ```bash
+   mkdir -p /home/qs/qs-5000
+   cd /home/qs/qs-5000
+   seq -w 1 5000 | sed 's/^/file-/; s/$/.txt/' | xargs touch
+   mkdir -p /home/qs/qs-120
+   cd /home/qs/qs-120
+   seq -w 1 120 | sed 's/^/file-/; s/$/.bin/' | xargs touch
+   ```
+
+   在 App 中打开 `/home/qs/qs-5000`，确认列表可滚动/过滤；上传下载
+   `/home/qs/qs-120`，确认进度持续更新、取消后 2s 内停止并清理。
+7. OSC 7 跟随。默认 shell 不一定发送 OSC 7，可在终端中手动触发：
+
+   ```bash
+   printf '\033]7;file://%s%s\007' "$HOSTNAME" "$PWD"
+   cd /tmp
+   printf '\033]7;file://%s%s\007' "$HOSTNAME" "$PWD"
+   ```
+
+   文件树应依次切换到当前目录；点击工具栏“跟随”关闭后再次执行不应切换；
+   手动进入其他目录后开关保持关闭，再次打开后下一条 OSC 7 应继续跟随。
+   不存在的路径应静默忽略并保留当前目录。
+8. 关闭标签/退出 App 后，在 WSL 中用 `ps -ef | grep '[s]shd'` 与
+   `pgrep -af 'sftp-server'` 抽查该测试用户没有遗留的 SFTP 子进程；
+   传输中的任务应先被取消并清理临时文件。

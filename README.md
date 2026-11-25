@@ -13,7 +13,12 @@
   Unicode11）、多标签工作区、状态栏、断线横幅与手动/有限自动重连、未知主机确认与
   主机密钥变更硬失败、`defaultPath` / `startCommand`、搜索、复制粘贴、resize、
   主题预览与保存后的字体/字号同步，以及关闭终端/退出窗口确认。10 MB/s 合成输出验收通过。
-- 下一步进入 M3：SFTP 文件树。
+- M3 已完成（2026-11-25）：工作区左侧 SFTP 文件区（默认 25%，可拖宽 18%–40%、可折叠）、
+  面包屑/刷新/当前目录过滤；拖拽与工具栏上传（单文件/多文件/文件夹递归、冲突汇总跳过）、
+  递归下载（>50MB 或 >100 文件先确认）、按标签排队的传输面板（进度/速度/取消）；
+  UTF-8/GBK 文本编辑器（≤2MB、Ctrl+S、SHA-256 冲突检测）；新建/重命名/删除/3×3 权限
+  （文件夹可递归）；OSC 7 跟随终端目录；标签关闭/重连时的 SFTP 会话与传输清理。
+- 下一步进入 M4：工作区效率功能。
 - UI/UX 高保真原型已完成并归档到 [`prototype/`](prototype/)，仅作设计参考。
 
 ## 文档
@@ -26,6 +31,8 @@
 - [M1 实施计划](docs/superpowers/plans/2026-11-24-m1-session-management.md)
 - [M2 设计](docs/superpowers/specs/2026-11-24-m2-terminal-design.md)
 - [M2 实施计划](docs/superpowers/plans/2026-11-24-m2-real-terminal.md)
+- [M3 设计](docs/superpowers/specs/2026-11-25-m3-sftp-design.md)
+- [M3 实施计划](docs/superpowers/plans/2026-11-25-m3-sftp.md)
 - [性能记录](docs/PERF_NOTES.md)
 
 ## 运行与测试
@@ -99,11 +106,10 @@ node serve.js
 
 Windows 10/11 优先，核心从一开始保持 macOS-ready；不会硬编码 Windows 路径/API。
 
-## 下一步（M3）
+## 下一步（M4）
 
-1. 工作区左侧 1/4 远端文件树，复用 M2 保留的 SSH 连接
-2. 上传、下载、拖拽、传输队列与进度
-3. 目录刷新、跟随 cwd、新建/重命名/删除与权限
-4. 文本文件预览 / 下载，非 UTF-8 文件名明确报错
+1. 分屏（终端 + 实时日志）
+2. 快捷命令与命令面板
+3. 会话日志 / 导出、快捷键完善
 
 完整阶段见 [实施路线](docs/ROADMAP.md)。

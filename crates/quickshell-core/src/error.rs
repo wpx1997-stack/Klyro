@@ -31,6 +31,18 @@ pub enum CoreError {
     #[error("传输已取消")]
     SftpCancelled,
 
+    #[error("文件内容不是可编辑的文本")]
+    SftpBinary,
+
+    #[error("文件超过可编辑大小上限")]
+    SftpTooLarge,
+
+    #[error("文本编码不受支持：{0}")]
+    SftpEncoding(String),
+
+    #[error("远端文件已被修改")]
+    SftpConflict,
+
     #[error("终端错误：{0}")]
     Terminal(String),
 

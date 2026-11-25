@@ -60,6 +60,12 @@ impl CommandError {
             CoreError::Sftp(_) => CommandError::new("ssh", "SFTP 连接错误"),
             CoreError::SftpPath(_) => CommandError::new("sftp_path", "路径无效"),
             CoreError::SftpCancelled => CommandError::new("sftp_cancelled", "传输已取消"),
+            CoreError::SftpBinary => CommandError::new("sftp_binary", "文件不是可编辑的文本"),
+            CoreError::SftpTooLarge => {
+                CommandError::new("sftp_too_large", "文件超过可编辑大小上限")
+            }
+            CoreError::SftpEncoding(_) => CommandError::new("sftp_encoding", "文本编码无法转换"),
+            CoreError::SftpConflict => CommandError::new("sftp_conflict", "远端文件已被修改"),
             CoreError::Terminal(_) => CommandError::new("ssh", "终端错误"),
             CoreError::Io(_) => CommandError::new("io", "网络错误"),
             CoreError::InvalidConfig(_) => CommandError::new("invalid_input", "输入无效"),

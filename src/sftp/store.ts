@@ -86,6 +86,8 @@ export class SftpStore {
   private readonly listeners = new Set<() => void>();
   /** Invalidates a listing response when a newer load/reset took over. */
   private generation = 0;
+  /** Prevents overlapping best-effort follows without touching `loading`. */
+  private followPending = false;
 
   constructor(private readonly api: SftpListApi) {}
 
@@ -252,9 +254,10 @@ export class SftpStore {
    *
    * Unlike `load`, a failure is silent: the current path, entries and
    * selection stay untouched and no error state is stored. The listing is
-   * only committed after it succeeds, so a transient failed follow never
-   * blanks the tree. Relative paths, a disabled follow flag and a repeat of
-   * the current directory are ignored.
+   * only committed after it succeeds, and the existing tree stays visible
+   * while it loads (no skeleton flash on every shell prompt). Relative paths,
+   * a disabled follow flag, a pending user load, an error state, a repeat of
+   * the current directory and overlapping follows are ignored.
    */
   async navigateFromTerminal(path: string | null | undefined): Promise<boolean> {
     const terminalId = this.state.terminalId;
@@ -263,16 +266,26 @@ export class SftpStore {
       !terminalId ||
       !path ||
       !path.startsWith("/") ||
-      path === this.state.path
+      path === this.state.path ||
+      this.state.path === null ||
+      this.state.loading ||
+      this.state.error !== null ||
+      this.followPending
     ) {
       return false;
     }
 
-    const generation = ++this.generation;
-    this.patch({ loading: true });
+    // Capture, never bump, the generation: a user navigation that starts
+    // while this follow is in flight must win and this response be discarded.
+    const generation = this.generation;
+    this.followPending = true;
     try {
       const listing = await this.api.sftpList(terminalId, path);
-      if (generation !== this.generation) {
+      if (
+        generation !== this.generation ||
+        !this.state.follow ||
+        this.state.loading
+      ) {
         return false;
       }
       const entries = listing.entries ?? [];
@@ -287,13 +300,10 @@ export class SftpStore {
       });
       return true;
     } catch {
-      if (generation !== this.generation) {
-        return false;
-      }
-      // Path/entries/selection/error were never replaced, so only the
-      // transient loading flag needs clearing.
-      this.patch({ loading: false });
+      // Path/entries/selection/error were never replaced; nothing to restore.
       return false;
+    } finally {
+      this.followPending = false;
     }
   }
 

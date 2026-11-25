@@ -254,7 +254,7 @@ describe("SftpStore", () => {
     ]);
   });
 
-  it("keeps the current listing while a followed path is loading", async () => {
+  it("keeps the current listing visible while a followed path loads", async () => {
     let resolveListing!: (value: {
       entries: RemoteEntry[];
       hiddenNonUtf8: number;
@@ -276,7 +276,7 @@ describe("SftpStore", () => {
     const following = store.navigateFromTerminal("/srv/app");
     expect(store.snapshot()).toMatchObject({
       path: "/home/qs",
-      loading: true,
+      loading: false,
       selection: "/home/qs/src",
     });
     expect(store.snapshot().entries.map((item) => item.path)).toEqual([
@@ -295,6 +295,106 @@ describe("SftpStore", () => {
       filter: "",
       selection: null,
     });
+  });
+
+  it("does not preempt an in-flight user navigation", async () => {
+    let resolveLoad!: (value: {
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }) => void;
+    const pending = new Promise<{
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }>((resolve) => {
+      resolveLoad = resolve;
+    });
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+    api.sftpList.mockClear();
+    api.sftpList.mockImplementationOnce(() => pending);
+
+    const navigation = store.load("/var/log");
+    expect(store.snapshot().loading).toBe(true);
+    await expect(store.navigateFromTerminal("/srv/app")).resolves.toBe(false);
+    expect(api.sftpList).toHaveBeenCalledTimes(1);
+
+    resolveLoad({
+      entries: [entry({ path: "/var/log/syslog" })],
+      hiddenNonUtf8: 0,
+    });
+    await expect(navigation).resolves.toBe(true);
+    expect(store.snapshot()).toMatchObject({
+      path: "/var/log",
+      loading: false,
+      error: null,
+    });
+    expect(store.snapshot().entries.map((item) => item.path)).toEqual([
+      "/var/log/syslog",
+    ]);
+  });
+
+  it("discards a follow that a newer user navigation supersedes", async () => {
+    let resolveFollow!: (value: {
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }) => void;
+    const pending = new Promise<{
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }>((resolve) => {
+      resolveFollow = resolve;
+    });
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+    api.sftpList.mockImplementationOnce(() => pending).mockResolvedValueOnce({
+      entries: [entry({ path: "/var/log/syslog" })],
+      hiddenNonUtf8: 0,
+    });
+
+    const following = store.navigateFromTerminal("/srv/app");
+    const navigation = store.load("/var/log");
+    resolveFollow({
+      entries: [entry({ path: "/srv/app/stale.txt" })],
+      hiddenNonUtf8: 0,
+    });
+    await expect(following).resolves.toBe(false);
+    await expect(navigation).resolves.toBe(true);
+
+    expect(store.snapshot().path).toBe("/var/log");
+    expect(store.snapshot().entries.map((item) => item.path)).toEqual([
+      "/var/log/syslog",
+    ]);
+  });
+
+  it("does not commit a follow after the flag is turned off", async () => {
+    let resolveListing!: (value: {
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }) => void;
+    const pending = new Promise<{
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }>((resolve) => {
+      resolveListing = resolve;
+    });
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+    api.sftpList.mockImplementationOnce(() => pending);
+
+    const following = store.navigateFromTerminal("/srv/app");
+    store.setFollow(false);
+    resolveListing({
+      entries: [entry({ path: "/srv/app/main.ts" })],
+      hiddenNonUtf8: 0,
+    });
+    await expect(following).resolves.toBe(false);
+    expect(store.snapshot().path).toBe("/home/qs");
   });
 
   it("silently preserves path, entries and selection when a follow fails", async () => {

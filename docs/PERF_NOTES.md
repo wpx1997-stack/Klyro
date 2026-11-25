@@ -101,7 +101,7 @@ live 数据来自 debug 构建的 Tauri App + WSL OpenSSH `127.0.0.1:2222`。
 
 ```powershell
 $env:QS_PERF="1"
-npx vitest run src/sftp/perf-5000.test.ts
+npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 ```
 
 基准在 jsdom 中挂载真实的 `SftpPanel`，构造 5000 个 `RemoteEntry`（其中 500 个

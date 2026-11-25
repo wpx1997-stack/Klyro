@@ -1,5 +1,5 @@
 import process from "node:process";
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { RemoteEntry } from "../ipc/types";
 import { SftpPanel } from "./panel";
 
@@ -76,6 +76,7 @@ describe.skipIf(!ENABLED)(
   () => {
     it("measures render/update timings (jsdom, no paint)", async () => {
       const timings = await sample();
+      expect(timings.rows).toBe(COUNT);
       console.log("sample", JSON.stringify(timings));
     }, 120_000);
   },

@@ -141,10 +141,10 @@ cargo test -p quickshell-core --test live_ssh sftp_ -- --ignored --test-threads=
 cargo test -p quickshell sftp:: -- --ignored --test-threads=1
 ```
 
-第二条命令里的 Tauri live 测试固定连接 `127.0.0.1:2222`、用户 `qs`、密码
-`qs-test`，不读取 `QS_TEST_SSH_*`。覆盖目录列表/stat、上传下载、递归下载计划、
-chmod、UTF-8/GBK 文本、保存冲突、取消清理与浏览会话生命周期。测试会自行清理
-临时远端目录。
+第二条命令里的 Tauri live 测试读取 `QS_TEST_SSH_*`（未设置时回退到
+`127.0.0.1:2222`、用户 `qs`、密码 `qs-test`）。覆盖目录列表/stat、上传下载、
+递归下载计划、chmod、UTF-8/GBK 文本、保存冲突、取消清理与浏览会话生命周期。
+测试会自行清理临时远端目录。
 
 ### 手工验收（debug App）
 
@@ -160,7 +160,7 @@ npm run tauri build -- --debug --no-bundle
 2. 拖入单文件/多文件/文件夹，或使用工具栏上传；目录结构保留，同名文件在开始前
    汇总提示并跳过；传输面板显示进度/速度，可取消。
 3. 右键或工具栏下载单文件/文件夹；超过 50MB 或 100 个文件先弹确认；同名文件跳过；
-   取消后远端临时文件清理。
+   取消后本地临时文件清理。
 4. 双击文本文件打开编辑器：UTF-8/GBK 切换、Ctrl+S 保存、关闭时未保存确认；
    在外部修改文件后保存应出现“重新加载/覆盖/取消”。
 5. 新建文件/文件夹、重命名、删除；权限 3×3 复选框保存后 `stat` 结果一致，

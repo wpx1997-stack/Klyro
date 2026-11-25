@@ -102,6 +102,8 @@ function entryIcon(entry: RemoteEntry): string {
   }
 }
 
+let panelSequence = 0;
+
 function iconButton(iconId: string, label: string): HTMLButtonElement {
   const button = el("button", "qs-icon-btn qs-sftp-icon-btn", [icon(iconId)]);
   button.type = "button";
@@ -128,6 +130,7 @@ export class SftpPanel {
   private readonly collapseButton: HTMLButtonElement;
   private readonly unsubscribe: () => void;
 
+  private readonly idBase: string;
   private terminalIdValue: string | null = null;
   /** Invalidates initial-path/canonicalize work after close/rebind. */
   private generation = 0;
@@ -139,6 +142,7 @@ export class SftpPanel {
     this.options = options;
     this.api = options.api;
     this.store = options.store ?? new SftpStore(options.api);
+    this.idBase = `qs-sftp-${++panelSequence}`;
 
     this.upButton = iconButton("i-arrow-up", "上一级");
     this.upButton.classList.add("qs-sftp-up");
@@ -160,7 +164,14 @@ export class SftpPanel {
       el("span", "qs-sftp-follow-label", ["跟随"]),
     ]);
     this.followButton.type = "button";
-    this.followButton.title = "跟随终端目录";
+    // OSC 7 cwd following lands in Task 11; keep the affordance visible but
+    // clearly inactive instead of pretending to work.
+    this.followButton.disabled = true;
+    this.followButton.title = "跟随终端目录将在后续任务接入（OSC 7）";
+    this.followButton.setAttribute(
+      "aria-label",
+      "跟随终端目录（尚未接入 OSC 7）",
+    );
     this.followButton.addEventListener("click", () => {
       this.store.setFollow(!this.store.snapshot().follow);
     });
@@ -200,6 +211,10 @@ export class SftpPanel {
     this.list = el("div", "qs-sftp-list");
     this.list.setAttribute("role", "listbox");
     this.list.setAttribute("aria-label", "远端文件列表");
+    this.list.tabIndex = 0;
+    this.list.addEventListener("keydown", (event) =>
+      this.handleListKeydown(event),
+    );
 
     this.state = el("div", "qs-sftp-state");
     this.state.hidden = true;
@@ -233,15 +248,28 @@ export class SftpPanel {
     terminalId: string,
     initialPath: string | null = null,
   ): Promise<void> {
+    const previous = this.terminalIdValue;
+    if (previous && previous !== terminalId) {
+      void this.api.sftpClose(previous).catch(() => undefined);
+    }
+
     const generation = ++this.generation;
     this.terminalIdValue = terminalId;
     this.store.reset(terminalId);
 
+    const explicit =
+      initialPath && initialPath.trim() ? initialPath.trim() : null;
+    if (explicit) {
+      const listed = await this.store.load(explicit);
+      if (listed || generation !== this.generation) {
+        return;
+      }
+      // A saved defaultPath can disappear or be inaccessible; fall back to
+      // the remote home instead of leaving the panel on an error screen.
+    }
+
     try {
-      const path =
-        initialPath && initialPath.trim()
-          ? initialPath
-          : await this.api.sftpCanonicalize(terminalId, ".");
+      const path = await this.api.sftpCanonicalize(terminalId, ".");
       if (generation !== this.generation) {
         return;
       }
@@ -278,14 +306,24 @@ export class SftpPanel {
       return;
     }
 
+    const loadToken = this.store.loadToken;
     const listed = await this.store.load(path);
     if (listed || generation !== this.generation) {
       return;
     }
+    // A newer user navigation already owns the panel; never replace it with a
+    // home fallback triggered by the stale rebind listing.
+    if (this.store.loadToken !== loadToken + 1) {
+      return;
+    }
 
     try {
+      const homeToken = this.store.loadToken;
       const home = await this.api.sftpCanonicalize(terminalId, ".");
-      if (generation !== this.generation) {
+      if (
+        generation !== this.generation ||
+        this.store.loadToken !== homeToken
+      ) {
         return;
       }
       await this.store.load(home);
@@ -424,13 +462,24 @@ export class SftpPanel {
     if (rowKey !== this.renderedRowKey) {
       this.renderedRowKey = rowKey;
       this.list.replaceChildren(
-        ...entries.map((entry) => this.createRow(entry)),
+        ...entries.map((entry, index) => this.createRow(entry, index)),
       );
     }
     for (const row of this.list.querySelectorAll<HTMLElement>(".qs-sftp-row")) {
       const selected = row.dataset.path === state.selection;
       row.setAttribute("aria-selected", String(selected));
       row.classList.toggle("is-selected", selected);
+    }
+    const activeIndex = entries.findIndex(
+      (entry) => entry.path === state.selection,
+    );
+    if (activeIndex >= 0) {
+      this.list.setAttribute(
+        "aria-activedescendant",
+        this.optionId(activeIndex),
+      );
+    } else {
+      this.list.removeAttribute("aria-activedescendant");
     }
 
     if (state.loading) {
@@ -464,6 +513,16 @@ export class SftpPanel {
       return;
     }
 
+    if (!state.path) {
+      this.list.hidden = true;
+      this.state.hidden = false;
+      this.state.className = "qs-sftp-state is-unbound";
+      this.state.replaceChildren(
+        el("div", "qs-sftp-state-title", ["未连接"]),
+      );
+      return;
+    }
+
     if (entries.length === 0) {
       this.list.hidden = true;
       this.state.hidden = false;
@@ -480,7 +539,7 @@ export class SftpPanel {
     this.list.hidden = false;
   }
 
-  private createRow(entry: RemoteEntry): HTMLElement {
+  private createRow(entry: RemoteEntry, index: number): HTMLElement {
     const row = el("div", `qs-sftp-row is-${entry.kind}`, [
       el("span", "qs-sftp-row-icon", [icon(entryIcon(entry))]),
       this.rowName(entry),
@@ -490,15 +549,18 @@ export class SftpPanel {
       el("span", "qs-sftp-mode", [formatPermissions(entry.mode)]),
       el("span", "qs-sftp-time", [formatModified(entry.modified)]),
     ]);
+    row.id = this.optionId(index);
     row.dataset.path = entry.path;
     row.dataset.kind = entry.kind;
     row.setAttribute("role", "option");
     row.setAttribute("aria-selected", "false");
+    row.setAttribute("aria-posinset", String(index + 1));
     if (entry.kind === "symlink") {
       row.title = "符号链接";
     }
     row.addEventListener("click", () => {
       this.store.select(entry.path);
+      this.list.focus();
     });
     row.addEventListener("dblclick", () => this.activate(entry));
     return row;
@@ -513,6 +575,50 @@ export class SftpPanel {
       name,
       el("span", "qs-sftp-link-mark", ["链接"]),
     ]);
+  }
+
+  private handleListKeydown(event: KeyboardEvent): void {
+    const state = this.store.snapshot();
+    const entries = visibleEntries(state.entries, state.filter);
+    if (entries.length === 0) {
+      return;
+    }
+    const index = entries.findIndex((entry) => entry.path === state.selection);
+    let next = index;
+
+    switch (event.key) {
+      case "ArrowDown":
+        next = index < 0 ? 0 : Math.min(entries.length - 1, index + 1);
+        break;
+      case "ArrowUp":
+        next = index < 0 ? entries.length - 1 : Math.max(0, index - 1);
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = entries.length - 1;
+        break;
+      case "Enter":
+        event.preventDefault();
+        if (index >= 0) {
+          this.activate(entries[index]);
+        }
+        return;
+      case " ":
+        event.preventDefault();
+        this.store.select(entries[index < 0 ? 0 : index].path);
+        return;
+      default:
+        return;
+    }
+
+    event.preventDefault();
+    this.store.select(entries[next].path);
+  }
+
+  private optionId(index: number): string {
+    return `${this.idBase}-option-${index}`;
   }
 
   private activate(entry: RemoteEntry): void {

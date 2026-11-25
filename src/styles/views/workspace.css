@@ -160,7 +160,25 @@
   .qs-pane-resizer:hover {
     background: var(--qs-color-accent-soft);
   }
+  .qs-pane-resizer:focus-visible {
+    outline: 2px solid var(--qs-color-accent);
+    outline-offset: -2px;
+  }
   .qs-pane-resizer[hidden] {
+    display: none;
+  }
+  /*
+   * Collapsed state: the file column and divider disappear, the slim rail
+   * remains for restoring it, and the terminal slot fills all remaining width.
+   */
+  .qs-workspace-pane.is-sftp-collapsed .qs-pane-sftp,
+  .qs-workspace-pane.is-sftp-collapsed .qs-pane-resizer {
+    display: none;
+  }
+  .qs-workspace-pane.is-sftp-collapsed .qs-workspace-terminal {
+    flex: 1 1 auto;
+  }
+  .qs-workspace-pane:not(.is-sftp-collapsed) .qs-pane-sftp-expand {
     display: none;
   }
   .qs-pane-sftp-expand {

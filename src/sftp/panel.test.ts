@@ -66,6 +66,26 @@ async function flush(times = 8): Promise<void> {
   }
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function keydown(target: HTMLElement, key: string): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", {
+    key,
+    bubbles: true,
+    cancelable: true,
+  });
+  target.dispatchEvent(event);
+  return event;
+}
+
 afterEach(() => {
   document.body.replaceChildren();
 });
@@ -185,7 +205,7 @@ describe("SftpPanel", () => {
     const panel = new SftpPanel({ api });
     document.body.append(panel.element);
 
-    await panel.open("term-1", "/home/qs");
+    await panel.open("term-1", null);
 
     const state = panel.element.querySelector<HTMLElement>(".qs-sftp-state")!;
     expect(state.hidden).toBe(false);
@@ -288,5 +308,142 @@ describe("SftpPanel", () => {
       entries: [],
       selection: null,
     });
+  });
+
+  it("shows 未连接 before binding and after closing", async () => {
+    const { api } = fakeApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+
+    expect(panel.element.querySelector(".qs-sftp-state")?.textContent).toContain(
+      "未连接",
+    );
+
+    await panel.open("term-1", "/home/qs");
+    panel.close();
+
+    expect(panel.element.querySelector(".qs-sftp-state")?.textContent).toContain(
+      "未连接",
+    );
+  });
+
+  it("clears the filter when navigating to a different directory", async () => {
+    const { api } = fakeApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    const input = panel.element.querySelector<HTMLInputElement>(
+      ".qs-sftp-filter-input",
+    )!;
+    input.value = "readme";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(panel.store.snapshot().filter).toBe("readme");
+
+    await panel.store.navigate("/home/qs/src");
+
+    expect(panel.store.snapshot().filter).toBe("");
+    expect(input.value).toBe("");
+  });
+
+  it("supports keyboard selection and opening through the listbox", async () => {
+    const onOpenFile = vi.fn();
+    const { api } = fakeApi();
+    const panel = new SftpPanel({ api, onOpenFile });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+    const list = panel.element.querySelector<HTMLElement>(".qs-sftp-list")!;
+    list.focus();
+
+    expect(list.tabIndex).toBe(0);
+    keydown(list, "ArrowDown");
+    const docs = panel.element.querySelector<HTMLElement>(
+      '.qs-sftp-row[data-path="/home/qs/docs"]',
+    )!;
+    expect(panel.store.snapshot().selection).toBe("/home/qs/docs");
+    expect(docs.getAttribute("aria-selected")).toBe("true");
+    expect(list.getAttribute("aria-activedescendant")).toBe(docs.id);
+
+    keydown(list, "End");
+    expect(panel.store.snapshot().selection).toBe("/home/qs/README.md");
+    keydown(list, "ArrowUp");
+    expect(panel.store.snapshot().selection).toBe("/home/qs/latest");
+    keydown(list, "Home");
+    expect(panel.store.snapshot().selection).toBe("/home/qs/docs");
+    keydown(list, "ArrowDown");
+    expect(panel.store.snapshot().selection).toBe("/home/qs/src");
+
+    expect(keydown(list, "Enter").defaultPrevented).toBe(true);
+    await flush();
+    expect(panel.store.snapshot().path).toBe("/home/qs/src");
+
+    keydown(list, "ArrowDown");
+    expect(panel.store.snapshot().selection).toBe("/home/qs/src/main.ts");
+    keydown(list, "Enter");
+    expect(onOpenFile).toHaveBeenCalledWith(
+      expect.objectContaining({ path: "/home/qs/src/main.ts" }),
+    );
+
+    await panel.store.navigate("/home/qs");
+    panel.store.select(null);
+    keydown(list, " ");
+    expect(panel.store.snapshot().selection).toBe("/home/qs/docs");
+  });
+
+  it("closes an existing bound session before opening a new terminal", async () => {
+    const { api, sftpClose } = fakeApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+
+    await panel.open("term-2", "/home/qs");
+
+    expect(sftpClose).toHaveBeenCalledWith("term-1");
+    expect(panel.terminalId).toBe("term-2");
+  });
+
+  it("falls back to the remote home when defaultPath cannot be listed", async () => {
+    const { api, sftpList, sftpCanonicalize } = fakeApi();
+    sftpList.mockRejectedValueOnce({ code: "sftp", message: "目录不存在" });
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+
+    await panel.open("term-1", "/missing");
+
+    expect(sftpCanonicalize).toHaveBeenCalledWith("term-1", ".");
+    expect(sftpList).toHaveBeenCalledWith("term-1", "/home/qs");
+    expect(panel.store.snapshot().path).toBe("/home/qs");
+    expect(panel.store.snapshot().error).toBeNull();
+  });
+
+  it("does not override a newer user navigation while rebinding", async () => {
+    const { api, sftpList, sftpCanonicalize } = fakeApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/srv/app");
+    sftpCanonicalize.mockClear();
+
+    const pending = deferred<{ entries: RemoteEntry[]; hiddenNonUtf8: number }>();
+    sftpList.mockImplementationOnce(() => pending.promise);
+    const rebinding = panel.rebind("term-2");
+    await flush();
+
+    await panel.store.navigate("/home/qs");
+    pending.resolve({ entries: homeEntries, hiddenNonUtf8: 2 });
+    await rebinding;
+
+    expect(panel.store.snapshot().path).toBe("/home/qs");
+    expect(sftpCanonicalize).not.toHaveBeenCalled();
+  });
+
+  it("disables the unwired follow toggle with an explanatory tooltip", () => {
+    const { api } = fakeApi();
+    const panel = new SftpPanel({ api });
+    const follow = panel.element.querySelector<HTMLButtonElement>(
+      ".qs-sftp-follow",
+    )!;
+
+    expect(follow.disabled).toBe(true);
+    expect(follow.title).toContain("OSC 7");
   });
 });

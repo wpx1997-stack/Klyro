@@ -93,6 +93,14 @@ export class SftpStore {
     return this.state;
   }
 
+  /**
+   * Monotonic token for the latest load/reset. Callers that await a listing
+   * can compare it to detect a newer navigation having taken over.
+   */
+  get loadToken(): number {
+    return this.generation;
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -185,7 +193,16 @@ export class SftpStore {
     }
 
     const generation = ++this.generation;
-    this.patch({ path, loading: true, error: null });
+    const samePath = this.state.path === path;
+    this.patch({
+      path,
+      loading: true,
+      error: null,
+      // The filter is scoped to the current directory; a real navigation
+      // starts clean, while refresh keeps the user's filter.
+      filter: samePath ? this.state.filter : "",
+      selection: samePath ? this.state.selection : null,
+    });
 
     try {
       const listing = await this.api.sftpList(terminalId, path);

@@ -78,7 +78,12 @@ async function boot(): Promise<void> {
           void controller?.openSession(session);
         }
       },
-      createSftpPanel: () => new SftpPanel({ api }),
+      createSftpPanel: (tabId) =>
+        new SftpPanel({
+          api,
+          onCollapseChange: (collapsed) =>
+            workspaceView.setSftpCollapsed(tabId, collapsed),
+        }),
     });
 
     controller = new TerminalController({

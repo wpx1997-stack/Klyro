@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderShell } from "../app";
 import type { Session } from "../ipc/types";
 import { el } from "../lib/dom";
+import { SftpPanel } from "../sftp/panel";
 import { AppStore } from "../store/app-store";
 import { WorkspaceStore, type WorkspaceTab } from "./store";
 import {
@@ -118,6 +119,7 @@ function mountWithSftp(
 
 afterEach(() => {
   document.body.replaceChildren();
+  localStorage.clear();
 });
 
 describe("workspace view", () => {
@@ -496,5 +498,109 @@ describe("workspace sftp layout", () => {
 
     expect(panels[0].dispose).toHaveBeenCalled();
     expect(view.paneFor("t1")).toBeNull();
+  });
+
+  it("adjusts the divider with arrow keys and exposes its ARIA range", () => {
+    const { view, workspaceStore } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    const resizer = view.element.querySelector<HTMLElement>(".qs-pane-resizer")!;
+    const host = view.element.querySelector<HTMLElement>(".qs-pane-sftp")!;
+
+    expect(resizer.tabIndex).toBe(0);
+    expect(resizer.getAttribute("aria-valuemin")).toBe("18");
+    expect(resizer.getAttribute("aria-valuemax")).toBe("40");
+    expect(resizer.getAttribute("aria-valuenow")).toBe("25");
+
+    resizer.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowRight",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(view.sftpWidthPercent).toBe(27);
+    expect(resizer.getAttribute("aria-valuenow")).toBe("27");
+    expect(host.style.flexBasis).toBe("27%");
+
+    resizer.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowLeft",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(view.sftpWidthPercent).toBe(25);
+  });
+
+  it("restores and clamps the persisted panel width", () => {
+    const first = mountWithSftp();
+    first.workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    expect(first.view.setSftpWidth(33)).toBe(33);
+
+    const second = mountWithSftp();
+    second.workspaceStore.addTab(tab({ id: "t2", sessionId: "s1" }));
+    expect(second.view.sftpWidthPercent).toBe(33);
+    expect(
+      second.view.element.querySelector<HTMLElement>(".qs-pane-sftp")!.style
+        .flexBasis,
+    ).toBe("33%");
+
+    localStorage.setItem("quickshell.sftp.width", "5");
+    const third = mountWithSftp();
+    third.workspaceStore.addTab(tab({ id: "t3", sessionId: "s1" }));
+    expect(third.view.sftpWidthPercent).toBe(18);
+  });
+
+  it("collapses and restores a real panel through the toolbar and rail", () => {
+    const api = {
+      sftpList: vi.fn(async () => ({ entries: [], hiddenNonUtf8: 0 })),
+      sftpCanonicalize: vi.fn(async () => "/home/qs"),
+      sftpClose: vi.fn(async () => undefined),
+    };
+    const panels: SftpPanel[] = [];
+    let mounted: ReturnType<typeof mount>;
+    mounted = mount({
+      createSftpPanel: (tabId) => {
+        const panel = new SftpPanel({
+          api,
+          onCollapseChange: (collapsed) =>
+            mounted.view.setSftpCollapsed(tabId, collapsed),
+        });
+        panels.push(panel);
+        return panel;
+      },
+    });
+    mounted.workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    const pane = mounted.view.element.querySelector<HTMLElement>(
+      ".qs-workspace-pane",
+    )!;
+    const host = pane.querySelector<HTMLElement>(".qs-pane-sftp")!;
+    const rail = pane.querySelector<HTMLElement>(".qs-pane-sftp-expand")!;
+    const slot = mounted.view.paneFor("t1")!;
+    const panel = panels[0];
+
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-collapse")!
+      .click();
+
+    expect(host.hidden).toBe(true);
+    expect(rail.hidden).toBe(false);
+    expect(slot.hidden).toBe(false);
+    expect(pane.classList.contains("is-sftp-collapsed")).toBe(true);
+    expect(panel.collapsed).toBe(true);
+    expect(panel.element.querySelector<HTMLElement>(".qs-sftp-body")?.hidden).toBe(
+      true,
+    );
+
+    rail.querySelector<HTMLButtonElement>("button")!.click();
+
+    expect(host.hidden).toBe(false);
+    expect(rail.hidden).toBe(true);
+    expect(pane.classList.contains("is-sftp-collapsed")).toBe(false);
+    expect(panel.collapsed).toBe(false);
+    expect(panel.element.querySelector<HTMLElement>(".qs-sftp-body")?.hidden).toBe(
+      false,
+    );
   });
 });

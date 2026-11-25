@@ -154,6 +154,10 @@
   .qs-sftp-list[hidden] {
     display: none;
   }
+  .qs-sftp-list:focus-visible {
+    outline: 1px solid var(--qs-color-accent);
+    outline-offset: -1px;
+  }
   .qs-sftp-row {
     display: grid;
     grid-template-columns: 15px minmax(0, 1fr) 52px 34px 74px;
@@ -247,6 +251,10 @@
   }
   .qs-sftp-state.is-error {
     color: var(--qs-color-text-muted);
+  }
+  .qs-sftp-state.is-unbound .qs-sftp-state-title {
+    color: var(--qs-color-text-faint);
+    font-weight: 500;
   }
   .qs-sftp-state-title {
     color: var(--qs-color-text-muted);

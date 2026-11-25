@@ -107,6 +107,9 @@ describe("SftpStore", () => {
         (item) => item.path,
       ),
     ).toEqual(["/home/qs/src"]);
+
+    await store.navigate("/var/log");
+    expect(store.snapshot().filter).toBe("");
   });
 
   it("sorts directories first and uses a stable case-insensitive name order", () => {

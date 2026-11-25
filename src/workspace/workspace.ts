@@ -77,6 +77,38 @@ const AUTH_LABELS: Record<Session["authType"], string> = {
 
 const EMPTY_TITLE = "打开一个会话开始";
 
+const SFTP_WIDTH_STORAGE_KEY = "quickshell.sftp.width";
+const SFTP_MIN_WIDTH = 18;
+const SFTP_MAX_WIDTH = 40;
+const SFTP_WIDTH_STEP = 2;
+
+function clampSftpWidth(percent: number): number {
+  return Math.min(
+    SFTP_MAX_WIDTH,
+    Math.max(SFTP_MIN_WIDTH, Number.isFinite(percent) ? percent : 25),
+  );
+}
+
+function readStoredSftpWidth(): number {
+  try {
+    const raw = localStorage.getItem(SFTP_WIDTH_STORAGE_KEY);
+    if (raw === null) {
+      return 25;
+    }
+    return clampSftpWidth(Number(raw));
+  } catch {
+    return 25;
+  }
+}
+
+function storeSftpWidth(percent: number): void {
+  try {
+    localStorage.setItem(SFTP_WIDTH_STORAGE_KEY, String(percent));
+  } catch {
+    // Storage can be unavailable (private mode); the in-memory width still works.
+  }
+}
+
 export class WorkspaceView {
   readonly element: HTMLElement;
   readonly workspace: HTMLElement;
@@ -98,7 +130,7 @@ export class WorkspaceView {
   private readonly unsubscribeSessions: () => void;
   private tabbarIds = "\u0000uninitialized";
   private homeNode: HTMLElement | null = null;
-  private widthPercent = 25;
+  private widthPercent = readStoredSftpWidth();
 
   constructor(
     private readonly workspaceStore: WorkspaceStore,
@@ -152,18 +184,22 @@ export class WorkspaceView {
 
   /** Clamps and applies a new SFTP column width (18%–40%). */
   setSftpWidth(percent: number): number {
-    const value = Number.isFinite(percent) ? percent : 25;
-    const clamped = Math.min(40, Math.max(18, value));
+    const clamped = clampSftpWidth(percent);
     this.widthPercent = clamped;
+    storeSftpWidth(clamped);
     for (const host of this.sftpHosts.values()) {
       host.style.flexBasis = `${clamped}%`;
+    }
+    for (const resizer of this.resizers.values()) {
+      resizer.setAttribute("aria-valuenow", String(clamped));
+      resizer.setAttribute("aria-valuetext", `${clamped}%`);
     }
     return clamped;
   }
 
   /** Collapses/expands one tab's SFTP column. */
   setSftpCollapsed(tabId: string, collapsed: boolean): void {
-    this.applySftpCollapsed(tabId, collapsed, true);
+    this.applySftpCollapsed(tabId, collapsed);
   }
 
   isSftpCollapsed(tabId: string): boolean {
@@ -467,12 +503,20 @@ export class WorkspaceView {
     host.style.flexBasis = `${this.widthPercent}%`;
 
     const resizer = el("div", "qs-pane-resizer");
+    resizer.tabIndex = 0;
     resizer.setAttribute("role", "separator");
     resizer.setAttribute("aria-orientation", "vertical");
     resizer.setAttribute("aria-label", "调整文件树宽度");
-    resizer.title = "拖动调整文件树宽度";
+    resizer.setAttribute("aria-valuemin", String(SFTP_MIN_WIDTH));
+    resizer.setAttribute("aria-valuemax", String(SFTP_MAX_WIDTH));
+    resizer.setAttribute("aria-valuenow", String(this.widthPercent));
+    resizer.setAttribute("aria-valuetext", `${this.widthPercent}%`);
+    resizer.title = "拖动或使用左右方向键调整文件树宽度";
     resizer.addEventListener("mousedown", (event) => {
       this.startResize(tab.id, event);
+    });
+    resizer.addEventListener("keydown", (event) => {
+      this.handleResizeKeydown(event);
     });
 
     const slot = el("div", "qs-workspace-terminal");
@@ -496,11 +540,7 @@ export class WorkspaceView {
     }
   }
 
-  private applySftpCollapsed(
-    tabId: string,
-    collapsed: boolean,
-    syncPanel: boolean,
-  ): void {
+  private applySftpCollapsed(tabId: string, collapsed: boolean): void {
     const host = this.sftpHosts.get(tabId);
     const resizer = this.resizers.get(tabId);
     const rail = this.expandRails.get(tabId);
@@ -519,9 +559,20 @@ export class WorkspaceView {
     resizer.hidden = collapsed || !hasPanel;
     rail.hidden = !collapsed || !hasPanel;
     pane.classList.toggle("is-sftp-collapsed", collapsed);
-    if (syncPanel) {
-      this.sftpPanels.get(tabId)?.setCollapsed?.(collapsed);
+    // Keep the panel's own toolbar state in sync; its change callback is a
+    // no-op once the panel is already at this collapsed value.
+    this.sftpPanels.get(tabId)?.setCollapsed?.(collapsed);
+  }
+
+  /** Arrow keys move the divider; Shift accelerates the step. */
+  private handleResizeKeydown(event: KeyboardEvent): void {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+      return;
     }
+    event.preventDefault();
+    const step = event.shiftKey ? SFTP_WIDTH_STEP * 2.5 : SFTP_WIDTH_STEP;
+    const direction = event.key === "ArrowRight" ? 1 : -1;
+    this.setSftpWidth(this.widthPercent + step * direction);
   }
 
   /** Drags the divider, clamping the panel to 18%–40% of the pane width. */

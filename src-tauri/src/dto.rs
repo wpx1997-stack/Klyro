@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use quickshell_core::{DirListing, RemoteEntry, TextEncoding, TextFile};
 use quickshell_store::{
     AuthType, Folder, Forward, ForwardInput, ForwardType, ProxyType, Session, SessionInput,
 };
@@ -318,12 +319,123 @@ pub struct ConnectSessionResult {
     pub rows: u32,
 }
 
+/// A remote SFTP directory entry returned to the frontend.
+///
+/// `kind` is `file | dir | symlink | other` and `mode` carries permission bits
+/// only (`0o7777`), so the UI never has to mask out file-type bits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteEntryDto {
+    pub name: String,
+    pub path: String,
+    pub kind: quickshell_core::RemoteEntryKind,
+    pub size: u64,
+    pub modified: Option<u64>,
+    pub mode: Option<u32>,
+}
+
+impl From<RemoteEntry> for RemoteEntryDto {
+    fn from(entry: RemoteEntry) -> Self {
+        RemoteEntryDto {
+            name: entry.name,
+            path: entry.path,
+            kind: entry.kind,
+            size: entry.size,
+            modified: entry.modified,
+            mode: entry.mode,
+        }
+    }
+}
+
+/// One remote directory listing.
+///
+/// `hiddenNonUtf8` counts names the core layer decoded lossily (U+FFFD); they
+/// are not in `entries` and must never be operated on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirListingDto {
+    pub entries: Vec<RemoteEntryDto>,
+    pub hidden_non_utf8: usize,
+}
+
+impl From<DirListing> for DirListingDto {
+    fn from(listing: DirListing) -> Self {
+        DirListingDto {
+            entries: listing
+                .entries
+                .into_iter()
+                .map(RemoteEntryDto::from)
+                .collect(),
+            hidden_non_utf8: listing.hidden_non_utf8,
+        }
+    }
+}
+
+/// Lowercase hex SHA-256 used as the text-editing save baseline.
+pub fn sha256_hex(hash: &[u8; 32]) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::with_capacity(64);
+    for byte in hash {
+        // Writing into a String cannot fail.
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// A decoded remote text file plus the baseline needed to save it safely.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SftpTextFileDto {
+    pub content: String,
+    pub encoding: TextEncoding,
+    pub had_bom: bool,
+    pub size: u64,
+    /// Lowercase hex SHA-256 of the raw file bytes at open time.
+    pub sha256: String,
+    pub mode: Option<u32>,
+}
+
+impl From<TextFile> for SftpTextFileDto {
+    fn from(file: TextFile) -> Self {
+        SftpTextFileDto {
+            content: file.content,
+            encoding: file.encoding,
+            had_bom: file.had_bom,
+            size: file.size,
+            sha256: sha256_hex(&file.sha256),
+            mode: file.mode,
+        }
+    }
+}
+
+/// A text save submitted by the editor.
+///
+/// Carries the file content, so it deliberately does **not** derive `Debug`
+/// and must never be logged.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SftpWriteTextRequest {
+    pub terminal_id: String,
+    pub path: String,
+    pub content: String,
+    pub encoding: TextEncoding,
+    #[serde(default)]
+    pub had_bom: bool,
+    /// Lowercase (or uppercase) hex SHA-256 of the file when it was opened.
+    pub expected_sha256: String,
+    /// Overwrite even when the remote file no longer matches the baseline.
+    #[serde(default)]
+    pub force: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        ConnectSessionRequest, ConnectSessionResult, CredentialState, FolderDto, SessionDto,
-        SessionFormDto,
+        ConnectSessionRequest, ConnectSessionResult, CredentialState, DirListingDto, FolderDto,
+        RemoteEntryDto, SessionDto, SessionFormDto, SftpTextFileDto, SftpWriteTextRequest,
     };
+    use quickshell_core::{DirListing, RemoteEntry, RemoteEntryKind, TextEncoding, TextFile};
     use quickshell_store::{AuthType, Folder, ForwardType};
 
     #[test]
@@ -480,5 +592,119 @@ mod tests {
         let form: SessionFormDto = serde_json::from_str(json).unwrap();
         assert!(!form.clear_password);
         assert!(!form.clear_passphrase);
+    }
+
+    fn remote_entry(kind: RemoteEntryKind) -> RemoteEntry {
+        RemoteEntry {
+            name: "item".into(),
+            path: "/home/qs/item".into(),
+            kind,
+            size: 12,
+            modified: Some(1_700_000_000),
+            mode: Some(0o755),
+        }
+    }
+
+    #[test]
+    fn remote_entry_dto_uses_camel_case_and_lowercase_kind() {
+        let dto: RemoteEntryDto = remote_entry(RemoteEntryKind::Dir).into();
+        let value = serde_json::to_value(&dto).unwrap();
+
+        assert_eq!(value["kind"], "dir");
+        assert_eq!(value["size"], 12);
+        assert_eq!(value["modified"], 1_700_000_000u64);
+        assert_eq!(value["mode"], 0o755);
+        assert!(value.get("hiddenNonUtf8").is_none());
+    }
+
+    #[test]
+    fn remote_entry_dto_serializes_every_kind_as_a_lowercase_string() {
+        for (kind, expected) in [
+            (RemoteEntryKind::File, "file"),
+            (RemoteEntryKind::Dir, "dir"),
+            (RemoteEntryKind::Symlink, "symlink"),
+            (RemoteEntryKind::Other, "other"),
+        ] {
+            let value = serde_json::to_value(RemoteEntryDto::from(remote_entry(kind))).unwrap();
+            assert_eq!(value["kind"], expected, "kind {kind:?} must serialize");
+        }
+    }
+
+    #[test]
+    fn dir_listing_dto_uses_camel_case_and_keeps_hidden_count() {
+        let dto = DirListingDto::from(DirListing {
+            entries: vec![remote_entry(RemoteEntryKind::File)],
+            hidden_non_utf8: 3,
+        });
+        let json = serde_json::to_string(&dto).unwrap();
+        assert!(json.contains("\"hiddenNonUtf8\":3"));
+        assert!(json.contains("\"kind\":\"file\""));
+        assert!(!json.contains("hidden_non_utf8"));
+        assert!(!json.contains("hiddenNonUTF8"));
+    }
+
+    #[test]
+    fn text_file_dto_uses_a_lowercase_hex_sha256() {
+        let dto = SftpTextFileDto::from(TextFile {
+            content: "hello\n".into(),
+            encoding: TextEncoding::Utf8,
+            had_bom: true,
+            size: 6,
+            sha256: [0xAB; 32],
+            mode: Some(0o640),
+        });
+        let value = serde_json::to_value(&dto).unwrap();
+
+        let sha = value["sha256"].as_str().expect("sha256 must be a string");
+        assert_eq!(sha.len(), 64);
+        assert_eq!(sha, "ab".repeat(32));
+        assert!(
+            sha.chars()
+                .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+        );
+        assert_eq!(value["hadBom"], true);
+        assert_eq!(value["encoding"], "utf8");
+        assert_eq!(value["mode"], 0o640);
+    }
+
+    #[test]
+    fn write_text_request_deserializes_camel_case_and_flags() {
+        let json = format!(
+            r#"{{
+                "terminalId": "t-1",
+                "path": "/home/qs/a.txt",
+                "content": "hi",
+                "encoding": "gbk",
+                "hadBom": true,
+                "expectedSha256": "{}",
+                "force": true
+            }}"#,
+            "ab".repeat(32)
+        );
+        let request: SftpWriteTextRequest = serde_json::from_str(&json).unwrap();
+        assert_eq!(request.terminal_id, "t-1");
+        assert_eq!(request.path, "/home/qs/a.txt");
+        assert_eq!(request.content, "hi");
+        assert_eq!(request.encoding, TextEncoding::Gbk);
+        assert!(request.had_bom);
+        assert_eq!(request.expected_sha256, "ab".repeat(32));
+        assert!(request.force);
+    }
+
+    #[test]
+    fn write_text_request_defaults_flags_to_false() {
+        let json = format!(
+            r#"{{
+                "terminalId": "t-1",
+                "path": "/home/qs/a.txt",
+                "content": "",
+                "encoding": "utf8",
+                "expectedSha256": "{}"
+            }}"#,
+            "00".repeat(32)
+        );
+        let request: SftpWriteTextRequest = serde_json::from_str(&json).unwrap();
+        assert!(!request.had_bom);
+        assert!(!request.force);
     }
 }

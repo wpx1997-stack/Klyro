@@ -5,6 +5,7 @@ pub mod dto;
 pub mod error;
 pub mod secrets;
 pub mod services;
+pub mod sftp;
 pub mod state;
 pub mod terminal;
 pub mod vault;
@@ -61,6 +62,17 @@ pub fn run() {
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,
             commands::terminal::disconnect_terminal,
+            commands::sftp::sftp_list,
+            commands::sftp::sftp_stat,
+            commands::sftp::sftp_canonicalize,
+            commands::sftp::sftp_mkdir,
+            commands::sftp::sftp_create_file,
+            commands::sftp::sftp_rename,
+            commands::sftp::sftp_remove,
+            commands::sftp::sftp_chmod,
+            commands::sftp::sftp_read_text,
+            commands::sftp::sftp_write_text,
+            commands::sftp::sftp_close,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

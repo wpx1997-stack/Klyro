@@ -105,7 +105,13 @@ pub async fn connect(
     let (control, command_rx) = TerminalControl::channel();
     let user_closed = control.user_closed();
     terminals
-        .insert(terminal_id.clone(), ManagedTerminal { client, control })
+        .insert(
+            terminal_id.clone(),
+            ManagedTerminal {
+                client: Arc::new(client),
+                control,
+            },
+        )
         .await?;
 
     let (reader, writer) = terminal.split();

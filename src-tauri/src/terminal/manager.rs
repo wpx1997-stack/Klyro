@@ -18,9 +18,9 @@ pub const CONTROL_QUEUE_CAPACITY: usize = 64;
 /// A live terminal whose SSH connection stays registered until the tab closes.
 #[derive(Debug)]
 pub struct ManagedTerminal {
-    /// Kept alive so the PTY channel outlives the reader/writer tasks and can
-    /// be reused for SFTP in M3.
-    pub client: SshClient,
+    /// Kept alive so the PTY channel outlives the reader/writer tasks. Shared
+    /// so SFTP can open sibling channels on the same SSH connection.
+    pub client: Arc<SshClient>,
     pub control: TerminalControl,
 }
 
@@ -78,8 +78,7 @@ impl TerminalControl {
 struct Entry {
     /// Dropping the client ends the PTY channel. `None` only occurs in tests,
     /// where an `SshClient` cannot be constructed without a server.
-    #[allow(dead_code)] // held only to keep the connection alive; never read
-    client: Option<SshClient>,
+    client: Option<Arc<SshClient>>,
     control: TerminalControl,
 }
 
@@ -143,6 +142,19 @@ impl TerminalManager {
         };
         let control = control.ok_or_else(|| CommandError::new("not_found", "终端不存在"))?;
         control.send(command).await
+    }
+
+    /// Clones the SSH connection for `terminal_id`, if the terminal is live.
+    ///
+    /// SFTP uses this to open a subsystem channel on the terminal's existing
+    /// connection instead of authenticating again. Returns `None` once the
+    /// terminal has been removed or was registered without a client in tests.
+    pub async fn client(&self, terminal_id: &str) -> Option<Arc<SshClient>> {
+        let terminals = self.terminals.lock().await;
+        terminals
+            .get(terminal_id)
+            .and_then(|entry| entry.client.as_ref())
+            .cloned()
     }
 
     /// Asks a terminal to close as a user-initiated action.
@@ -232,6 +244,22 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code, "not_found");
+    }
+
+    #[tokio::test]
+    async fn client_is_none_for_unknown_or_detached_terminals() {
+        let manager = TerminalManager::default();
+        assert!(
+            manager.client("missing").await.is_none(),
+            "an unknown terminal has no SSH connection"
+        );
+
+        let (control, _rx) = TerminalControl::channel();
+        manager.insert_detached("t1", control).await;
+        assert!(
+            manager.client("t1").await.is_none(),
+            "a detached test terminal has no SSH connection"
+        );
     }
 
     #[tokio::test]

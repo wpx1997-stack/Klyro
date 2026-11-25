@@ -57,7 +57,7 @@ impl CommandError {
             CoreError::Auth(_) => CommandError::new("auth", "认证失败"),
             CoreError::Key(_) => CommandError::new("key", "私钥错误"),
             CoreError::Ssh(_) => CommandError::new("ssh", "SSH 连接错误"),
-            CoreError::Sftp(_) => CommandError::new("ssh", "SFTP 连接错误"),
+            CoreError::Sftp(_) => CommandError::new("sftp", "SFTP 操作失败"),
             CoreError::SftpPath(_) => CommandError::new("sftp_path", "路径无效"),
             CoreError::SftpCancelled => CommandError::new("sftp_cancelled", "传输已取消"),
             CoreError::SftpBinary => CommandError::new("sftp_binary", "文件不是可编辑的文本"),

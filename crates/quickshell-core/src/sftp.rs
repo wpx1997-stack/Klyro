@@ -2,9 +2,13 @@ use crate::ssh::SshClient;
 use crate::CoreError;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags};
+use serde::Serialize;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a remote directory entry is. Serialized as
+/// `file | dir | symlink | other` for the frontend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum RemoteEntryKind {
     File,
     Dir,
@@ -424,6 +428,26 @@ mod tests {
         let listing = DirListing::default();
         assert!(listing.entries.is_empty());
         assert_eq!(listing.hidden_non_utf8, 0);
+    }
+
+    #[test]
+    fn remote_entry_kind_serializes_lowercase() {
+        assert_eq!(
+            serde_json::to_string(&RemoteEntryKind::File).unwrap(),
+            "\"file\""
+        );
+        assert_eq!(
+            serde_json::to_string(&RemoteEntryKind::Dir).unwrap(),
+            "\"dir\""
+        );
+        assert_eq!(
+            serde_json::to_string(&RemoteEntryKind::Symlink).unwrap(),
+            "\"symlink\""
+        );
+        assert_eq!(
+            serde_json::to_string(&RemoteEntryKind::Other).unwrap(),
+            "\"other\""
+        );
     }
 
     #[test]

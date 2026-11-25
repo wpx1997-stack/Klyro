@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use quickshell_store::Store;
 
+use crate::sftp::SftpManager;
 use crate::terminal::TerminalManager;
 use crate::vault::CredentialStore;
 
@@ -24,16 +25,21 @@ pub struct AppState {
     /// connects.
     pub known_hosts_lock: tokio::sync::Mutex<()>,
     pub terminals: TerminalManager,
+    /// Reusable SFTP browsing session per live terminal.
+    pub sftp: SftpManager,
 }
 
 impl AppState {
     pub fn new(store: Store, vault: Arc<dyn CredentialStore>, paths: AppPaths) -> Self {
+        let terminals = TerminalManager::default();
+        let sftp = SftpManager::new(terminals.clone());
         AppState {
             store: Arc::new(Mutex::new(store)),
             vault,
             paths,
             known_hosts_lock: tokio::sync::Mutex::new(()),
-            terminals: TerminalManager::default(),
+            terminals,
+            sftp,
         }
     }
 }

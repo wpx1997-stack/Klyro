@@ -1,0 +1,281 @@
+/*
+ * QuickShell — SFTP file panel.
+ *
+ * Breadcrumb, current-directory filter and a single-selection remote listing.
+ * Only semantic theme variables are used here (tokens.css owns color literals).
+ */
+
+@layer views {
+  .qs-sftp {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text);
+    border-right: 1px solid var(--qs-color-border);
+    font-size: var(--qs-fs-md);
+  }
+
+  /* ---- Toolbar ---- */
+  .qs-sftp-toolbar {
+    flex: none;
+    min-height: 32px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px var(--qs-space-1);
+    border-bottom: 1px solid var(--qs-color-border);
+    background: var(--qs-color-bg-elevated);
+  }
+  .qs-sftp-toolbar-spacer {
+    flex: 1;
+    min-width: 0;
+  }
+  .qs-sftp-icon-btn {
+    width: 24px;
+    height: 24px;
+  }
+  .qs-sftp-icon-btn .qs-icon {
+    width: 13px;
+    height: 13px;
+  }
+  .qs-sftp-follow {
+    height: 22px;
+    padding: 0 6px;
+    gap: 4px;
+    font-size: var(--qs-fs-xs);
+  }
+  .qs-sftp-follow .qs-icon {
+    width: 12px;
+    height: 12px;
+  }
+  .qs-sftp-follow.is-active {
+    background: var(--qs-color-accent-soft);
+    color: var(--qs-color-accent);
+  }
+
+  /* ---- Body ---- */
+  .qs-sftp-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .qs-sftp-body[hidden] {
+    display: none;
+  }
+
+  /* ---- Breadcrumb ---- */
+  .qs-sftp-breadcrumb {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    padding: 4px var(--qs-space-2);
+    overflow-x: auto;
+    overflow-y: hidden;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--qs-color-border);
+    scrollbar-width: none;
+  }
+  .qs-sftp-breadcrumb::-webkit-scrollbar {
+    display: none;
+  }
+  .qs-sftp-crumb {
+    flex: none;
+    height: 20px;
+    padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--qs-radius-xs);
+    color: var(--qs-color-text-muted);
+    font-size: var(--qs-fs-sm);
+    transition: background var(--qs-t-fast), color var(--qs-t-fast);
+  }
+  .qs-sftp-crumb:hover {
+    background: var(--qs-color-hover);
+    color: var(--qs-color-text);
+  }
+  .qs-sftp-crumb.is-current {
+    color: var(--qs-color-text);
+    font-weight: 600;
+    cursor: default;
+  }
+  .qs-sftp-crumb.is-muted {
+    color: var(--qs-color-text-faint);
+  }
+  .qs-sftp-crumb-root .qs-icon {
+    width: 12px;
+    height: 12px;
+  }
+  .qs-sftp-crumb-sep {
+    flex: none;
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-sm);
+  }
+
+  /* ---- Current-directory filter ---- */
+  .qs-sftp-filter {
+    flex: none;
+    padding: var(--qs-space-1) var(--qs-space-2);
+    border-bottom: 1px solid var(--qs-color-border);
+  }
+  .qs-sftp-filter-input {
+    height: 24px;
+    font-size: var(--qs-fs-sm);
+  }
+
+  /* ---- Non-UTF-8 warning ---- */
+  .qs-sftp-warning {
+    flex: none;
+    padding: 4px var(--qs-space-2);
+    background: var(--qs-color-warning-soft);
+    border-bottom: 1px solid var(--qs-color-warning);
+    color: var(--qs-color-text);
+    font-size: var(--qs-fs-xs);
+    line-height: 1.4;
+  }
+  .qs-sftp-warning[hidden] {
+    display: none;
+  }
+
+  /* ---- Listing ---- */
+  .qs-sftp-list {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 2px 0;
+    scrollbar-color: var(--qs-color-border-strong) transparent;
+    scrollbar-width: thin;
+  }
+  .qs-sftp-list[hidden] {
+    display: none;
+  }
+  .qs-sftp-row {
+    display: grid;
+    grid-template-columns: 15px minmax(0, 1fr) 52px 34px 74px;
+    align-items: center;
+    gap: var(--qs-space-1);
+    padding: 2px var(--qs-space-2);
+    min-height: 23px;
+    cursor: default;
+    user-select: none;
+    color: var(--qs-color-text-muted);
+  }
+  .qs-sftp-row:hover {
+    background: var(--qs-color-hover);
+  }
+  .qs-sftp-row.is-selected {
+    background: var(--qs-color-accent-soft);
+    color: var(--qs-color-text);
+  }
+  .qs-sftp-row.is-selected .qs-sftp-name {
+    color: var(--qs-color-text);
+  }
+  .qs-sftp-row-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--qs-color-text-faint);
+  }
+  .qs-sftp-row.is-dir .qs-sftp-row-icon {
+    color: var(--qs-color-accent);
+  }
+  .qs-sftp-row.is-symlink .qs-sftp-row-icon {
+    color: var(--qs-color-info);
+  }
+  .qs-sftp-row-icon .qs-icon {
+    width: 13px;
+    height: 13px;
+  }
+  .qs-sftp-name-wrap {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-1);
+    overflow: hidden;
+  }
+  .qs-sftp-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--qs-color-text);
+  }
+  .qs-sftp-link-mark {
+    flex: none;
+    padding: 0 3px;
+    border-radius: var(--qs-radius-xs);
+    background: var(--qs-color-surface-3);
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+  }
+  .qs-sftp-size,
+  .qs-sftp-mode,
+  .qs-sftp-time {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--qs-color-text-faint);
+    font-family: var(--qs-font-mono);
+    font-size: var(--qs-fs-xs);
+    text-align: right;
+  }
+  .qs-sftp-row.is-dir .qs-sftp-size {
+    color: var(--qs-color-text-faint);
+  }
+
+  /* ---- Loading / empty / error states ---- */
+  .qs-sftp-state {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--qs-space-2);
+    padding: var(--qs-space-4) var(--qs-space-3);
+    text-align: center;
+    color: var(--qs-color-text-faint);
+  }
+  .qs-sftp-state[hidden] {
+    display: none;
+  }
+  .qs-sftp-state.is-error {
+    color: var(--qs-color-text-muted);
+  }
+  .qs-sftp-state-title {
+    color: var(--qs-color-text-muted);
+    font-weight: 600;
+  }
+  .qs-sftp-state.is-error .qs-sftp-state-title {
+    color: var(--qs-color-danger);
+  }
+  .qs-sftp-state-detail {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-size: var(--qs-fs-xs);
+    line-height: 1.5;
+  }
+  .qs-sftp-loading-label {
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+  }
+  .qs-sftp-skeleton {
+    width: 100%;
+    height: 10px;
+    border-radius: var(--qs-radius-xs);
+    background: var(--qs-color-surface-3);
+    opacity: 0.6;
+  }
+  .qs-sftp-skeleton:nth-child(3) {
+    width: 72%;
+  }
+  .qs-sftp-skeleton:nth-child(4) {
+    width: 86%;
+  }
+}

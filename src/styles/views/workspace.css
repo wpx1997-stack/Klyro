@@ -1,8 +1,8 @@
 /*
  * QuickShell — workspace view.
  *
- * Dynamic tab bar, workspace content area and status bar. The terminal
- * occupies the full workspace content area (M3 adds the 1/4 file tree column).
+ * Dynamic tab bar, workspace content area and status bar. Each pane is a flex
+ * row: the SFTP file column on the left, a drag handle, then the terminal.
  * All colors come from semantic theme variables.
  */
 
@@ -127,11 +127,66 @@
     position: absolute;
     inset: 0;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     min-height: 0;
+    min-width: 0;
+    overflow: hidden;
   }
   .qs-workspace-pane[hidden] {
     display: none;
+  }
+
+  /* ---- SFTP column + resizer + terminal slot ---- */
+  .qs-pane-sftp {
+    flex: 0 0 25%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+  .qs-pane-sftp[hidden] {
+    display: none;
+  }
+  .qs-pane-resizer {
+    flex: none;
+    width: 5px;
+    cursor: col-resize;
+    touch-action: none;
+    background: var(--qs-color-bg-elevated);
+    border-left: 1px solid var(--qs-color-border);
+    border-right: 1px solid var(--qs-color-border);
+    transition: background var(--qs-t-fast);
+  }
+  .qs-pane-resizer:hover {
+    background: var(--qs-color-accent-soft);
+  }
+  .qs-pane-resizer[hidden] {
+    display: none;
+  }
+  .qs-pane-sftp-expand {
+    flex: none;
+    width: 26px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: var(--qs-space-1);
+    background: var(--qs-color-bg-elevated);
+    border-right: 1px solid var(--qs-color-border);
+  }
+  .qs-pane-sftp-expand[hidden] {
+    display: none;
+  }
+  .qs-pane-sftp-expand-btn {
+    width: 22px;
+    height: 22px;
+  }
+  .qs-workspace-terminal {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
   .qs-workspace-empty {
     height: 100%;

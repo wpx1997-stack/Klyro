@@ -70,12 +70,28 @@ export interface WorkspacePaneSource {
   paneFor(tabId: string): HTMLElement | null;
 }
 
+/**
+ * SFTP browsing lifecycle owned by the workspace view. The controller notifies
+ * it when a terminal is first bound, re-bound after reconnect, or torn down.
+ * Shell exit deliberately does not unbind it: the browsing session stays usable.
+ */
+export interface SftpTabLifecycle {
+  bindTabSftp(
+    tabId: string,
+    terminalId: string,
+    initialPath: string | null,
+  ): void;
+  unbindTabSftp(tabId: string, terminalId: string | null): void;
+}
+
 type TimerId = number;
 
 export interface TerminalControllerOptions {
   api: TerminalApi;
   workspaceStore: WorkspaceStore;
   workspaceView: WorkspacePaneSource;
+  /** Optional SFTP panel lifecycle (absent in terminal-only tests). */
+  sftp?: SftpTabLifecycle;
   /** Falls back to the backend defaults when settings are not loaded yet. */
   getSettings?: () => AppSettings | null | undefined;
   /** Looks up the current saved session so reconnect uses fresh settings. */
@@ -187,6 +203,7 @@ export class TerminalController {
   private readonly api: TerminalApi;
   private readonly workspaceStore: WorkspaceStore;
   private readonly workspaceView: WorkspacePaneSource;
+  private readonly sftp: SftpTabLifecycle | undefined;
   private readonly getSettings: () => AppSettings | null | undefined;
   private readonly getSession: (sessionId: string) => Session | undefined;
   private readonly createView: (
@@ -226,6 +243,7 @@ export class TerminalController {
     this.api = options.api;
     this.workspaceStore = options.workspaceStore;
     this.workspaceView = options.workspaceView;
+    this.sftp = options.sftp;
     this.getSettings = options.getSettings ?? (() => DEFAULT_SETTINGS);
     this.getSession = options.getSession ?? (() => undefined);
     this.createView = options.createView;
@@ -389,6 +407,7 @@ export class TerminalController {
       this.workspaceStore.setStatus(tabId, "connected");
       this.workspaceStore.setReconnectAttempt(tabId, 0);
       this.workspaceStore.clearCloseInfo(tabId);
+      this.sftp?.bindTabSftp(tabId, result.terminalId, session.defaultPath);
       this.writeViewText(previous.view, "\r\n[已重新连接]\r\n");
       this.fitAndResize(tabId, bridge);
       // A hidden tab may have been fitted while reconnecting; the new PTY must
@@ -496,6 +515,8 @@ export class TerminalController {
 
     const terminalId =
       this.workspaceStore.tabForId(tabId)?.terminalId ?? tab.terminalId;
+    // Design §3.8: release the browsing session before disconnecting the PTY.
+    this.sftp?.unbindTabSftp(tabId, terminalId);
     await this.safeDisconnect(terminalId);
     try {
       bridge?.view.dispose();
@@ -680,6 +701,7 @@ export class TerminalController {
       const terminalId =
         this.workspaceStore.tabForId(tabId)?.terminalId ?? bridge.terminalId;
       if (terminalId) {
+        this.sftp?.unbindTabSftp(tabId, terminalId);
         void this.safeDisconnect(terminalId);
       }
       bridge.view.dispose();
@@ -915,6 +937,14 @@ export class TerminalController {
     const pane = this.workspaceView.paneFor(tabId);
     if (pane) {
       this.attachTerminal(tabId, pane);
+    }
+
+    if (bridge.terminalId !== null) {
+      this.sftp?.bindTabSftp(
+        tabId,
+        bridge.terminalId,
+        bridge.session.defaultPath,
+      );
     }
 
     if (bridge.closed) {

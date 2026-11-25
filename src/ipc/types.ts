@@ -183,6 +183,132 @@ export interface ConnectSessionResult {
   rows: number;
 }
 
+/** Kind reported for a remote SFTP entry. */
+export type RemoteEntryKind = "file" | "dir" | "symlink" | "other";
+
+/** One remote directory entry (`RemoteEntryDto`, camelCase serde output). */
+export interface RemoteEntry {
+  name: string;
+  path: string;
+  kind: RemoteEntryKind;
+  size: number;
+  modified: number | null;
+  mode: number | null;
+}
+
+/**
+ * One remote directory listing. `hiddenNonUtf8` counts names that were decoded
+ * lossily (U+FFFD); those entries are omitted and must never be operated on.
+ */
+export interface DirListing {
+  entries: RemoteEntry[];
+  hiddenNonUtf8: number;
+}
+
+/** Text encoding chosen for remote edits. */
+export type SftpTextEncoding = "utf8" | "gbk";
+
+/** Decoded remote text file plus the SHA-256 save baseline. */
+export interface SftpTextFile {
+  content: string;
+  encoding: SftpTextEncoding;
+  hadBom: boolean;
+  size: number;
+  /** Lowercase hex SHA-256 of the raw bytes when the file was opened. */
+  sha256: string;
+  mode: number | null;
+}
+
+/** Request passed to `sftp_write_text`; carries file content, never log it. */
+export interface SftpWriteTextRequest {
+  terminalId: string;
+  path: string;
+  content: string;
+  encoding: SftpTextEncoding;
+  hadBom: boolean;
+  expectedSha256: string;
+  force: boolean;
+}
+
+export type TransferDirection = "upload" | "download";
+
+/** Preflight summary; the full plan stays in the backend. */
+export interface TransferPlanSummary {
+  planId: string;
+  direction: TransferDirection;
+  totalFiles: number;
+  totalBytes: number;
+  conflicts: string[];
+  warnings: string[];
+}
+
+/** Events streamed by `sftp_upload` / `sftp_download` through a Channel. */
+export type TransferEvent =
+  | {
+      type: "taskQueued";
+      payload: {
+        taskId: string;
+        direction: TransferDirection;
+        totalFiles: number;
+        totalBytes: number;
+      };
+    }
+  | { type: "taskStarted"; payload: { taskId: string } }
+  | {
+      type: "fileStarted";
+      payload: {
+        taskId: string;
+        fileId: string;
+        name: string;
+        source: string;
+        target: string;
+        size: number;
+      };
+    }
+  | {
+      type: "progress";
+      payload: {
+        taskId: string;
+        fileId: string;
+        transferred: number;
+        total: number;
+        bytesPerSecond: number;
+      };
+    }
+  | { type: "fileDone"; payload: { taskId: string; fileId: string } }
+  | {
+      type: "fileSkipped";
+      payload: {
+        taskId: string;
+        fileId: string;
+        name: string;
+        reason: string;
+      };
+    }
+  | {
+      type: "fileFailed";
+      payload: {
+        taskId: string;
+        fileId: string;
+        name: string;
+        message: string;
+      };
+    }
+  | {
+      type: "taskDone";
+      payload: {
+        taskId: string;
+        files: number;
+        skipped: number;
+        failed: number;
+      };
+    }
+  | { type: "taskCancelled"; payload: { taskId: string } }
+  | {
+      type: "taskFailed";
+      payload: { taskId: string; message: string };
+    };
+
 /** `details` payload attached to an `unknown_host_key` error. */
 export interface UnknownHostKeyDetails {
   host: string;

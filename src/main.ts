@@ -11,6 +11,7 @@ import {
 } from "./lib/theme";
 import { installWindowCloseGuard } from "./lib/window-close";
 import { syncWindowTheme } from "./lib/window-theme";
+import { SftpPanel } from "./sftp/panel";
 import { AppStore } from "./store/app-store";
 import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
 import { TerminalController } from "./terminal/terminal-session";
@@ -77,12 +78,14 @@ async function boot(): Promise<void> {
           void controller?.openSession(session);
         }
       },
+      createSftpPanel: () => new SftpPanel({ api }),
     });
 
     controller = new TerminalController({
       api,
       workspaceStore,
       workspaceView,
+      sftp: workspaceView,
       getSettings: () => store.snapshot().settings,
       getSession: (sessionId) =>
         store.snapshot().sessions.find((session) => session.id === sessionId),

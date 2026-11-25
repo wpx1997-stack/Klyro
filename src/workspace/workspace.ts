@@ -24,6 +24,20 @@ export interface WorkspaceSessionSource {
   subscribe(listener: () => void): () => void;
 }
 
+/**
+ * The slice of `SftpPanel` the workspace layout drives. Keeping it structural
+ * lets tests use a fake panel while `main.ts` wires the real implementation.
+ */
+export interface SftpPanelLike {
+  readonly element: HTMLElement;
+  open(terminalId: string, initialPath?: string | null): void | Promise<void>;
+  rebind(terminalId: string): void | Promise<void>;
+  close(terminalId?: string | null): void;
+  setCollapsed?(collapsed: boolean): void;
+  focusFilter?(): void;
+  dispose?(): void;
+}
+
 export interface WorkspaceViewOptions {
   /**
    * Closes a tab through the terminal controller (confirm/disconnect/dispose).
@@ -37,6 +51,8 @@ export interface WorkspaceViewOptions {
   onReconnectTab?: (tabId: string) => void;
   /** Opens another terminal tab for the same saved connection profile. */
   onDuplicateTab?: (tabId: string) => void;
+  /** Creates the left SFTP file panel for a tab (Task 6). */
+  createSftpPanel?: (tabId: string) => SftpPanelLike | null;
 }
 
 const STATUS_LABELS: Record<TabStatus, string> = {
@@ -69,12 +85,20 @@ export class WorkspaceView {
   private readonly tabbarTabs: HTMLElement;
   private readonly empty: HTMLElement;
   private readonly panes = new Map<string, HTMLElement>();
+  private readonly terminalSlots = new Map<string, HTMLElement>();
+  private readonly sftpHosts = new Map<string, HTMLElement>();
+  private readonly resizers = new Map<string, HTMLElement>();
+  private readonly expandRails = new Map<string, HTMLElement>();
+  private readonly sftpPanels = new Map<string, SftpPanelLike>();
+  private readonly boundSftpTerminals = new Map<string, string>();
+  private readonly collapsedSftp = new Set<string>();
   private readonly bannerKeys = new Map<string, string>();
   private readonly tabNodes = new Map<string, HTMLElement>();
   private readonly unsubscribeWorkspace: () => void;
   private readonly unsubscribeSessions: () => void;
   private tabbarIds = "\u0000uninitialized";
   private homeNode: HTMLElement | null = null;
+  private widthPercent = 25;
 
   constructor(
     private readonly workspaceStore: WorkspaceStore,
@@ -113,9 +137,69 @@ export class WorkspaceView {
     this.workspaceStore.focusTab(tabId);
   }
 
-  /** The mounted pane for a tab, ready for the controller to append xterm. */
+  /**
+   * The mounted terminal slot for a tab. The controller appends xterm here so
+   * the left SFTP column keeps its width and the terminal fills the remainder.
+   */
   paneFor(tabId: string): HTMLElement | null {
-    return this.panes.get(tabId) ?? null;
+    return this.terminalSlots.get(tabId) ?? null;
+  }
+
+  /** Current SFTP column width as a percentage of the pane. */
+  get sftpWidthPercent(): number {
+    return this.widthPercent;
+  }
+
+  /** Clamps and applies a new SFTP column width (18%–40%). */
+  setSftpWidth(percent: number): number {
+    const value = Number.isFinite(percent) ? percent : 25;
+    const clamped = Math.min(40, Math.max(18, value));
+    this.widthPercent = clamped;
+    for (const host of this.sftpHosts.values()) {
+      host.style.flexBasis = `${clamped}%`;
+    }
+    return clamped;
+  }
+
+  /** Collapses/expands one tab's SFTP column. */
+  setSftpCollapsed(tabId: string, collapsed: boolean): void {
+    this.applySftpCollapsed(tabId, collapsed, true);
+  }
+
+  isSftpCollapsed(tabId: string): boolean {
+    return this.collapsedSftp.has(tabId);
+  }
+
+  /**
+   * Terminal lifecycle hook: first bind opens the file panel, a changed
+   * terminal id rebinds it (closing the old browsing session inside the panel).
+   */
+  bindTabSftp(
+    tabId: string,
+    terminalId: string,
+    initialPath: string | null,
+  ): void {
+    const panel = this.sftpPanels.get(tabId);
+    if (!panel) {
+      return;
+    }
+    const previous = this.boundSftpTerminals.get(tabId) ?? null;
+    this.boundSftpTerminals.set(tabId, terminalId);
+    if (previous === null) {
+      void panel.open(terminalId, initialPath);
+      return;
+    }
+    if (previous !== terminalId) {
+      void panel.rebind(terminalId);
+    }
+  }
+
+  /** Terminal lifecycle hook: tab close/dispose releases the SFTP session. */
+  unbindTabSftp(tabId: string, terminalId: string | null): void {
+    const panel = this.sftpPanels.get(tabId);
+    const bound = this.boundSftpTerminals.get(tabId) ?? null;
+    this.boundSftpTerminals.delete(tabId);
+    panel?.close(bound ?? terminalId);
   }
 
   /**
@@ -170,6 +254,12 @@ export class WorkspaceView {
   dispose(): void {
     this.unsubscribeWorkspace();
     this.unsubscribeSessions();
+    for (const panel of this.sftpPanels.values()) {
+      panel.close();
+      panel.dispose?.();
+    }
+    this.sftpPanels.clear();
+    this.boundSftpTerminals.clear();
   }
 
   /** Routes close requests through the controller when one is wired. */
@@ -316,23 +406,30 @@ export class WorkspaceView {
     const open = new Set(tabs.map((tab) => tab.id));
     for (const [id, pane] of this.panes) {
       if (!open.has(id)) {
+        this.sftpPanels.get(id)?.close();
+        this.sftpPanels.get(id)?.dispose?.();
         pane.remove();
         this.panes.delete(id);
+        this.terminalSlots.delete(id);
+        this.sftpHosts.delete(id);
+        this.resizers.delete(id);
+        this.expandRails.delete(id);
+        this.sftpPanels.delete(id);
+        this.boundSftpTerminals.delete(id);
+        this.collapsedSftp.delete(id);
         this.bannerKeys.delete(id);
       }
     }
     for (const tab of tabs) {
       if (!this.panes.has(tab.id)) {
-        const pane = el("div", "qs-workspace-pane");
-        pane.dataset.tabId = tab.id;
-        this.panes.set(tab.id, pane);
+        this.createPane(tab);
       }
     }
 
     for (const tab of tabs) {
-      const pane = this.panes.get(tab.id);
-      if (pane) {
-        this.updateBanner(pane, tab);
+      const slot = this.terminalSlots.get(tab.id);
+      if (slot) {
+        this.updateBanner(slot, tab);
       }
     }
 
@@ -346,6 +443,109 @@ export class WorkspaceView {
       }
       pane.hidden = id !== activeTabId;
     }
+  }
+
+  /** Creates the flex row: [SFTP panel][resizer][terminal slot]. */
+  private createPane(tab: WorkspaceTab): void {
+    const pane = el("div", "qs-workspace-pane");
+    pane.dataset.tabId = tab.id;
+
+    const expand = el("div", "qs-pane-sftp-expand");
+    const expandButton = el("button", "qs-icon-btn qs-pane-sftp-expand-btn", [
+      icon("i-panel-left"),
+    ]);
+    expandButton.type = "button";
+    expandButton.setAttribute("aria-label", "展开文件树");
+    expandButton.title = "展开文件树";
+    expandButton.addEventListener("click", () => {
+      this.setSftpCollapsed(tab.id, false);
+    });
+    expand.append(expandButton);
+    expand.hidden = true;
+
+    const host = el("div", "qs-pane-sftp");
+    host.style.flexBasis = `${this.widthPercent}%`;
+
+    const resizer = el("div", "qs-pane-resizer");
+    resizer.setAttribute("role", "separator");
+    resizer.setAttribute("aria-orientation", "vertical");
+    resizer.setAttribute("aria-label", "调整文件树宽度");
+    resizer.title = "拖动调整文件树宽度";
+    resizer.addEventListener("mousedown", (event) => {
+      this.startResize(tab.id, event);
+    });
+
+    const slot = el("div", "qs-workspace-terminal");
+    slot.dataset.tabId = tab.id;
+
+    pane.append(expand, host, resizer, slot);
+    this.panes.set(tab.id, pane);
+    this.terminalSlots.set(tab.id, slot);
+    this.sftpHosts.set(tab.id, host);
+    this.resizers.set(tab.id, resizer);
+    this.expandRails.set(tab.id, expand);
+
+    const panel = this.options.createSftpPanel?.(tab.id) ?? null;
+    if (panel) {
+      this.sftpPanels.set(tab.id, panel);
+      host.append(panel.element);
+    } else {
+      // Without a panel (isolated views/tests) the terminal keeps full width.
+      host.hidden = true;
+      resizer.hidden = true;
+    }
+  }
+
+  private applySftpCollapsed(
+    tabId: string,
+    collapsed: boolean,
+    syncPanel: boolean,
+  ): void {
+    const host = this.sftpHosts.get(tabId);
+    const resizer = this.resizers.get(tabId);
+    const rail = this.expandRails.get(tabId);
+    const pane = this.panes.get(tabId);
+    if (!host || !resizer || !rail || !pane) {
+      return;
+    }
+
+    if (collapsed) {
+      this.collapsedSftp.add(tabId);
+    } else {
+      this.collapsedSftp.delete(tabId);
+    }
+    const hasPanel = this.sftpPanels.has(tabId);
+    host.hidden = collapsed || !hasPanel;
+    resizer.hidden = collapsed || !hasPanel;
+    rail.hidden = !collapsed || !hasPanel;
+    pane.classList.toggle("is-sftp-collapsed", collapsed);
+    if (syncPanel) {
+      this.sftpPanels.get(tabId)?.setCollapsed?.(collapsed);
+    }
+  }
+
+  /** Drags the divider, clamping the panel to 18%–40% of the pane width. */
+  private startResize(tabId: string, event: MouseEvent): void {
+    const pane = this.panes.get(tabId);
+    if (!pane || event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    const rect = pane.getBoundingClientRect();
+    if (rect.width <= 0) {
+      return;
+    }
+
+    const move = (moveEvent: MouseEvent): void => {
+      const percent = ((moveEvent.clientX - rect.left) / rect.width) * 100;
+      this.setSftpWidth(percent);
+    };
+    const stop = (): void => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", stop);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", stop);
   }
 
   /** Adds/removes the per-pane close banner without touching xterm's host. */

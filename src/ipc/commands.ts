@@ -11,9 +11,13 @@ import type {
   AppSettings,
   ConnectSessionRequest,
   ConnectSessionResult,
+  DirListing,
   Folder,
+  RemoteEntry,
   Session,
   SessionForm,
+  SftpTextFile,
+  SftpWriteTextRequest,
   TerminalEvent,
   TestConnectionRequest,
   TestConnectionResult,
@@ -25,6 +29,31 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   } catch (error) {
     throw toIpcError(error);
   }
+}
+
+/** SFTP browsing/editing commands backed by the SSH connection per terminal. */
+export interface SftpApi {
+  sftpList(terminalId: string, path: string): Promise<DirListing>;
+  sftpStat(terminalId: string, path: string): Promise<RemoteEntry>;
+  sftpCanonicalize(terminalId: string, path: string): Promise<string>;
+  sftpMkdir(terminalId: string, path: string): Promise<void>;
+  sftpCreateFile(terminalId: string, path: string): Promise<void>;
+  sftpRename(terminalId: string, from: string, to: string): Promise<void>;
+  sftpRemove(
+    terminalId: string,
+    path: string,
+    recursive: boolean,
+  ): Promise<void>;
+  sftpChmod(
+    terminalId: string,
+    path: string,
+    mode: number,
+    recursive: boolean,
+  ): Promise<void>;
+  sftpReadText(terminalId: string, path: string): Promise<SftpTextFile>;
+  sftpWriteText(request: SftpWriteTextRequest): Promise<void>;
+  /** Releases the browsing session; idempotent for unknown terminal ids. */
+  sftpClose(terminalId: string): Promise<void>;
 }
 
 export interface AppApi {
@@ -57,7 +86,7 @@ export interface AppApi {
   disconnectTerminal(terminalId: string): Promise<void>;
 }
 
-export const api: AppApi = {
+export const api: AppApi & SftpApi = {
   listFolders: () => call<Folder[]>("list_folders"),
   listSessions: () => call<Session[]>("list_sessions"),
   getSettings: () => call<AppSettings>("get_settings"),
@@ -91,4 +120,26 @@ export const api: AppApi = {
     call<void>("terminal_resize", { terminalId, cols, rows }),
   disconnectTerminal: (terminalId) =>
     call<void>("disconnect_terminal", { terminalId }),
+  sftpList: (terminalId, path) =>
+    call<DirListing>("sftp_list", { terminalId, path }),
+  sftpStat: (terminalId, path) =>
+    call<RemoteEntry>("sftp_stat", { terminalId, path }),
+  sftpCanonicalize: (terminalId, path) =>
+    call<string>("sftp_canonicalize", { terminalId, path }),
+  sftpMkdir: (terminalId, path) =>
+    call<void>("sftp_mkdir", { terminalId, path }),
+  sftpCreateFile: (terminalId, path) =>
+    call<void>("sftp_create_file", { terminalId, path }),
+  sftpRename: (terminalId, from, to) =>
+    call<void>("sftp_rename", { terminalId, from, to }),
+  sftpRemove: (terminalId, path, recursive) =>
+    call<void>("sftp_remove", { terminalId, path, recursive }),
+  sftpChmod: (terminalId, path, mode, recursive) =>
+    call<void>("sftp_chmod", { terminalId, path, mode, recursive }),
+  sftpReadText: (terminalId, path) =>
+    call<SftpTextFile>("sftp_read_text", { terminalId, path }),
+  sftpWriteText: (request) =>
+    call<void>("sftp_write_text", { request }),
+  sftpClose: (terminalId) =>
+    call<void>("sftp_close", { terminalId }),
 };

@@ -1,0 +1,220 @@
+import { describe, expect, it, vi } from "vitest";
+import type { RemoteEntry } from "../ipc/types";
+import {
+  SftpStore,
+  filterEntries,
+  sortEntries,
+  visibleEntries,
+} from "./store";
+
+function entry(overrides: Partial<RemoteEntry> & { path: string }): RemoteEntry {
+  return {
+    name: overrides.name ?? overrides.path.split("/").pop() ?? overrides.path,
+    path: overrides.path,
+    kind: overrides.kind ?? "file",
+    size: overrides.size ?? 0,
+    modified: overrides.modified ?? null,
+    mode: overrides.mode ?? null,
+  };
+}
+
+function fakeApi(overrides: Record<string, unknown> = {}) {
+  return {
+    sftpList: vi.fn(async () => ({
+      entries: [
+        entry({ path: "/home/qs/report.txt", size: 12 }),
+        entry({ path: "/home/qs/src", kind: "dir" }),
+      ],
+      hiddenNonUtf8: 2,
+    })),
+    ...overrides,
+  };
+}
+
+describe("SftpStore", () => {
+  it("loads a listing into path/entries/hiddenNonUtf8 and clears loading", async () => {
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+
+    const loading = store.load("/home/qs");
+    expect(store.snapshot()).toMatchObject({
+      terminalId: "term-1",
+      path: "/home/qs",
+      loading: true,
+      error: null,
+    });
+
+    await expect(loading).resolves.toBe(true);
+    expect(api.sftpList).toHaveBeenCalledWith("term-1", "/home/qs");
+    expect(store.snapshot()).toMatchObject({
+      path: "/home/qs",
+      hiddenNonUtf8: 2,
+      loading: false,
+      error: null,
+    });
+    expect(store.snapshot().entries.map((item) => item.path)).toEqual([
+      "/home/qs/report.txt",
+      "/home/qs/src",
+    ]);
+  });
+
+  it("stores a readable error and leaves loading", async () => {
+    const api = fakeApi({
+      sftpList: vi.fn(async () => {
+        throw { code: "sftp", message: "无法列出目录" };
+      }),
+    });
+    const store = new SftpStore(api);
+    store.reset("term-1");
+
+    await expect(store.load("/root")).resolves.toBe(false);
+
+    expect(store.snapshot()).toMatchObject({
+      path: "/root",
+      entries: [],
+      loading: false,
+      error: "无法列出目录",
+    });
+  });
+
+  it("navigates and refreshes through the same list API", async () => {
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+
+    await store.navigate("/var/log");
+    expect(store.snapshot().path).toBe("/var/log");
+
+    api.sftpList.mockClear();
+    await store.refresh();
+    expect(api.sftpList).toHaveBeenCalledWith("term-1", "/var/log");
+  });
+
+  it("filters the already loaded entries without calling the API", async () => {
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+    api.sftpList.mockClear();
+
+    store.setFilter("SRC");
+
+    expect(store.snapshot().filter).toBe("SRC");
+    expect(api.sftpList).not.toHaveBeenCalled();
+    expect(
+      filterEntries(store.snapshot().entries, store.snapshot().filter).map(
+        (item) => item.path,
+      ),
+    ).toEqual(["/home/qs/src"]);
+  });
+
+  it("sorts directories first and uses a stable case-insensitive name order", () => {
+    const entries = [
+      entry({ path: "/x/zeta.txt" }),
+      entry({ path: "/x/alpha.txt" }),
+      entry({ path: "/x/Beta", kind: "dir" }),
+      entry({ path: "/x/alpha-dir", kind: "dir" }),
+    ];
+
+    expect(sortEntries(entries).map((item) => item.name)).toEqual([
+      "alpha-dir",
+      "Beta",
+      "alpha.txt",
+      "zeta.txt",
+    ]);
+    expect(visibleEntries(entries, "alpha").map((item) => item.name)).toEqual([
+      "alpha-dir",
+      "alpha.txt",
+    ]);
+  });
+
+  it("tracks the follow flag, selection, and reset state", async () => {
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+
+    expect(store.snapshot().follow).toBe(true);
+    store.setFollow(false);
+    expect(store.snapshot().follow).toBe(false);
+
+    await store.load("/home/qs");
+    store.select("/home/qs/src");
+    expect(store.snapshot().selection).toBe("/home/qs/src");
+
+    store.setFilter("q");
+    store.reset("term-2");
+    expect(store.snapshot()).toMatchObject({
+      terminalId: "term-2",
+      path: null,
+      entries: [],
+      hiddenNonUtf8: 0,
+      loading: false,
+      error: null,
+      selection: null,
+      filter: "",
+      follow: true,
+    });
+    expect(store.snapshot().follow).toBe(true);
+  });
+
+  it("keeps a selection only while it still exists after a refresh", async () => {
+    const api = fakeApi();
+    const store = new SftpStore(api);
+    store.reset("term-1");
+    await store.load("/home/qs");
+    store.select("/home/qs/src");
+
+    api.sftpList.mockResolvedValueOnce({
+      entries: [entry({ path: "/home/qs/src", kind: "dir" })],
+      hiddenNonUtf8: 0,
+    });
+    await store.refresh();
+    expect(store.snapshot().selection).toBe("/home/qs/src");
+
+    api.sftpList.mockResolvedValueOnce({
+      entries: [entry({ path: "/home/qs/only.txt" })],
+      hiddenNonUtf8: 0,
+    });
+    await store.refresh();
+    expect(store.snapshot().selection).toBeNull();
+  });
+
+  it("ignores a stale listing response after a newer load", async () => {
+    let resolveFirst!: (value: {
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }) => void;
+    const first = new Promise<{
+      entries: RemoteEntry[];
+      hiddenNonUtf8: number;
+    }>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const api = fakeApi();
+    api.sftpList
+      .mockImplementationOnce(() => first)
+      .mockResolvedValueOnce({
+        entries: [entry({ path: "/new/file.txt" })],
+        hiddenNonUtf8: 0,
+      });
+    const store = new SftpStore(api);
+    store.reset("term-1");
+
+    const slow = store.load("/slow");
+    await store.load("/new");
+    resolveFirst({
+      entries: [entry({ path: "/slow/stale.txt" })],
+      hiddenNonUtf8: 9,
+    });
+
+    await expect(slow).resolves.toBe(false);
+    expect(store.snapshot()).toMatchObject({
+      path: "/new",
+      hiddenNonUtf8: 0,
+    });
+    expect(store.snapshot().entries.map((item) => item.path)).toEqual([
+      "/new/file.txt",
+    ]);
+  });
+});

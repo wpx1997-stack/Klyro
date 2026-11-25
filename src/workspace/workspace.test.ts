@@ -6,6 +6,7 @@ import { AppStore } from "../store/app-store";
 import { WorkspaceStore, type WorkspaceTab } from "./store";
 import {
   createWorkspaceView,
+  type SftpPanelLike,
   type WorkspaceSessionSource,
   type WorkspaceViewOptions,
 } from "./workspace";
@@ -78,6 +79,41 @@ function mount(
   const view = createWorkspaceView(workspaceStore, source(sessions), options);
   renderShell(root, home, view, appStore, workspaceStore);
   return { root, home, view, workspaceStore };
+}
+
+interface FakeSftpPanel {
+  element: HTMLElement;
+  open: ReturnType<typeof vi.fn>;
+  rebind: ReturnType<typeof vi.fn>;
+  close: ReturnType<typeof vi.fn>;
+  setCollapsed: ReturnType<typeof vi.fn>;
+  dispose: ReturnType<typeof vi.fn>;
+}
+
+function mountWithSftp(
+  options: WorkspaceViewOptions = {},
+  sessions: Session[] = [session({ id: "s1" })],
+) {
+  const panels: FakeSftpPanel[] = [];
+  const mounted = mount(
+    {
+      ...options,
+      createSftpPanel: () => {
+        const panel: FakeSftpPanel = {
+          element: el("div", "fake-sftp-panel"),
+          open: vi.fn(),
+          rebind: vi.fn(),
+          close: vi.fn(),
+          setCollapsed: vi.fn(),
+          dispose: vi.fn(),
+        };
+        panels.push(panel);
+        return panel as unknown as SftpPanelLike;
+      },
+    },
+    sessions,
+  );
+  return { ...mounted, panels };
 }
 
 afterEach(() => {
@@ -366,5 +402,99 @@ describe("workspace view", () => {
     expect(pane).not.toBeNull();
     expect(pane?.dataset.tabId).toBe("t1");
     expect(view.paneFor("missing")).toBeNull();
+  });
+});
+
+describe("workspace sftp layout", () => {
+  it("places a 25% file panel left of the terminal slot inside each pane", () => {
+    const { view, workspaceStore, panels } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    const pane = view.element.querySelector<HTMLElement>(".qs-workspace-pane")!;
+    const host = pane.querySelector<HTMLElement>(".qs-pane-sftp")!;
+    const slot = view.paneFor("t1")!;
+
+    expect(host.hidden).toBe(false);
+    expect(host.style.flexBasis).toBe("25%");
+    expect(host.contains(panels[0].element)).toBe(true);
+    expect(pane.querySelector(".qs-pane-resizer")).not.toBeNull();
+    expect(slot).not.toBe(pane);
+    expect(slot.classList.contains("qs-workspace-terminal")).toBe(true);
+    expect(slot.dataset.tabId).toBe("t1");
+    expect(pane.contains(slot)).toBe(true);
+  });
+
+  it("clamps resizer widths to 18%-40% and applies them to the panel", () => {
+    const { view, workspaceStore } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    const host = view.element.querySelector<HTMLElement>(".qs-pane-sftp")!;
+
+    expect(view.sftpWidthPercent).toBe(25);
+    expect(view.setSftpWidth(5)).toBe(18);
+    expect(host.style.flexBasis).toBe("18%");
+    expect(view.setSftpWidth(90)).toBe(40);
+    expect(host.style.flexBasis).toBe("40%");
+    expect(view.setSftpWidth(31.4)).toBe(31.4);
+    expect(host.style.flexBasis).toBe("31.4%");
+  });
+
+  it("collapses the file panel and restores it from the slim rail", () => {
+    const { view, workspaceStore, panels } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    const pane = view.element.querySelector<HTMLElement>(".qs-workspace-pane")!;
+    const host = pane.querySelector<HTMLElement>(".qs-pane-sftp")!;
+    const rail = pane.querySelector<HTMLElement>(".qs-pane-sftp-expand")!;
+
+    view.setSftpCollapsed("t1", true);
+    expect(host.hidden).toBe(true);
+    expect(rail.hidden).toBe(false);
+    expect(panels[0].setCollapsed).toHaveBeenLastCalledWith(true);
+    expect(view.isSftpCollapsed("t1")).toBe(true);
+
+    rail.querySelector<HTMLButtonElement>("button")!.click();
+    expect(host.hidden).toBe(false);
+    expect(rail.hidden).toBe(true);
+    expect(panels[0].setCollapsed).toHaveBeenLastCalledWith(false);
+  });
+
+  it("binds, rebinds and closes the panel through the terminal lifecycle hooks", () => {
+    const { view, workspaceStore, panels } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    view.bindTabSftp("t1", "term-1", "/srv/app");
+    expect(panels[0].open).toHaveBeenCalledWith("term-1", "/srv/app");
+
+    view.bindTabSftp("t1", "term-2", "/srv/app");
+    expect(panels[0].rebind).toHaveBeenCalledWith("term-2");
+
+    view.unbindTabSftp("t1", "term-2");
+    expect(panels[0].close).toHaveBeenCalledWith("term-2");
+  });
+
+  it("keeps the same terminal slot and file panel when switching tabs", () => {
+    const { view, workspaceStore, panels } = mountWithSftp(
+      {},
+      [session({ id: "s1" }), session({ id: "s2" })],
+    );
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+    const slot = view.paneFor("t1");
+    workspaceStore.addTab(tab({ id: "t2", sessionId: "s2" }));
+
+    workspaceStore.focusTab("t1");
+
+    expect(view.paneFor("t1")).toBe(slot);
+    expect(slot?.isConnected).toBe(true);
+    expect(panels).toHaveLength(2);
+    expect(panels[0].element.isConnected).toBe(true);
+  });
+
+  it("tears down the file panel when its tab closes", () => {
+    const { view, workspaceStore, panels } = mountWithSftp();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    workspaceStore.removeTab("t1");
+
+    expect(panels[0].dispose).toHaveBeenCalled();
+    expect(view.paneFor("t1")).toBeNull();
   });
 });

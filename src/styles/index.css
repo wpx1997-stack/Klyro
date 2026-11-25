@@ -30,3 +30,4 @@
 @import "./views/quick-connect.css" layer(views);
 @import "./views/settings.css" layer(views);
 @import "./views/workspace.css" layer(views);
+@import "./views/sftp.css" layer(views);

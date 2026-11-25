@@ -902,3 +902,51 @@ describe("TerminalController.reconnect", () => {
     expect(workspaceStore.tabForId(tabId)).toBeUndefined();
   });
 });
+
+describe("TerminalController sftp lifecycle", () => {
+  it("binds on first connect, rebinds on reconnect, and unbinds on tab close", async () => {
+    const bindTabSftp = vi.fn();
+    const unbindTabSftp = vi.fn();
+    const { controller, workspaceStore, api } = setup({
+      sftp: { bindTabSftp, unbindTabSftp },
+    });
+    const opening = controller.openSession(
+      session({ defaultPath: "/srv/app" }),
+    );
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    expect(bindTabSftp).toHaveBeenCalledWith(tabId, "term-1", "/srv/app");
+
+    const reconnecting = controller.reconnect(tabId);
+    await flush();
+    api.calls[1].resolve(result("term-2"));
+    await reconnecting;
+
+    expect(bindTabSftp).toHaveBeenLastCalledWith(tabId, "term-2", "/srv/app");
+
+    await controller.closeTab(tabId);
+    expect(unbindTabSftp).toHaveBeenCalledWith(tabId, "term-2");
+  });
+
+  it("keeps the browsing session after a remote shell exit", async () => {
+    const bindTabSftp = vi.fn();
+    const unbindTabSftp = vi.fn();
+    const { controller, workspaceStore, api } = setup({
+      sftp: { bindTabSftp, unbindTabSftp },
+    });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+
+    api.calls[0].onEvent({
+      type: "closed",
+      payload: { cause: "remote_exit", exitStatus: 0 },
+    });
+
+    expect(bindTabSftp).toHaveBeenCalledTimes(1);
+    expect(unbindTabSftp).not.toHaveBeenCalled();
+    expect(workspaceStore.tabForSession("s1")?.status).toBe("exited");
+  });
+});

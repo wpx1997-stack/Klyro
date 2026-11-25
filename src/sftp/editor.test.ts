@@ -182,6 +182,62 @@ describe("openEditor", () => {
     expect(editorDialog().querySelector(".qs-editor-foot button")).toBeNull();
   });
 
+  it("treats a CRLF file as clean and preserves CRLF when saving", async () => {
+    const fake = fakeApi(
+      textFile({
+        content: "line1\r\nline2\r\n",
+        size: 14,
+        sha256: "crlf-hash",
+      }),
+    );
+    const { editor } = await openFor(fake);
+
+    expect(editorTextarea().value).toBe("line1\nline2\n");
+    expect(editor!.state.dirty).toBe(false);
+    expect(
+      editorDialog().querySelector<HTMLElement>(".qs-editor-dirty")!.hidden,
+    ).toBe(true);
+
+    editorDialog()
+      .querySelector<HTMLButtonElement>(".qs-dialog-close")!
+      .click();
+    expect(dialogCount()).toBe(0);
+    expect(fake.writeText).not.toHaveBeenCalled();
+
+    const reopened = await openFor(fake);
+    typeInto("line1\nchanged\n");
+    pressSave();
+    await flush();
+    confirmTop();
+    await flush();
+
+    expect(fake.writeText.mock.calls[0][0]).toMatchObject({
+      content: "line1\r\nchanged\r\n",
+      expectedSha256: "crlf-hash",
+    });
+    expect(reopened.editor!.state.dirty).toBe(false);
+  });
+
+  it("preserves classic CR line endings", async () => {
+    const fake = fakeApi(
+      textFile({ content: "a\rb\r", size: 4, sha256: "cr-hash" }),
+    );
+    const { editor } = await openFor(fake);
+
+    expect(editorTextarea().value).toBe("a\nb\n");
+    expect(editor!.state.dirty).toBe(false);
+
+    typeInto("a\nc\n");
+    pressSave();
+    await flush();
+    confirmTop();
+    await flush();
+
+    expect(fake.writeText.mock.calls[0][0]).toMatchObject({
+      content: "a\rc\r",
+    });
+  });
+
   it("closes a clean editor immediately without a prompt", async () => {
     const fake = fakeApi();
     await openFor(fake);
@@ -447,6 +503,54 @@ describe("openEditor", () => {
     expect(editor!.state.sha256).toBe("remote-hash");
     expect(editor!.state.dirty).toBe(false);
     expect(dialogCount()).toBe(1);
+  });
+
+  it("locks the editor while a conflict reload is in flight", async () => {
+    const fake = fakeApi();
+    const { editor } = await openFor(fake);
+    typeInto("mine\n");
+    fake.writeText.mockRejectedValueOnce({
+      code: "sftp_conflict",
+      message: "文件已变化",
+    });
+
+    pressSave();
+    await flush();
+    confirmTop();
+    await flush();
+    expect(document.querySelector(".qs-editor-conflict")).not.toBeNull();
+
+    const remote = textFile({ content: "remote\n", sha256: "remote-hash" });
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    fake.readText.mockImplementationOnce(async () => {
+      await readGate;
+      return { ...remote };
+    });
+
+    clickChoice("reload");
+    await flush();
+
+    expect(editorTextarea().readOnly).toBe(true);
+    expect(encodingSelect().disabled).toBe(true);
+    pressSave();
+    await flush();
+    expect(dialogCount()).toBe(1);
+    editorDialog()
+      .querySelector<HTMLButtonElement>(".qs-dialog-close")!
+      .click();
+    expect(dialogCount()).toBe(1);
+
+    releaseRead();
+    await flush();
+
+    expect(editorTextarea().value).toBe("remote\n");
+    expect(editorTextarea().readOnly).toBe(false);
+    expect(encodingSelect().disabled).toBe(false);
+    expect(editor!.state.sha256).toBe("remote-hash");
+    expect(editor!.state.dirty).toBe(false);
   });
 
   it("overwrites with force only after a second confirmation", async () => {

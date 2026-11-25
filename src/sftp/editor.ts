@@ -62,11 +62,36 @@ export interface EditorHandle {
 type SaveOutcome = "saved" | "conflict" | "failed";
 type CloseChoice = "save" | "discard" | "cancel";
 type ConflictChoice = "reload" | "overwrite" | "cancel";
+type LineEnding = "\r\n" | "\r" | "\n";
 
 const ENCODING_LABELS: Record<SftpTextEncoding, string> = {
   utf8: "UTF-8",
   gbk: "GBK",
 };
+
+/**
+ * Picks the dominant line ending of a remote file. A native textarea always
+ * exposes `\n`, so the editor keeps this style and restores it on save.
+ */
+export function detectLineEnding(content: string): LineEnding {
+  if (content.includes("\r\n")) {
+    return "\r\n";
+  }
+  if (content.includes("\r")) {
+    return "\r";
+  }
+  return "\n";
+}
+
+/** Converts raw file text to the LF-only form a textarea can hold. */
+export function normalizeLineEndings(content: string): string {
+  return content.replace(/\r\n|\r/g, "\n");
+}
+
+/** Restores the file's original line ending before writing. */
+export function restoreLineEndings(content: string, eol: LineEnding): string {
+  return eol === "\n" ? content : content.replace(/\n/g, eol);
+}
 
 function resolveTerminalId(
   source: string | (() => string | null),
@@ -131,18 +156,21 @@ function createEditor(
 ): EditorHandle {
   const state: EditorState = {
     path: options.path,
-    content: file.content,
-    savedContent: file.content,
+    content: normalizeLineEndings(file.content),
+    savedContent: normalizeLineEndings(file.content),
     encoding: file.encoding,
     hadBom: file.hadBom,
     sha256: file.sha256,
     dirty: false,
   };
+  let lineEnding = detectLineEnding(file.content);
 
   let allowClose = false;
   let saving = false;
+  let reloading = false;
   let closePromptOpen = false;
   let encodingBusy = false;
+  let reloadGeneration = 0;
 
   const pathLabel = el("div", "qs-editor-path", [options.path]);
   pathLabel.title = options.path;
@@ -182,7 +210,7 @@ function createEditor(
   errorBox.hidden = true;
 
   const textarea = el("textarea", "qs-textarea qs-editor-text");
-  textarea.value = file.content;
+  textarea.value = state.content;
   textarea.spellcheck = false;
   textarea.setAttribute("wrap", "off");
   textarea.setAttribute("aria-label", "文件内容");
@@ -229,12 +257,14 @@ function createEditor(
     fresh: SftpTextFile,
     encoding: SftpTextEncoding,
   ): void {
-    state.content = fresh.content;
-    state.savedContent = fresh.content;
+    const normalized = normalizeLineEndings(fresh.content);
+    state.content = normalized;
+    state.savedContent = normalized;
     state.encoding = encoding;
     state.hadBom = fresh.hadBom;
     state.sha256 = fresh.sha256;
-    textarea.value = fresh.content;
+    lineEnding = detectLineEnding(fresh.content);
+    textarea.value = normalized;
     encodingSelect.value = encoding;
     clearInlineError();
     syncDirty();
@@ -248,21 +278,33 @@ function createEditor(
       showInlineError("SFTP 连接不可用，无法读取文件");
       return false;
     }
+    const generation = ++reloadGeneration;
     try {
       const fresh = await options.api.sftpReadText(terminalId, state.path);
+      if (generation !== reloadGeneration) {
+        return false;
+      }
       applyFile(fresh, encoding === "fresh" ? fresh.encoding : encoding);
       return true;
     } catch (error) {
-      showInlineError(`读取失败：${describeReadError(toIpcError(error))}`);
+      if (generation === reloadGeneration) {
+        showInlineError(`读取失败：${describeReadError(toIpcError(error))}`);
+      }
       return false;
     }
   }
 
-  function setBusy(busy: boolean): void {
-    saving = busy;
+  function updateBusyUi(): void {
+    const busy = saving || reloading || encodingBusy;
     textarea.readOnly = busy;
     encodingSelect.disabled = busy;
-    dialog.dialog.classList.toggle("is-saving", busy);
+    dialog.dialog.classList.toggle("is-saving", saving);
+    dialog.dialog.classList.toggle("is-reloading", reloading);
+  }
+
+  function setBusy(busy: boolean): void {
+    saving = busy;
+    updateBusyUi();
   }
 
   /**
@@ -277,11 +319,12 @@ function createEditor(
     }
 
     const snapshot = textarea.value;
+    const content = restoreLineEndings(snapshot, lineEnding);
     const encoding = state.encoding;
     const request: SftpWriteTextRequest = {
       terminalId,
       path: state.path,
-      content: snapshot,
+      content,
       encoding,
       hadBom: state.hadBom,
       expectedSha256: state.sha256,
@@ -310,18 +353,31 @@ function createEditor(
         const readId = resolveCurrentTerminalId();
         if (readId) {
           const fresh = await options.api.sftpReadText(readId, state.path);
-          state.savedContent = fresh.content;
-          state.hadBom = fresh.hadBom;
-          state.sha256 = fresh.sha256;
-          // Keep the user's selected encoding, even when the fresh detection
-          // differs (for example after deliberately converting the file).
-          state.encoding = encoding;
-          encodingSelect.value = encoding;
-          syncDirty();
+          if (fresh.content === content) {
+            // Only adopt the fresh baseline when the remote still holds what
+            // this editor just wrote; otherwise keep the old SHA so the next
+            // save surfaces a conflict instead of silently overwriting.
+            state.savedContent = normalizeLineEndings(fresh.content);
+            state.hadBom = fresh.hadBom;
+            state.sha256 = fresh.sha256;
+            // Keep the user's selected encoding, even when the fresh detection
+            // differs (for example after deliberately converting the file).
+            state.encoding = encoding;
+            encodingSelect.value = encoding;
+            syncDirty();
+          } else {
+            showToast(
+              "warning",
+              "保存后文件发生变化",
+              "文件已保存，但远端内容随后被修改；下次保存会再次提示冲突。",
+            );
+          }
         }
       } catch {
-        showInlineError(
-          "文件已保存，但刷新保存基线失败；下次保存可能需要重新加载。",
+        showToast(
+          "warning",
+          "保存基线刷新失败",
+          "文件已保存，但下次保存可能需要重新加载。",
         );
       }
       return "saved";
@@ -333,7 +389,14 @@ function createEditor(
   async function resolveConflict(): Promise<boolean> {
     const choice = await promptConflict(state.path);
     if (choice === "reload") {
-      await reloadFile("fresh");
+      reloading = true;
+      updateBusyUi();
+      try {
+        await reloadFile("fresh");
+      } finally {
+        reloading = false;
+        updateBusyUi();
+      }
       return false;
     }
     if (choice === "overwrite") {
@@ -353,7 +416,7 @@ function createEditor(
   }
 
   async function requestSave(skipSaveConfirm = false): Promise<boolean> {
-    if (saving || encodingBusy) {
+    if (saving || encodingBusy || reloading) {
       return false;
     }
     syncDirty();
@@ -419,6 +482,8 @@ function createEditor(
     if (
       (event.ctrlKey || event.metaKey) &&
       !event.altKey &&
+      !event.shiftKey &&
+      !event.isComposing &&
       event.key.toLowerCase() === "s"
     ) {
       event.preventDefault();
@@ -433,7 +498,7 @@ function createEditor(
       if (chosen === state.encoding) {
         return;
       }
-      if (encodingBusy || saving) {
+      if (encodingBusy || saving || reloading) {
         encodingSelect.value = state.encoding;
         return;
       }
@@ -454,8 +519,7 @@ function createEditor(
       }
 
       encodingBusy = true;
-      encodingSelect.disabled = true;
-      textarea.readOnly = true;
+      updateBusyUi();
       try {
         const reloaded = await reloadFile(chosen);
         if (!reloaded) {
@@ -463,8 +527,7 @@ function createEditor(
         }
       } finally {
         encodingBusy = false;
-        encodingSelect.disabled = saving;
-        textarea.readOnly = saving;
+        updateBusyUi();
       }
     })();
   });
@@ -478,6 +541,10 @@ function createEditor(
       return false;
     }
     if (encodingBusy) {
+      showInlineError("正在重新读取文件，请稍候。");
+      return false;
+    }
+    if (reloading) {
       showInlineError("正在重新读取文件，请稍候。");
       return false;
     }

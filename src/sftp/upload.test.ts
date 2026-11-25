@@ -133,6 +133,63 @@ describe("upload refresh", () => {
     expect(browse.sftpList).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the stale listing instead of refreshing while disconnected", async () => {
+    const browse = browseApi();
+    const transfer = fakeTransfer();
+    const panel = new SftpPanel({
+      api: browse,
+      transfer: new TransferStore(transfer.api),
+    });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+    await panel.uploadPaths("/home/qs", ["C:/tmp/a.txt"]);
+    browse.sftpList.mockClear();
+
+    panel.setDisconnected(true);
+    transfer.emit({
+      type: "taskDone",
+      payload: { taskId: "task-u", files: 1, skipped: 0, failed: 0 },
+    });
+    await flush();
+
+    expect(browse.sftpList).not.toHaveBeenCalled();
+    expect(panel.element.querySelectorAll(".qs-sftp-row")).toHaveLength(1);
+  });
+
+  it("defers the refresh when the upload finishes during a listing", async () => {
+    const browse = browseApi();
+    const transfer = fakeTransfer();
+    const panel = new SftpPanel({
+      api: browse,
+      transfer: new TransferStore(transfer.api),
+    });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/home/qs");
+    await panel.uploadPaths("/home/qs", ["C:/tmp/a.txt"]);
+    browse.sftpList.mockClear();
+
+    let resolveListing!: (value: DirListing) => void;
+    browse.sftpList.mockImplementationOnce(
+      () =>
+        new Promise<DirListing>((resolve) => {
+          resolveListing = resolve;
+        }),
+    );
+    const loading = panel.store.load("/home/qs");
+    transfer.emit({
+      type: "taskDone",
+      payload: { taskId: "task-u", files: 1, skipped: 0, failed: 0 },
+    });
+    await flush();
+    expect(browse.sftpList).toHaveBeenCalledTimes(1);
+
+    resolveListing(listing);
+    await loading;
+    await flush();
+
+    expect(browse.sftpList).toHaveBeenCalledTimes(2);
+  });
+
   it("refreshes after a cancelled upload that already wrote a file", async () => {
     const browse = browseApi();
     const transfer = fakeTransfer();
@@ -247,6 +304,33 @@ describe("Ctrl+V upload", () => {
 
     expect(read).not.toHaveBeenCalled();
     expect(transfer.api.sftpPreflightUpload).not.toHaveBeenCalled();
+  });
+
+  it("ignores repeated Ctrl+V while a clipboard read is in flight", async () => {
+    let resolveRead!: (paths: string[]) => void;
+    const read = vi.fn(
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolveRead = resolve;
+        }),
+    );
+    const { panel, transfer } = openPanel(read);
+    await panel.open("term-1", "/home/qs");
+    const list = panel.element.querySelector<HTMLElement>(".qs-sftp-list")!;
+
+    list.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true }),
+    );
+    list.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true }),
+    );
+    await flush();
+    expect(read).toHaveBeenCalledTimes(1);
+
+    resolveRead(["C:/tmp/a.txt"]);
+    await flush();
+
+    expect(transfer.api.sftpPreflightUpload).toHaveBeenCalledTimes(1);
   });
 
   it("stays silent when the clipboard has no files", async () => {

@@ -416,6 +416,24 @@ describe("SftpPanel", () => {
     expect(panel.store.snapshot().error).toBeNull();
   });
 
+  it("does not override a newer user navigation while opening a missing default path", async () => {
+    const { api, sftpList, sftpCanonicalize } = fakeApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+
+    const pending = deferred<{ entries: RemoteEntry[]; hiddenNonUtf8: number }>();
+    sftpList.mockImplementationOnce(() => pending.promise);
+    const opening = panel.open("term-1", "/missing");
+    await flush();
+
+    await panel.store.navigate("/home/qs");
+    pending.reject({ code: "sftp", message: "目录不存在" });
+    await opening;
+
+    expect(panel.store.snapshot().path).toBe("/home/qs");
+    expect(sftpCanonicalize).not.toHaveBeenCalled();
+  });
+
   it("does not override a newer user navigation while rebinding", async () => {
     const { api, sftpList, sftpCanonicalize } = fakeApi();
     const panel = new SftpPanel({ api });

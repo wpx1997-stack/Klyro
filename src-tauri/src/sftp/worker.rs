@@ -532,30 +532,44 @@ async fn run_download_files(
 
 /// Creates the local directory tree for a download.
 ///
-/// Returns paths that are blocked by an existing non-directory entry (or a
-/// create failure). Files under those paths are skipped individually instead
-/// of letting one local collision abort the whole task.
+/// Returns paths that are blocked by an existing non-directory entry. Files
+/// under those paths are skipped individually instead of letting one local
+/// collision abort the whole task. A genuine create/access failure (permission,
+/// read-only volume, disk error) still fails the task; reporting it as a
+/// "file occupied" skip would turn a failed download into a false success.
 async fn create_local_dirs(
     dirs: Vec<std::path::PathBuf>,
 ) -> Result<Vec<std::path::PathBuf>, CommandError> {
     tokio::task::spawn_blocking(move || {
         let mut blocked = Vec::new();
         for dir in dirs {
-            if dir.exists() {
-                if dir.is_dir() {
-                    continue;
+            match std::fs::metadata(&dir) {
+                Ok(metadata) => {
+                    if metadata.is_dir() {
+                        continue;
+                    }
+                    blocked.push(dir);
                 }
-                blocked.push(dir);
-                continue;
-            }
-            if std::fs::create_dir_all(&dir).is_err() {
-                blocked.push(dir);
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    std::fs::create_dir_all(&dir).map_err(|error| {
+                        CommandError::internal(format!(
+                            "无法创建本地目录 {}：{error}",
+                            dir.display()
+                        ))
+                    })?;
+                }
+                Err(error) => {
+                    return Err(CommandError::internal(format!(
+                        "无法访问本地目录 {}：{error}",
+                        dir.display()
+                    )));
+                }
             }
         }
-        blocked
+        Ok(blocked)
     })
     .await
-    .map_err(|error| CommandError::internal(format!("本地目录创建失败：{error}")))
+    .map_err(|error| CommandError::internal(format!("本地目录创建失败：{error}")))?
 }
 
 async fn local_path_exists(path: std::path::PathBuf) -> Result<bool, CommandError> {
@@ -709,7 +723,7 @@ mod tests {
 
     use super::{
         EventSink, FileCancellation, ProgressState, TaskOutcome, TaskQueue, TransferDirection,
-        TransferEvent, execute_plan,
+        TransferEvent, create_local_dirs, execute_plan,
     };
 
     fn event_type(event: &TransferEvent) -> &'static str {
@@ -726,6 +740,40 @@ mod tests {
             TransferEvent::TaskCancelled { .. } => "taskCancelled",
             TransferEvent::TaskFailed { .. } => "taskFailed",
         }
+    }
+
+    #[tokio::test]
+    async fn create_local_dirs_blocks_only_existing_non_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let existing = root.path().join("existing");
+        tokio::fs::create_dir(&existing).await.unwrap();
+        let blocked = root.path().join("blocked");
+        tokio::fs::write(&blocked, b"file").await.unwrap();
+        let missing = root.path().join("new").join("nested");
+
+        let result = create_local_dirs(vec![existing.clone(), blocked.clone(), missing.clone()])
+            .await
+            .expect("an existing directory and a missing path must not fail");
+
+        assert_eq!(result, vec![blocked]);
+        assert!(missing.is_dir(), "missing directories must be created");
+    }
+
+    #[tokio::test]
+    async fn create_local_dirs_fails_on_a_real_create_error() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("occupied");
+        tokio::fs::write(&file, b"file").await.unwrap();
+        let invalid = file.join("child");
+
+        let error = create_local_dirs(vec![invalid])
+            .await
+            .expect_err("a create failure must fail the task, not fake a conflict");
+
+        assert!(
+            format!("{error:?}").contains("无法创建本地目录"),
+            "{error:?}"
+        );
     }
 
     #[test]

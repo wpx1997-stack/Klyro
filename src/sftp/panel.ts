@@ -197,8 +197,12 @@ export class SftpPanel {
   private dropRow: HTMLElement | null = null;
   /** Prevents a double-click from opening two native dialogs/plans. */
   private picking = false;
+  /** Prevents a held Ctrl+V from starting duplicate upload tasks. */
+  private pasting = false;
   /** Upload tasks whose completion already refreshed the tree. */
   private readonly refreshedUploads = new Set<string>();
+  /** A finished upload arrived while a listing was in flight. */
+  private pendingUploadRefresh = false;
 
   constructor(options: SftpPanelOptions) {
     this.options = options;
@@ -374,7 +378,10 @@ export class SftpPanel {
       this.handlePanelKeydown(event),
     );
 
-    this.unsubscribe = this.store.subscribe(() => this.render());
+    this.unsubscribe = this.store.subscribe(() => {
+      this.render();
+      this.flushUploadRefresh();
+    });
     this.transferUnsubscribe = this.transfer
       ? this.transfer.subscribe(() => {
           this.renderTransferState();
@@ -409,13 +416,20 @@ export class SftpPanel {
 
     const generation = ++this.generation;
     this.terminalIdValue = terminalId;
+    this.pendingUploadRefresh = false;
     this.store.reset(terminalId);
 
     const explicit =
       initialPath && initialPath.trim() ? initialPath.trim() : null;
     if (explicit) {
+      const loadToken = this.store.loadToken;
       const listed = await this.store.load(explicit);
       if (listed || generation !== this.generation) {
+        return;
+      }
+      // A newer user navigation already owns the panel; the failed default
+      // path must not override it with a home fallback.
+      if (this.store.loadToken !== loadToken + 1) {
         return;
       }
       // A saved defaultPath can disappear or be inaccessible; fall back to
@@ -455,6 +469,7 @@ export class SftpPanel {
     const generation = ++this.generation;
     const previous = this.terminalIdValue;
     this.terminalIdValue = terminalId;
+    this.pendingUploadRefresh = false;
     this.store.setTerminalId(terminalId);
     this.store.setDisconnected(false);
     this.transfer?.reset();
@@ -503,6 +518,7 @@ export class SftpPanel {
     const target = terminalId ?? this.terminalIdValue;
     this.generation += 1;
     this.terminalIdValue = null;
+    this.pendingUploadRefresh = false;
     if (target) {
       // Backend `sftp_close` cancels every transfer for this terminal; only the
       // frontend rows and panel visibility need clearing here.
@@ -582,25 +598,57 @@ export class SftpPanel {
     if (!transfer || !this.terminalIdValue) {
       return;
     }
-    for (const task of transfer.snapshot().tasks) {
-      if (task.direction !== "upload") {
-        continue;
-      }
-      const finished =
-        task.status === "done" ||
-        task.status === "cancelled" ||
-        task.status === "failed";
-      if (!finished || this.refreshedUploads.has(task.taskId)) {
-        continue;
-      }
+    // A dropped connection must keep the stale listing visible; refreshing
+    // would clear it through the dead SFTP session. Reconnect re-lists anyway.
+    if (this.store.snapshot().disconnected) {
+      return;
+    }
+    const finished = transfer.snapshot().tasks.filter(
+      (task) =>
+        task.direction === "upload" &&
+        (task.status === "done" ||
+          task.status === "cancelled" ||
+          task.status === "failed") &&
+        !this.refreshedUploads.has(task.taskId),
+    );
+    if (finished.length === 0) {
+      return;
+    }
+    if (this.store.snapshot().loading) {
+      // Do not lose the refresh when the completion lands mid-load.
+      this.pendingUploadRefresh = true;
+      return;
+    }
+    for (const task of finished) {
       this.refreshedUploads.add(task.taskId);
-      // Always refresh after a finished upload: folders (including empty ones)
-      // can be created even when no file was transferred, and partial uploads
-      // must appear after cancel/failure too.
-      if (!this.store.snapshot().loading) {
-        void this.store.refresh();
+    }
+    // Always refresh after a finished upload: folders (including empty ones)
+    // can be created even when no file was transferred, and partial uploads
+    // must appear after cancel/failure too.
+    void this.store.refresh();
+  }
+
+  /** Runs a refresh deferred while a listing was in flight. */
+  private flushUploadRefresh(): void {
+    if (!this.pendingUploadRefresh) {
+      return;
+    }
+    const state = this.store.snapshot();
+    if (state.loading || state.disconnected) {
+      return;
+    }
+    this.pendingUploadRefresh = false;
+    for (const task of this.transfer?.snapshot().tasks ?? []) {
+      if (
+        task.direction === "upload" &&
+        (task.status === "done" ||
+          task.status === "cancelled" ||
+          task.status === "failed")
+      ) {
+        this.refreshedUploads.add(task.taskId);
       }
     }
+    void this.store.refresh();
   }
 
   /**
@@ -634,11 +682,15 @@ export class SftpPanel {
   }
 
   private async pasteClipboardUpload(): Promise<void> {
+    if (this.pasting) {
+      return;
+    }
     const read = this.options.readClipboardFiles;
     const path = this.store.snapshot().path;
     if (!read || !this.terminalIdValue || !path) {
       return;
     }
+    this.pasting = true;
     try {
       const paths = await read();
       if (paths.length > 0) {
@@ -646,6 +698,8 @@ export class SftpPanel {
       }
     } catch (error) {
       this.reportTransferError(toIpcError(error).message);
+    } finally {
+      this.pasting = false;
     }
   }
 

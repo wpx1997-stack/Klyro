@@ -1151,13 +1151,9 @@ mod tests {
 
         assert!(state.sftp.close("t-live").await);
         assert!(!state.sftp.close("t-live").await);
-        let reopened = list(&state, "t-live", &home).await.unwrap();
-        assert!(
-            reopened
-                .entries
-                .iter()
-                .all(|entry| entry.path.starts_with('/')),
-            "listing after reopening the session must still work"
-        );
+        // Closing tombstones the terminal id; production reconnect binds a fresh
+        // terminal UUID instead of resurrecting the closed one.
+        let error = list(&state, "t-live", &home).await.unwrap_err();
+        assert_eq!(error.code, "not_found");
     }
 }

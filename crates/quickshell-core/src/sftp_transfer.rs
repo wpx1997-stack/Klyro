@@ -296,7 +296,9 @@ async fn replace_local_file(temp: &Path, target: &Path) -> Result<(), CoreError>
 /// A hard link is atomic and fails with `AlreadyExists` when `target` exists;
 /// the temporary name is then removed. Filesystems without hard-link support
 /// fall back to atomically claiming the name with `create_new` before the
-/// rename, so a concurrent file is still never overwritten.
+/// rename, so a concurrent file is still never overwritten. The fallback also
+/// covers filesystems that reject hard links with `PermissionDenied` or
+/// `InvalidInput` (vfat/exFAT, some Windows volumes) rather than `Unsupported`.
 async fn install_local_file_no_replace(temp: &Path, target: &Path) -> Result<(), CoreError> {
     let source = temp.to_path_buf();
     let destination = target.to_path_buf();
@@ -314,14 +316,16 @@ async fn install_local_file_no_replace(temp: &Path, target: &Path) -> Result<(),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(CoreError::SftpLocalExists(target.to_path_buf()))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {
-            claim_and_replace(temp, target).await
-        }
-        Err(error) => Err(error.into()),
+        // Any other link failure (unsupported, permissions, invalid argument)
+        // must not fail the file: the claimed fallback preserves no-overwrite.
+        Err(_) => claim_and_replace(temp, target).await,
     }
 }
 
 /// Claims `target` with an empty file, then renames `temp` over the claim.
+///
+/// If the final install fails, the zero-byte claim is removed so a failed
+/// download never leaves a fake empty file behind.
 async fn claim_and_replace(temp: &Path, target: &Path) -> Result<(), CoreError> {
     let destination = target.to_path_buf();
     let claimed = tokio::task::spawn_blocking(move || {
@@ -335,7 +339,13 @@ async fn claim_and_replace(temp: &Path, target: &Path) -> Result<(), CoreError> 
     .map_err(|error| CoreError::Io(std::io::Error::other(format!("本地文件创建失败：{error}"))))?;
 
     match claimed {
-        Ok(()) => replace_local_file(temp, target).await,
+        Ok(()) => match replace_local_file(temp, target).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let _ = tokio::fs::remove_file(target).await;
+                Err(error)
+            }
+        },
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(CoreError::SftpLocalExists(target.to_path_buf()))
         }
@@ -517,6 +527,58 @@ mod tests {
 
         assert_eq!(tokio::fs::read(&target).await.unwrap(), b"new");
         assert!(!temp.exists(), "the temporary file must be consumed");
+    }
+
+    #[tokio::test]
+    async fn claim_fallback_installs_and_consumes_the_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("report.txt");
+        let temp = dir.path().join(".quickShell-part-test");
+        tokio::fs::write(&temp, b"new").await.unwrap();
+
+        claim_and_replace(&temp, &target)
+            .await
+            .expect("the claimed fallback must install the file");
+
+        assert_eq!(tokio::fs::read(&target).await.unwrap(), b"new");
+        assert!(!temp.exists(), "the temporary file must be consumed");
+    }
+
+    #[tokio::test]
+    async fn claim_fallback_never_replaces_an_existing_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("report.txt");
+        let temp = dir.path().join(".quickShell-part-test");
+        tokio::fs::write(&target, b"keep me").await.unwrap();
+        tokio::fs::write(&temp, b"new").await.unwrap();
+
+        let error = claim_and_replace(&temp, &target)
+            .await
+            .expect_err("an existing target must not be replaced");
+        assert!(
+            matches!(error, CoreError::SftpLocalExists(ref path) if path == &target),
+            "{error:?}"
+        );
+        assert_eq!(tokio::fs::read(&target).await.unwrap(), b"keep me");
+        assert!(temp.exists(), "the caller still owns cleanup of the temp");
+
+        tokio::fs::remove_file(&temp).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn claim_fallback_removes_the_empty_claim_when_install_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("report.txt");
+        let missing_temp = dir.path().join(".quickShell-part-missing");
+
+        let error = claim_and_replace(&missing_temp, &target)
+            .await
+            .expect_err("a missing temporary file must fail");
+        assert!(matches!(error, CoreError::Io(_)), "{error:?}");
+        assert!(
+            !target.exists(),
+            "the zero-byte claim must not be left behind"
+        );
     }
 
     #[test]

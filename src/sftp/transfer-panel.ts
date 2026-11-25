@@ -367,7 +367,9 @@ export function confirmTransferSummary(
     if (summary.conflicts.length > 0) {
       body.append(
         el("div", "qs-transfer-summary-title", [
-          `${summary.conflicts.length} 个同名文件将被跳过`,
+          summary.direction === "download"
+            ? `${summary.conflicts.length} 个本地冲突将被跳过`
+            : `${summary.conflicts.length} 个同名文件将被跳过`,
         ]),
         el(
           "div",

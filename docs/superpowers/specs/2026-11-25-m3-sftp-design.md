@@ -158,7 +158,7 @@ M3 完成后，用户可以不离开 QuickShell：
   - `create_file`、`create_dir`、`rename`、`remove_file`、`remove_dir`
   - `chmod`
   - `read_file(path, max_bytes)`、`write_file_atomic(path, bytes, expected_sha256)`
-  - `upload_file(local, remote, progress, cancel)`、`download_file(remote, local, progress, cancel)`
+  - `upload_file(local, remote, progress, cancel)`、`download_file(remote, local, cancel, progress, overwrite)`
 - 传输按 64KB 分块，进度回调节流到 100ms。
 - 上传/下载都写临时文件，完成后 rename 到目标；取消或失败删除临时文件。
 - 保存文本时先 `stat` 原文件并记录 mode；临时文件 rename 成功后重新应用该 mode，避免脚本丢失执行位。目录不可写导致无法创建临时文件时，回退到直接截断写入（仍先做 SHA-256 冲突检查）。

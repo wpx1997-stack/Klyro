@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use quickshell_core::{IncomingTunnel, SshClient, accept_request};
 use quickshell_store::{Forward, ForwardType};
 use serde::Serialize;
-use tokio::io::copy_bidirectional;
+use tokio::io::{AsyncRead, AsyncWrite, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
@@ -977,12 +977,7 @@ async fn run_socks_listener(
                 let transport = Arc::clone(&transport);
                 connections.spawn(async move {
                     let _permit = permit;
-                    let result = tokio::time::timeout(
-                        CONNECTION_HANDSHAKE_TIMEOUT,
-                        handle_socks_connection(stream, transport),
-                    )
-                    .await;
-                    let _ = result;
+                    handle_socks_connection(stream, transport).await;
                 });
             }
         }
@@ -991,8 +986,22 @@ async fn run_socks_listener(
     while connections.join_next().await.is_some() {}
 }
 
-async fn handle_socks_connection(mut stream: TcpStream, transport: Arc<dyn ForwardTransport>) {
-    let Ok(target) = accept_request(&mut stream).await else {
+async fn handle_socks_connection(stream: TcpStream, transport: Arc<dyn ForwardTransport>) {
+    handle_socks_connection_with_timeout(stream, transport, CONNECTION_HANDSHAKE_TIMEOUT).await;
+}
+
+async fn handle_socks_connection_with_timeout<S>(
+    mut stream: S,
+    transport: Arc<dyn ForwardTransport>,
+    handshake_timeout: Duration,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let Ok(target) = tokio::time::timeout(handshake_timeout, accept_request(&mut stream)).await
+    else {
+        return;
+    };
+    let Ok(target) = target else {
         return;
     };
     if let Ok(tunnel) = transport.direct_tcpip(&target.host, target.port).await {
@@ -1290,6 +1299,36 @@ mod tests {
         let mut buffer = [0u8; 4];
         client.read_exact(&mut buffer).await.unwrap();
         assert_eq!(&buffer, b"ping");
+    }
+
+    #[tokio::test]
+    async fn socks_handshake_timeout_does_not_close_an_active_tunnel() {
+        let transport = FakeTransport::new();
+        let (mut peer, server) = tokio::io::duplex(64 * 1024);
+        let task = tokio::spawn(super::handle_socks_connection_with_timeout(
+            server,
+            transport,
+            Duration::from_millis(30),
+        ));
+
+        peer.write_all(&[5, 1, 0]).await.unwrap();
+        let mut method = [0u8; 2];
+        peer.read_exact(&mut method).await.unwrap();
+        assert_eq!(method, [5, 0]);
+        peer.write_all(&[5, 1, 0, 3, 12]).await.unwrap();
+        peer.write_all(b"echo.invalid").await.unwrap();
+        peer.write_all(&22u16.to_be_bytes()).await.unwrap();
+        let mut reply = [0u8; 10];
+        peer.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply[1], 0);
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        peer.write_all(b"ping").await.unwrap();
+        let mut buffer = [0u8; 4];
+        peer.read_exact(&mut buffer).await.unwrap();
+        assert_eq!(&buffer, b"ping");
+        drop(peer);
+        let _ = task.await;
     }
 
     #[tokio::test]

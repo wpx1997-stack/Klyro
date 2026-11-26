@@ -24,13 +24,22 @@ export interface ClearScreenFilterResult {
   carry: Uint8Array;
 }
 
-function clearSequence(rows: number): Uint8Array {
-  const normalized =
+function clearSequence(rows: number, scrollLines: number): Uint8Array {
+  const normalizedRows =
     Number.isFinite(rows) && rows > 0 ? Math.floor(rows) : 24;
-  const count = Math.min(MAX_ROWS, Math.max(1, normalized));
-  return ENCODER.encode(
-    `\x1b[${count};1H${"\n".repeat(count)}\x1b[H\x1b[2J`,
+  const rowCount = Math.min(MAX_ROWS, Math.max(1, normalizedRows));
+  const scrollCount = Math.min(
+    rowCount,
+    Math.max(
+      0,
+      Number.isFinite(scrollLines) ? Math.floor(scrollLines) : rowCount,
+    ),
   );
+  const scroll =
+    scrollCount > 0
+      ? `\x1b[${rowCount};1H${"\n".repeat(scrollCount)}`
+      : "";
+  return ENCODER.encode(`${scroll}\x1b[H\x1b[2J`);
 }
 
 function isPatternAt(source: Uint8Array, index: number): boolean {
@@ -93,13 +102,14 @@ export function preserveClearScreen(
   chunk: Uint8Array,
   rows: number,
   carry: Uint8Array = EMPTY,
+  scrollLines: number = rows,
 ): ClearScreenFilterResult {
   const source = concat(carry, chunk);
   if (source.length === 0) {
     return { data: EMPTY, carry: EMPTY };
   }
 
-  const replacement = clearSequence(rows);
+  const replacement = clearSequence(rows, scrollLines);
   const pieces: Uint8Array[] = [];
   let searchFrom = 0;
   let segmentStart = 0;

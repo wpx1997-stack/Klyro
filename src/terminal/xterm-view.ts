@@ -39,6 +39,22 @@ export interface TerminalView {
 }
 
 /**
+ * Number of rows that currently contain text. Only these need to be pushed
+ * into scrollback before a clear; scrolling the whole blank screen would add
+ * a large empty gap above the next application's output.
+ */
+function occupiedScreenRows(terminal: Terminal): number {
+  const buffer = terminal.buffer.active;
+  for (let row = terminal.rows - 1; row >= 0; row -= 1) {
+    const line = buffer.getLine(buffer.baseY + row);
+    if (line && line.translateToString(true).length > 0) {
+      return row + 1;
+    }
+  }
+  return 0;
+}
+
+/**
  * Creates the xterm instance for a terminal host.
  *
  * This module owns no IPC: the workspace/controller injects `onData` and
@@ -128,10 +144,12 @@ export function createTerminalView(
     terminal,
     searchAddon,
     write(data: ArrayBuffer): void {
+      const bytes = new Uint8Array(data);
       const filtered = preserveClearScreen(
-        new Uint8Array(data),
+        bytes,
         terminal.rows,
         clearCarry,
+        occupiedScreenRows(terminal),
       );
       clearCarry = filtered.carry;
       if (filtered.data.length > 0) {

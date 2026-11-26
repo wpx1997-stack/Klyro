@@ -62,9 +62,37 @@ describe("preserveClearScreen", () => {
     expect(second.carry).toHaveLength(0);
   });
 
-  it("clamps the row count used for scrolling", () => {
-    const result = preserveClearScreen(encoder.encode(`${ESC}[2J`), 0);
-    expect(text(result.data)).toContain(`${ESC}[24;1H`);
-    expect(text(result.data)).toContain("\n".repeat(24));
+  it("scrolls only the occupied screen rows when asked", () => {
+    const result = preserveClearScreen(
+      encoder.encode(`${ESC}[2J`),
+      10,
+      undefined,
+      3,
+    );
+    expect(text(result.data)).toBe(
+      `${ESC}[10;1H${"\n".repeat(3)}${ESC}[H${ESC}[2J`,
+    );
+  });
+
+  it("clamps scroll lines to the screen height", () => {
+    const result = preserveClearScreen(
+      encoder.encode(`${ESC}[2J`),
+      10,
+      undefined,
+      50,
+    );
+    expect(text(result.data)).toBe(
+      `${ESC}[10;1H${"\n".repeat(10)}${ESC}[H${ESC}[2J`,
+    );
+  });
+
+  it("does not add blank scrollback when the screen is empty", () => {
+    const result = preserveClearScreen(
+      encoder.encode(`${ESC}[2J`),
+      10,
+      undefined,
+      0,
+    );
+    expect(text(result.data)).toBe(`${ESC}[H${ESC}[2J`);
   });
 });

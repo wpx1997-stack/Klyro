@@ -137,6 +137,30 @@
     gap: 4px;
     flex: none;
   }
+  .qs-topbar-transfer {
+    position: relative;
+  }
+  .qs-transfer-badge {
+    position: absolute;
+    top: 1px;
+    right: 0;
+    min-width: 13px;
+    height: 13px;
+    padding: 0 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    background: var(--qs-color-accent);
+    color: var(--qs-color-text-inverse);
+    font-family: var(--qs-font-mono);
+    font-size: var(--qs-fs-xs);
+    line-height: 1;
+    pointer-events: none;
+  }
+  .qs-transfer-badge[hidden] {
+    display: none;
+  }
   .qs-topbar-divider {
     width: 1px;
     height: 18px;

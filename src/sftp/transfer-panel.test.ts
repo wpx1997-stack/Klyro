@@ -128,12 +128,14 @@ afterEach(() => {
 });
 
 describe("TransferPanel", () => {
-  it("stays hidden while idle and renders progress, targets and speed once events arrive", () => {
+  it("renders an empty state while idle and progress, targets and speed once events arrive", () => {
     const store = new TransferStore(transferApi());
     const panel = new TransferPanel({ store });
     document.body.append(panel.element);
 
-    expect(panel.element.hidden).toBe(true);
+    expect(
+      panel.element.querySelector(".qs-transfer-empty")?.textContent,
+    ).toBe("暂无传输任务");
 
     store.applyEvent(queued);
     store.applyEvent(startEvent());
@@ -149,7 +151,7 @@ describe("TransferPanel", () => {
       },
     });
 
-    expect(panel.element.hidden).toBe(false);
+    expect(panel.element.querySelector(".qs-transfer-empty")).toBeNull();
     const row = panel.element.querySelector<HTMLElement>(".qs-transfer-file")!;
     expect(row.textContent).toContain("a.txt");
     expect(row.textContent).toContain("50%");
@@ -161,6 +163,27 @@ describe("TransferPanel", () => {
       ".qs-transfer-task-progress",
     )!;
     expect(taskBar.value).toBe(50);
+  });
+
+  it("uses the supplied title, shows an empty state and closes through the header", () => {
+    const store = new TransferStore(transferApi());
+    const onClose = vi.fn();
+    const panel = new TransferPanel({
+      store,
+      title: "传输 · 阿里云",
+      onClose,
+    });
+    document.body.append(panel.element);
+
+    expect(
+      panel.element.querySelector(".qs-sftp-transfers-title")?.textContent,
+    ).toBe("传输 · 阿里云");
+    expect(panel.element.querySelector(".qs-transfer-empty")?.textContent).toBe(
+      "暂无传输任务",
+    );
+
+    panel.element.querySelector<HTMLButtonElement>(".qs-transfer-close")!.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("shows one task bar and a target/reason detail line for finished files", () => {
@@ -295,60 +318,31 @@ describe("TransferPanel", () => {
     expect(api.sftpCancelTransfer).toHaveBeenCalledWith("task-2");
   });
 
-  it("collapses and hides, then restores from the panel toolbar", async () => {
-    const api = transferApi();
-    const store = new TransferStore(api);
-    const panel = new SftpPanel({
-      api: browseApi(),
-      transfer: store,
-      picker: { pickFiles: async () => null, pickFolder: async () => null },
-    });
+  it("collapses the body and closes through the header", () => {
+    const store = new TransferStore(transferApi());
+    const onClose = vi.fn();
+    const panel = new TransferPanel({ store, onClose });
     document.body.append(panel.element);
-    await panel.open("term-1", "/home/qs");
 
     store.applyEvent(queued);
-    const transfers = panel.element.querySelector<HTMLElement>(
-      ".qs-sftp-transfers",
-    )!;
-    expect(transfers.hidden).toBe(false);
+    panel.element
+      .querySelector<HTMLButtonElement>(".qs-sftp-transfers-collapse")!
+      .click();
+    expect(store.snapshot().collapsed).toBe(true);
+    expect(
+      panel.element.querySelector<HTMLElement>(".qs-sftp-transfers-body")!.hidden,
+    ).toBe(true);
 
     panel.element
       .querySelector<HTMLButtonElement>(".qs-sftp-transfers-collapse")!
       .click();
-    expect(transfers.classList.contains("is-collapsed")).toBe(true);
-    expect(store.snapshot().collapsed).toBe(true);
+    expect(store.snapshot().collapsed).toBe(false);
+    expect(
+      panel.element.querySelector<HTMLElement>(".qs-sftp-transfers-body")!.hidden,
+    ).toBe(false);
 
-    panel.element
-      .querySelector<HTMLButtonElement>(".qs-sftp-transfers-hide")!
-      .click();
-    expect(transfers.hidden).toBe(true);
-
-    const toggle = panel.element.querySelector<HTMLButtonElement>(
-      ".qs-sftp-transfer-toggle",
-    )!;
-    const badge = panel.element.querySelector<HTMLElement>(
-      ".qs-sftp-transfer-count",
-    )!;
-    expect(badge.textContent).toBe("1");
-    expect(badge.hidden).toBe(false);
-
-    toggle.click();
-    expect(transfers.hidden).toBe(false);
-
-    store.applyEvent({ type: "fileDone", payload: { taskId: "task-1", fileId: "f1" } });
-    store.applyEvent({
-      type: "taskDone",
-      payload: { taskId: "task-1", files: 1, skipped: 0, failed: 0 },
-    });
-    expect(transfers.hidden).toBe(true);
-    expect(badge.hidden).toBe(true);
-
-    toggle.click();
-    expect(transfers.hidden).toBe(false);
-
-    panel.close();
-    expect(store.tasks()).toHaveLength(0);
-    expect(store.snapshot().visible).toBe(false);
+    panel.element.querySelector<HTMLButtonElement>(".qs-transfer-close")!.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("retains a failed row with its message and lets the user dismiss it", () => {
@@ -373,7 +367,6 @@ describe("TransferPanel", () => {
       payload: { taskId: "task-1", files: 0, skipped: 0, failed: 1 },
     });
 
-    expect(panel.element.hidden).toBe(false);
     expect(panel.element.textContent).toContain("权限不足");
     expect(
       panel.element.querySelector(".qs-transfer-file.is-failed"),
@@ -382,7 +375,7 @@ describe("TransferPanel", () => {
     panel.element
       .querySelector<HTMLButtonElement>(".qs-sftp-transfers-dismiss")!
       .click();
-    expect(panel.element.hidden).toBe(true);
+    expect(panel.element.querySelector(".qs-transfer-empty")).not.toBeNull();
   });
 });
 

@@ -26,6 +26,10 @@ export interface TransferPanelOptions {
   store: TransferStore;
   /** Reports cancel/IPC errors; defaults to a silent no-op in tests. */
   onError?: (message: string) => void;
+  /** Heading text; the popover passes the tab title. Defaults to "传输". */
+  title?: string;
+  /** Closes the hosting popover; defaults to hiding the store. */
+  onClose?: () => void;
 }
 
 const TASK_STATUS_LABEL: Record<TransferTaskStatus, string> = {
@@ -87,10 +91,11 @@ export class TransferPanel {
 
   private readonly store: TransferStore;
   private readonly options: TransferPanelOptions;
+  private readonly title: string;
   private readonly head: HTMLElement;
   private readonly summary: HTMLElement;
   private readonly collapseButton: HTMLButtonElement;
-  private readonly hideButton: HTMLButtonElement;
+  private readonly closeButton: HTMLButtonElement;
   private readonly cancelAllButton: HTMLButtonElement;
   private readonly dismissButton: HTMLButtonElement;
   private readonly body: HTMLElement;
@@ -100,6 +105,7 @@ export class TransferPanel {
   constructor(options: TransferPanelOptions) {
     this.options = options;
     this.store = options.store;
+    this.title = options.title ?? "传输";
 
     this.summary = el("span", "qs-sftp-transfers-summary");
 
@@ -120,23 +126,23 @@ export class TransferPanel {
     dismiss.type = "button";
     this.dismissButton = dismiss;
 
-    const hide = el("button", "qs-icon-btn qs-sftp-transfers-hide", [
-      icon("i-eye-off"),
+    const hide = el("button", "qs-icon-btn qs-transfer-close", [
+      icon("i-x"),
     ]);
     hide.type = "button";
-    hide.setAttribute("aria-label", "隐藏传输面板");
-    hide.title = "隐藏传输面板";
-    this.hideButton = hide;
+    hide.setAttribute("aria-label", "关闭传输面板");
+    hide.title = "关闭传输面板";
+    this.closeButton = hide;
 
     this.head = el("div", "qs-sftp-transfers-head", [
       el("span", "qs-sftp-transfers-icon", [icon("i-activity")]),
-      el("span", "qs-sftp-transfers-title", ["传输"]),
+      el("span", "qs-sftp-transfers-title", [this.title]),
       this.summary,
       el("div", "qs-sftp-transfers-spacer"),
       this.cancelAllButton,
       this.dismissButton,
       this.collapseButton,
-      this.hideButton,
+      this.closeButton,
     ]);
 
     this.taskList = el("div", "qs-transfer-list");
@@ -147,7 +153,13 @@ export class TransferPanel {
     this.collapseButton.addEventListener("click", () => {
       this.store.setCollapsed(!this.store.snapshot().collapsed);
     });
-    this.hideButton.addEventListener("click", () => this.store.hide());
+    this.closeButton.addEventListener("click", () => {
+      if (this.options.onClose) {
+        this.options.onClose();
+      } else {
+        this.store.hide();
+      }
+    });
     this.cancelAllButton.addEventListener("click", () => {
       for (const task of this.store
         .tasks()
@@ -181,11 +193,8 @@ export class TransferPanel {
   private render(): void {
     const state = this.store.snapshot();
     const tasks = state.tasks;
-    const shown = state.visible && tasks.length > 0;
-    this.element.hidden = !shown;
     this.element.classList.toggle("is-collapsed", state.collapsed);
     this.body.hidden = state.collapsed;
-    this.element.setAttribute("aria-hidden", String(!shown));
 
     const running = tasks.filter(
       (task) => task.status === "queued" || task.status === "running",
@@ -206,9 +215,15 @@ export class TransferPanel {
       icon(state.collapsed ? "i-chevron-up" : "i-chevron-down"),
     );
 
-    this.taskList.replaceChildren(
-      ...tasks.map((task) => this.renderTask(task)),
-    );
+    if (tasks.length === 0) {
+      this.taskList.replaceChildren(
+        el("div", "qs-transfer-empty", ["暂无传输任务"]),
+      );
+    } else {
+      this.taskList.replaceChildren(
+        ...tasks.map((task) => this.renderTask(task)),
+      );
+    }
   }
 
   private renderTask(task: TransferTask): HTMLElement {

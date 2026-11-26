@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteEntry } from "../ipc/types";
 import { SftpPanel, formatModified } from "./panel";
+import { TransferStore, type TransferApi } from "./transfer-store";
 
 const sftpCss = readFileSync(
   resolve(process.cwd(), "src/styles/views/sftp.css"),
@@ -587,5 +588,16 @@ describe("SftpPanel", () => {
     expect(sftpCss).toMatch(
       /\.qs-sftp-toolbar-actions\s*\{[^}]*flex-wrap:\s*wrap/s,
     );
+  });
+
+  it("exposes the transfer store without embedding transfer UI", () => {
+    const transfer = new TransferStore({} as TransferApi);
+    const { api } = fakeApi();
+    const panel = new SftpPanel({ api, transfer });
+    document.body.append(panel.element);
+
+    expect(panel.transferStore).toBe(transfer);
+    expect(panel.element.querySelector(".qs-sftp-transfers")).toBeNull();
+    expect(panel.element.querySelector(".qs-sftp-transfer-toggle")).toBeNull();
   });
 });

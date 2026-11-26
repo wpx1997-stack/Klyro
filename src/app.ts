@@ -14,8 +14,11 @@ import { openSettingsDialog } from "./views/settings-dialog";
 import { HOME_TAB_ID, type WorkspaceStore } from "./workspace/store";
 import type { WorkspaceView } from "./workspace/workspace";
 
-/** Builds the topbar: brand, search trigger and settings. */
-function buildTopbar(store: AppStore): HTMLElement {
+/** Builds the topbar: brand, search trigger, extra actions and settings. */
+function buildTopbar(
+  store: AppStore,
+  extraActions: HTMLElement[] = [],
+): HTMLElement {
   const brand = el("div", "qs-brand", [
     el("div", "qs-brand-mark", ["Q"]),
     el("div", "qs-brand-name", ["QuickShell", el("span", "qs-brand-badge", ["M2"])]),
@@ -36,7 +39,10 @@ function buildTopbar(store: AppStore): HTMLElement {
   settingsButton.setAttribute("aria-label", "设置");
   settingsButton.addEventListener("click", () => openSettingsDialog(store));
 
-  const actions = el("div", "qs-topbar-actions", [settingsButton]);
+  const actions = el("div", "qs-topbar-actions", [
+    ...extraActions,
+    settingsButton,
+  ]);
 
   return el("header", "qs-topbar", [el("div", "qs-topbar-inner", [brand, commandTrigger, actions])]);
 }
@@ -48,6 +54,7 @@ export function renderShell(
   workspaceView: WorkspaceView,
   appStore: AppStore,
   workspaceStore: WorkspaceStore,
+  topbarActions: HTMLElement[] = [],
 ): void {
   // Keep the session-manager DOM mounted at all times; switching tabs only
   // hides it so search/filter state and focus survive.
@@ -57,7 +64,11 @@ export function renderShell(
   workspaceStore.subscribe(syncHome);
   syncHome();
 
-  root.replaceChildren(buildTopbar(appStore), workspaceView.element, home);
+  root.replaceChildren(
+    buildTopbar(appStore, topbarActions),
+    workspaceView.element,
+    home,
+  );
 }
 
 /** Renders a fatal boot error into `root`. */

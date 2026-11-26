@@ -14,6 +14,7 @@ import { installWindowCloseGuard } from "./lib/window-close";
 import { syncWindowTheme } from "./lib/window-theme";
 import { openEditor } from "./sftp/editor";
 import { SftpPanel } from "./sftp/panel";
+import { TransferPopover } from "./sftp/transfer-popover";
 import { TransferStore } from "./sftp/transfer-store";
 import { AppStore } from "./store/app-store";
 import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
@@ -148,6 +149,16 @@ async function boot(): Promise<void> {
       },
     });
 
+    const transferPopover = new TransferPopover({
+      storeForTab: (tabId) =>
+        workspaceView.sftpPanelFor(tabId)?.transferStore ?? null,
+      tabs: {
+        activeTabId: () => workspaceStore.snapshot().activeTabId,
+        titleFor: (tabId) => workspaceStore.tabForId(tabId)?.title ?? "",
+        subscribe: (listener) => workspaceStore.subscribe(listener),
+      },
+    });
+
     // Native file drops are resolved against the active tab's file tree only.
     // Tauri positions are physical webview pixels; convert to CSS pixels before
     // `elementFromPoint`.
@@ -230,7 +241,10 @@ async function boot(): Promise<void> {
       subscribe: (listener) => workspaceStore.subscribe(listener),
     });
 
-    renderShell(root, home, workspaceView, store, workspaceStore);
+    renderShell(root, home, workspaceView, store, workspaceStore, [
+      transferPopover.button,
+    ]);
+    root.append(transferPopover.element);
 
     // M2 keeps terminal state in memory; ask before discarding live sessions.
     // A confirmed exit only disposes the controller and destroys the window,

@@ -11,6 +11,7 @@ import { openMenu } from "../components/menu";
 import type { Session, TerminalCloseCause } from "../ipc/types";
 import { el, icon } from "../lib/dom";
 import type { SftpPlacement } from "../sftp/placement";
+import type { TransferStore } from "../sftp/transfer-store";
 import { MAX_RECONNECT_ATTEMPTS } from "../terminal/reconnect";
 import {
   HOME_TAB_ID,
@@ -36,6 +37,7 @@ export interface SftpPanelLike {
   close(terminalId?: string | null): void;
   setCollapsed?(collapsed: boolean): void;
   setPlacement?(placement: SftpPlacement): void;
+  readonly transferStore?: TransferStore | null;
   focusFilter?(): void;
   /** Best-effort OSC 7 navigation from terminal output. */
   followCwd?(cwd: string): void;

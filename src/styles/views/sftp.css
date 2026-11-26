@@ -359,39 +359,12 @@
   .qs-sftp-icon-btn:disabled {
     opacity: 0.4;
   }
-  .qs-sftp-transfer-toggle {
-    position: relative;
-  }
-  .qs-sftp-transfer-toggle.is-active {
-    color: var(--qs-color-accent);
-  }
-  .qs-sftp-transfer-count {
-    position: absolute;
-    top: 1px;
-    right: 0;
-    min-width: 13px;
-    height: 13px;
-    padding: 0 3px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 7px;
-    background: var(--qs-color-accent);
-    color: var(--qs-color-text-inverse);
-    font-family: var(--qs-font-mono);
-    font-size: var(--qs-fs-xs);
-    line-height: 1;
-    pointer-events: none;
-  }
-  .qs-sftp-transfer-count[hidden] {
-    display: none;
-  }
 
   /* ---- Transfer panel ---- */
   .qs-sftp-transfers {
-    flex: none;
+    flex: 1 1 auto;
     min-height: 0;
-    max-height: 46%;
+    max-height: none;
     display: flex;
     flex-direction: column;
     border-top: 1px solid var(--qs-color-border-strong);
@@ -463,6 +436,35 @@
   }
   .qs-sftp-transfers.is-collapsed .qs-sftp-transfers-head {
     border-bottom: none;
+  }
+
+  /* Non-modal topbar transfer popover. */
+  .qs-transfer-popover {
+    position: fixed;
+    top: calc(var(--qs-topbar-h) + var(--qs-space-1));
+    right: var(--qs-space-3);
+    z-index: var(--qs-z-popover);
+    width: min(420px, calc(100vw - 24px));
+    max-height: min(60vh, 520px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--qs-color-bg-elevated);
+    border: 1px solid var(--qs-color-border-strong);
+    border-radius: var(--qs-radius-md);
+    box-shadow: var(--qs-shadow-1);
+  }
+  .qs-transfer-popover[hidden] {
+    display: none;
+  }
+  .qs-transfer-popover .qs-sftp-transfers {
+    border-top: 0;
+  }
+  .qs-transfer-empty {
+    padding: var(--qs-space-4);
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+    text-align: center;
   }
 
   .qs-transfer-task {

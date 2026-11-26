@@ -30,7 +30,7 @@ import {
   type SftpState,
 } from "./store";
 import type { SftpPlacement } from "./placement";
-import { TransferPanel, confirmTransferSummary } from "./transfer-panel";
+import { confirmTransferSummary } from "./transfer-panel";
 import type { TransferStore } from "./transfer-store";
 
 /** The browse API surface the panel needs (tests inject a small fake). */
@@ -195,9 +195,6 @@ export class SftpPanel {
   private readonly downloadButton: HTMLButtonElement;
   private readonly unsubscribe: () => void;
   private readonly transfer: TransferStore | null;
-  private readonly transferPanel: TransferPanel | null;
-  private readonly transferButton: HTMLButtonElement | null;
-  private readonly transferBadge: HTMLElement | null;
   private readonly transferUnsubscribe: (() => void) | null;
 
   private readonly idBase: string;
@@ -302,31 +299,6 @@ export class SftpPanel {
     this.downloadButton = download;
     actions.append(download);
 
-    if (this.transfer) {
-      this.transferButton = el("button", "qs-icon-btn qs-sftp-icon-btn qs-sftp-transfer-toggle", [
-        icon("i-activity"),
-        el("span", "qs-sftp-transfer-count", ["0"]),
-      ]);
-      this.transferButton.type = "button";
-      this.transferButton.setAttribute("aria-label", "传输");
-      this.transferButton.title = "传输";
-      this.transferButton.addEventListener("click", () => {
-        const state = this.transfer!.snapshot();
-        if (state.visible) {
-          this.transfer!.hide();
-        } else if (state.tasks.length > 0) {
-          this.transfer!.show();
-        }
-      });
-      this.transferBadge = this.transferButton.querySelector<HTMLElement>(
-        ".qs-sftp-transfer-count",
-      );
-      actions.append(this.transferButton);
-    } else {
-      this.transferButton = null;
-      this.transferBadge = null;
-    }
-
     actions.append(this.placementButton, this.collapseButton);
     toolbar.push(actions);
     this.toolbar = el("div", "qs-sftp-toolbar", toolbar);
@@ -382,16 +354,6 @@ export class SftpPanel {
       this.state,
     ];
 
-    if (this.transfer) {
-      this.transferPanel = new TransferPanel({
-        store: this.transfer,
-        onError: (message) => this.reportTransferError(message),
-      });
-      bodyChildren.push(this.transferPanel.element);
-    } else {
-      this.transferPanel = null;
-    }
-
     this.body = el("div", "qs-sftp-body", bodyChildren);
 
     this.element = el("section", "qs-sftp is-placement-left", [
@@ -408,13 +370,14 @@ export class SftpPanel {
       this.flushUploadRefresh();
     });
     this.transferUnsubscribe = this.transfer
-      ? this.transfer.subscribe(() => {
-          this.renderTransferState();
-          this.refreshFinishedUploads();
-        })
+      ? this.transfer.subscribe(() => this.refreshFinishedUploads())
       : null;
     this.render();
-    this.renderTransferState();
+  }
+
+  /** Per-tab transfer queue used by the topbar transfer popover. */
+  get transferStore(): TransferStore | null {
+    return this.transfer;
   }
 
   /** Current browsing terminal id, or null while unbound. */
@@ -826,7 +789,6 @@ export class SftpPanel {
   dispose(): void {
     this.unsubscribe();
     this.transferUnsubscribe?.();
-    this.transferPanel?.dispose();
     this.element.remove();
   }
 
@@ -1124,25 +1086,6 @@ export class SftpPanel {
       return null;
     }
     return document.elementFromPoint(x, y);
-  }
-
-  private renderTransferState(): void {
-    const transfer = this.transfer;
-    const button = this.transferButton;
-    const badge = this.transferBadge;
-    if (!transfer || !button || !badge) {
-      return;
-    }
-    const state = transfer.snapshot();
-    const count = state.activeCount;
-    badge.textContent = String(count);
-    badge.hidden = count === 0;
-    button.classList.toggle("is-active", count > 0);
-    button.disabled = state.tasks.length === 0;
-    const label = count > 0 ? `传输（${count} 个进行中）` : "传输";
-    button.title = label;
-    button.setAttribute("aria-label", label);
-    button.setAttribute("aria-expanded", String(state.visible));
   }
 
   private reportTransferError(message: string): void {

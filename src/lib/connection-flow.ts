@@ -13,10 +13,14 @@ import type {
   Session,
   TestConnectionRequest,
   TestConnectionResult,
+  TrustedHostKey,
   UnknownHostKeyDetails,
 } from "../ipc/types";
 
 export type HostKeyInfo = UnknownHostKeyDetails;
+
+/** 10 saved jump sessions plus the target can each ask once. */
+export const MAX_TRUST_PROMPTS = 11;
 
 export interface ConnectionTestDeps {
   test(request: TestConnectionRequest): Promise<TestConnectionResult>;
@@ -59,36 +63,55 @@ export function hostKeyInfoFromError(
   };
 }
 
+function sameHostKey(left: TrustedHostKey, right: TrustedHostKey): boolean {
+  return (
+    left.host === right.host &&
+    left.port === right.port &&
+    left.fingerprint === right.fingerprint
+  );
+}
+
 /**
- * Tests a connection, asking the user to trust an unknown host key once.
+ * Tests a connection, confirming each unknown host key by exact fingerprint.
  *
- * Accepted trust retries the same request with `trustNewHost: true`. Rejected
- * trust rethrows the original `unknown_host_key` error. Any other error
- * (including `host_key_mismatch`) is thrown unchanged.
+ * A chain retries until every hop and the target are known. The accumulated
+ * list ensures a retry never learns a key the user did not see. Rejected trust
+ * rethrows the original `unknown_host_key` error. Any other error (including
+ * `host_key_mismatch`) is thrown unchanged.
  */
 export async function runConnectionTest(
   request: TestConnectionRequest,
   deps: ConnectionTestDeps,
 ): Promise<TestConnectionResult> {
-  try {
-    return await deps.test(request);
-  } catch (error) {
-    const ipcError = toIpcError(error);
-    if (ipcError.code !== "unknown_host_key") {
-      throw ipcError;
-    }
+  let trusted = [...request.trustedHosts];
+  for (;;) {
+    try {
+      return await deps.test({ ...request, trustedHosts: trusted });
+    } catch (error) {
+      const ipcError = toIpcError(error);
+      if (ipcError.code !== "unknown_host_key") {
+        throw ipcError;
+      }
 
-    const info = hostKeyInfoFromError(ipcError, request);
-    if (!info) {
-      throw ipcError;
-    }
+      const info = hostKeyInfoFromError(ipcError, request);
+      if (!info) {
+        throw ipcError;
+      }
+      if (trusted.some((entry) => sameHostKey(entry, info))) {
+        // The backend still considers this key unknown after we asked to
+        // learn it; prompting again would loop forever.
+        throw ipcError;
+      }
+      if (trusted.length >= MAX_TRUST_PROMPTS) {
+        throw ipcError;
+      }
 
-    const trusted = await deps.confirmHostKey(info);
-    if (!trusted) {
-      throw ipcError;
+      const accepted = await deps.confirmHostKey(info);
+      if (!accepted) {
+        throw ipcError;
+      }
+      trusted = [...trusted, info];
     }
-
-    return deps.test({ ...request, trustNewHost: true });
   }
 }
 
@@ -103,15 +126,22 @@ export function testRequestFromSession(session: Session): TestConnectionRequest 
     port: session.port,
     user: session.user,
     authType: session.authType,
-    trustNewHost: false,
     timeoutSeconds: session.timeout,
     proxyType: session.proxyType,
+    jumpSessions: [...session.jumpSessions],
+    trustedHosts: [],
   };
   if (session.authType === "key" && session.keyPath) {
     request.keyPath = session.keyPath;
   }
-  if (session.jumpHost) {
-    request.jumpHost = session.jumpHost;
+  if (session.proxyHost) {
+    request.proxyHost = session.proxyHost;
+  }
+  if (session.proxyPort !== null) {
+    request.proxyPort = session.proxyPort;
+  }
+  if (session.proxyUsername) {
+    request.proxyUsername = session.proxyUsername;
   }
   return request;
 }

@@ -185,6 +185,12 @@ export interface AppInfo {
   appDataDir: string;
 }
 
+export interface TrustedHostKey {
+  host: string;
+  port: number;
+  fingerprint: string;
+}
+
 export interface TestConnectionRequest {
   sessionId?: string;
   host: string;
@@ -194,10 +200,14 @@ export interface TestConnectionRequest {
   keyPath?: string;
   password?: string;
   passphrase?: string;
-  trustNewHost: boolean;
   timeoutSeconds: number;
   proxyType: ProxyType;
-  jumpHost?: string;
+  proxyHost?: string;
+  proxyPort?: number;
+  proxyUsername?: string;
+  proxyPassword?: string;
+  jumpSessions: string[];
+  trustedHosts: TrustedHostKey[];
 }
 
 export interface TestConnectionResult {
@@ -241,7 +251,7 @@ export interface ConnectSessionRequest {
   sessionId: string;
   cols: number;
   rows: number;
-  trustNewHost: boolean;
+  trustedHosts: TrustedHostKey[];
   /** Manual logging intent for this tab; omitted uses the session setting. */
   logOverride?: boolean;
 }

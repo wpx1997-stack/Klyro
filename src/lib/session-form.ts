@@ -421,7 +421,8 @@ export function validateTestConnection(
 /**
  * Builds a `test_connection` request from the editor form. Blank secrets are
  * omitted so an edited session falls back to its stored credential; `sessionId`
- * is present only in edit mode. `trustNewHost` always starts false.
+ * is present only in edit mode. `trustedHosts` starts empty; callers add the
+ * fingerprints the user explicitly confirms.
  */
 export function toTestConnectionRequest(
   state: SessionFormState,
@@ -432,9 +433,10 @@ export function toTestConnectionRequest(
     port: parsePort(state.port) ?? Number(state.port),
     user: state.user.trim(),
     authType: state.authType,
-    trustNewHost: false,
     timeoutSeconds: state.timeout,
     proxyType: state.proxyType,
+    jumpSessions: state.jumpSessions.map((id) => id.trim()).filter((id) => id !== ""),
+    trustedHosts: [],
   };
 
   if (sessionId) {
@@ -451,9 +453,22 @@ export function toTestConnectionRequest(
   } else if (state.password !== "") {
     request.password = state.password;
   }
-  const jumpHost = optionalText(state.jumpHost);
-  if (jumpHost) {
-    request.jumpHost = jumpHost;
+  if (state.proxyType !== "none") {
+    const proxyHost = optionalText(state.proxyHost);
+    if (proxyHost) {
+      request.proxyHost = proxyHost;
+    }
+    const proxyPort = parseOptionalPort(state.proxyPort);
+    if (proxyPort !== null) {
+      request.proxyPort = proxyPort;
+    }
+    const proxyUsername = optionalText(state.proxyUsername);
+    if (proxyUsername) {
+      request.proxyUsername = proxyUsername;
+    }
+    if (state.proxyPassword !== "") {
+      request.proxyPassword = state.proxyPassword;
+    }
   }
 
   return request;

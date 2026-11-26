@@ -14,9 +14,10 @@ function sampleRequest(): TestConnectionRequest {
     user: "deploy",
     authType: "password",
     password: "secret",
-    trustNewHost: false,
     timeoutSeconds: 10,
     proxyType: "none",
+    jumpSessions: [],
+    trustedHosts: [],
   };
 }
 
@@ -38,11 +39,11 @@ function mismatchError(): IpcError {
 
 describe("runConnectionTest", () => {
   it("retries only after trust is confirmed", async () => {
-    const calls: boolean[] = [];
+    const calls: number[] = [];
     const deps: ConnectionTestDeps = {
       test: async (request) => {
-        calls.push(request.trustNewHost);
-        if (!request.trustNewHost) {
+        calls.push(request.trustedHosts.length);
+        if (request.trustedHosts.length === 0) {
           throw unknownHostError();
         }
         return okResult();
@@ -51,14 +52,14 @@ describe("runConnectionTest", () => {
     };
 
     await expect(runConnectionTest(sampleRequest(), deps)).resolves.toEqual(okResult());
-    expect(calls).toEqual([false, true]);
+    expect(calls).toEqual([0, 1]);
   });
 
   it("passes the fingerprint details to the confirmation step", async () => {
     const confirmHostKey = vi.fn(async () => true);
     const deps: ConnectionTestDeps = {
       test: async (request) => {
-        if (!request.trustNewHost) {
+        if (request.trustedHosts.length === 0) {
           throw unknownHostError();
         }
         return okResult();
@@ -131,7 +132,7 @@ describe("runConnectionTest", () => {
     const confirmHostKey = vi.fn(async () => true);
     const deps: ConnectionTestDeps = {
       test: async (request) => {
-        if (!request.trustNewHost) {
+        if (request.trustedHosts.length === 0) {
           throw new IpcError("unknown_host_key", "未知主机密钥", {
             fingerprint: "SHA256:abc123",
           });
@@ -147,6 +148,77 @@ describe("runConnectionTest", () => {
       port: 22,
       fingerprint: "SHA256:abc123",
     });
+  });
+
+  it("accumulates each confirmed hop and only trusts exact fingerprints", async () => {
+    const requested: TestConnectionRequest["trustedHosts"][] = [];
+    const test = vi.fn(async (request: TestConnectionRequest) => {
+      requested.push(request.trustedHosts);
+      if (request.trustedHosts.length === 0) {
+        throw new IpcError("unknown_host_key", "未知", {
+          host: "jump",
+          port: 22,
+          fingerprint: "SHA256:jump",
+        });
+      }
+      if (request.trustedHosts.length === 1) {
+        throw new IpcError("unknown_host_key", "未知", {
+          host: "target",
+          port: 22,
+          fingerprint: "SHA256:target",
+        });
+      }
+      return okResult();
+    });
+
+    await runConnectionTest(sampleRequest(), {
+      test,
+      confirmHostKey: async () => true,
+    });
+    expect(requested).toEqual([
+      [],
+      [{ host: "jump", port: 22, fingerprint: "SHA256:jump" }],
+      [
+        { host: "jump", port: 22, fingerprint: "SHA256:jump" },
+        { host: "target", port: 22, fingerprint: "SHA256:target" },
+      ],
+    ]);
+  });
+
+  it("caps confirmations at ten jumps plus the target", async () => {
+    const confirmHostKey = vi.fn(async () => true);
+    const test = vi.fn(async (request: TestConnectionRequest) => {
+      if (request.trustedHosts.length >= 11) {
+        throw new IpcError("unknown_host_key", "未知", {
+          host: `h${request.trustedHosts.length}`,
+          port: 22,
+          fingerprint: `SHA256:${request.trustedHosts.length}`,
+        });
+      }
+      throw new IpcError("unknown_host_key", "未知", {
+        host: `h${request.trustedHosts.length}`,
+        port: 22,
+        fingerprint: `SHA256:${request.trustedHosts.length}`,
+      });
+    });
+    await expect(
+      runConnectionTest(sampleRequest(), { test, confirmHostKey }),
+    ).rejects.toMatchObject({ code: "unknown_host_key" });
+    expect(confirmHostKey).toHaveBeenCalledTimes(11);
+  });
+
+  it("does not loop when a trusted key is still reported unknown", async () => {
+    const confirmHostKey = vi.fn(async () => true);
+    const deps: ConnectionTestDeps = {
+      test: async () => {
+        throw unknownHostError();
+      },
+      confirmHostKey,
+    };
+    await expect(runConnectionTest(sampleRequest(), deps)).rejects.toMatchObject({
+      code: "unknown_host_key",
+    });
+    expect(confirmHostKey).toHaveBeenCalledTimes(1);
   });
 
   it("propagates non-host-key errors without confirming", async () => {
@@ -211,19 +283,29 @@ describe("testRequestFromSession", () => {
       user: "deploy",
       authType: "key",
       keyPath: "C:/keys/id_ed25519",
-      trustNewHost: false,
       timeoutSeconds: 15,
       proxyType: "none",
+      jumpSessions: [],
+      trustedHosts: [],
     });
     expect(request.password).toBeUndefined();
     expect(request.passphrase).toBeUndefined();
   });
 
-  it("keeps proxy and jump-host settings so the backend can report unsupported", () => {
+  it("keeps proxy and saved jump-chain settings for a real test", () => {
     const request = testRequestFromSession(
-      makeSession({ proxyType: "socks5", jumpHost: "jump@gateway:22" }),
+      makeSession({
+        proxyType: "socks5",
+        proxyHost: "proxy.local",
+        proxyPort: 1080,
+        proxyUsername: "proxy-user",
+        jumpSessions: ["j-1", "j-2"],
+      }),
     );
     expect(request.proxyType).toBe("socks5");
-    expect(request.jumpHost).toBe("jump@gateway:22");
+    expect(request.proxyHost).toBe("proxy.local");
+    expect(request.proxyPort).toBe(1080);
+    expect(request.proxyUsername).toBe("proxy-user");
+    expect(request.jumpSessions).toEqual(["j-1", "j-2"]);
   });
 });

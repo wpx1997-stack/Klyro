@@ -283,7 +283,7 @@ describe("TerminalController.openSession", () => {
       sessionId: "s1",
       cols: 100,
       rows: 30,
-      trustNewHost: false,
+      trustedHosts: [],
     });
     expect(api.calls[0].request.logOverride).toBeUndefined();
 
@@ -490,7 +490,7 @@ describe("TerminalController.openSession", () => {
     expect(views[0].disposed).toBe(false);
   });
 
-  it("confirms an unknown host key and retries with trustNewHost", async () => {
+  it("confirms an unknown host key and retries with its exact fingerprint", async () => {
     const confirmHostKey = vi.fn(async () => true);
     const { controller, workspaceStore, api } = setup({ confirmHostKey });
 
@@ -510,7 +510,9 @@ describe("TerminalController.openSession", () => {
       fingerprint: "SHA256:abc",
     });
     expect(api.calls).toHaveLength(2);
-    expect(api.calls[1].request.trustNewHost).toBe(true);
+    expect(api.calls[1].request.trustedHosts).toEqual([
+      { host: "10.0.0.8", port: 22, fingerprint: "SHA256:abc" },
+    ]);
 
     api.calls[1].resolve(result("term-2"));
     await opening;

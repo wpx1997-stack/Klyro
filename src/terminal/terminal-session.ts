@@ -25,8 +25,13 @@ import type {
   Session,
   TerminalCloseCause,
   TerminalEvent,
+  TrustedHostKey,
 } from "../ipc/types";
-import { hostKeyInfoFromError, type HostKeyInfo } from "../lib/connection-flow";
+import {
+  hostKeyInfoFromError,
+  MAX_TRUST_PROMPTS,
+  type HostKeyInfo,
+} from "../lib/connection-flow";
 import { el, showToast, type ToastKind } from "../lib/dom";
 import { DEFAULT_SETTINGS } from "../lib/settings-draft";
 import { parseOsc7 } from "../sftp/osc7";
@@ -793,7 +798,7 @@ export class TerminalController {
       sessionId: session.id,
       cols: size.cols,
       rows: size.rows,
-      trustNewHost: false,
+      trustedHosts: [],
       ...(tab?.logIntent !== null && tab?.logIntent !== undefined
         ? { logOverride: tab.logIntent }
         : {}),
@@ -806,25 +811,41 @@ export class TerminalController {
         (event) => this.handleEvent(bridge, event),
       );
 
-    try {
-      return await invoke(request);
-    } catch (error) {
-      const ipcError = toIpcError(error);
-      if (ipcError.code !== "unknown_host_key" || !allowTrust) {
-        throw ipcError;
+    let trusted: TrustedHostKey[] = [];
+    for (;;) {
+      try {
+        return await invoke({ ...request, trustedHosts: trusted });
+      } catch (error) {
+        const ipcError = toIpcError(error);
+        if (ipcError.code !== "unknown_host_key" || !allowTrust) {
+          throw ipcError;
+        }
+        const info = hostKeyInfoFromError(ipcError, session);
+        if (!info) {
+          throw ipcError;
+        }
+        if (
+          trusted.some(
+            (entry) =>
+              entry.host === info.host &&
+              entry.port === info.port &&
+              entry.fingerprint === info.fingerprint,
+          )
+        ) {
+          throw ipcError;
+        }
+        if (trusted.length >= MAX_TRUST_PROMPTS) {
+          throw ipcError;
+        }
+        const accepted = await this.confirmHostKey(info);
+        if (!accepted) {
+          throw ipcError;
+        }
+        if (!this.isBridgeCurrent(bridge)) {
+          throw ipcError;
+        }
+        trusted = [...trusted, info];
       }
-      const info = hostKeyInfoFromError(ipcError, session);
-      if (!info) {
-        throw ipcError;
-      }
-      const trusted = await this.confirmHostKey(info);
-      if (!trusted) {
-        throw ipcError;
-      }
-      if (!this.isBridgeCurrent(bridge)) {
-        throw ipcError;
-      }
-      return invoke({ ...request, trustNewHost: true });
     }
   }
 

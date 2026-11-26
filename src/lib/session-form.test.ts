@@ -418,9 +418,11 @@ describe("connection test request", () => {
       name: "",
       password: "",
       proxyType: "http",
-      proxyHost: "",
-      proxyPort: "",
-      jumpHost: "jump@gateway:22",
+      proxyHost: "proxy.local",
+      proxyPort: "3128",
+      proxyUsername: "proxy-user",
+      proxyPassword: "proxy-secret",
+      jumpSessions: ["j-1", "j-2"],
       timeout: 15,
     };
     expect(toTestConnectionRequest(form, "s-1")).toEqual({
@@ -429,10 +431,14 @@ describe("connection test request", () => {
       port: 22,
       user: "deploy",
       authType: "password",
-      trustNewHost: false,
       timeoutSeconds: 15,
       proxyType: "http",
-      jumpHost: "jump@gateway:22",
+      proxyHost: "proxy.local",
+      proxyPort: 3128,
+      proxyUsername: "proxy-user",
+      proxyPassword: "proxy-secret",
+      jumpSessions: ["j-1", "j-2"],
+      trustedHosts: [],
     });
   });
 

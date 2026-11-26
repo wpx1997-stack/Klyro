@@ -6,11 +6,14 @@
 //! the last terminal lease disappears.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use quickshell_core::{IncomingTunnel, SshClient, accept_request};
+use quickshell_core::{IncomingTunnel, SshClient, read_request, write_failure, write_success};
 use quickshell_store::{Forward, ForwardType};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite, copy_bidirectional};
@@ -24,6 +27,15 @@ use crate::services::connection::{ConnectionPlan, connect_plan};
 const MAX_CONNECTIONS: usize = 64;
 const CONNECTION_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Unique across host recreations. A per-session generation counter resets to
+/// zero when the last terminal closes, so stale async work could otherwise
+/// install into a fresh host.
+static NEXT_HOST_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_host_id() -> u64 {
+    NEXT_HOST_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 /// Runtime state shown in the network popover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -84,13 +96,13 @@ impl ForwardTransport for SshClient {
     async fn tcpip_forward(&self, bind: &str, port: u16) -> Result<u32, CommandError> {
         SshClient::tcpip_forward(self, bind, port)
             .await
-            .map_err(CommandError::from_core)
+            .map_err(|error| remote_forward_error(bind, port, error))
     }
 
     async fn cancel_tcpip_forward(&self, bind: &str, port: u16) -> Result<(), CommandError> {
         SshClient::cancel_tcpip_forward(self, bind, port)
             .await
-            .map_err(CommandError::from_core)
+            .map_err(|error| remote_forward_error(bind, port, error))
     }
 
     fn take_incoming_tunnels(&self) -> Option<mpsc::UnboundedReceiver<IncomingTunnel>> {
@@ -100,6 +112,17 @@ impl ForwardTransport for SshClient {
     fn is_closed(&self) -> bool {
         SshClient::is_closed(self)
     }
+}
+
+fn network_host(host: &str) -> &str {
+    host.trim().trim_start_matches('[').trim_end_matches(']')
+}
+
+fn remote_forward_error(bind: &str, port: u16, error: quickshell_core::CoreError) -> CommandError {
+    CommandError::new(
+        "forward",
+        format!("远端端口转发失败（{bind}:{port}）：{error}"),
+    )
 }
 
 struct RunningForward {
@@ -123,6 +146,7 @@ struct RuleRuntime {
 }
 
 struct SessionForwardHost {
+    host_id: u64,
     leases: HashSet<String>,
     plan: Arc<ConnectionPlan>,
     transport: Option<Arc<dyn ForwardTransport>>,
@@ -137,11 +161,17 @@ struct SessionForwardHost {
     client_error: Option<String>,
 }
 
+type ConnectFuture =
+    Pin<Box<dyn Future<Output = Result<Arc<dyn ForwardTransport>, CommandError>> + Send>>;
+type Connector = dyn Fn(Arc<ConnectionPlan>) -> ConnectFuture + Send + Sync;
+
 /// Per-session forwarding host. Cloning is cheap; all state is shared.
 #[derive(Clone)]
 pub struct ForwardManager {
     inner: Arc<Mutex<HashMap<String, SessionForwardHost>>>,
     known_hosts_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Test seam for deterministic connect races; production leaves it empty.
+    connector: Option<Arc<Connector>>,
 }
 
 impl ForwardManager {
@@ -149,6 +179,19 @@ impl ForwardManager {
         ForwardManager {
             inner: Arc::new(Mutex::new(HashMap::new())),
             known_hosts_lock,
+            connector: None,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_connector(
+        known_hosts_lock: Arc<tokio::sync::Mutex<()>>,
+        connector: Arc<Connector>,
+    ) -> Self {
+        ForwardManager {
+            inner: Arc::new(Mutex::new(HashMap::new())),
+            known_hosts_lock,
+            connector: Some(connector),
         }
     }
 
@@ -167,6 +210,7 @@ impl ForwardManager {
             let host = hosts
                 .entry(session_id.clone())
                 .or_insert_with(|| SessionForwardHost {
+                    host_id: next_host_id(),
                     leases: HashSet::new(),
                     plan: Arc::clone(&plan),
                     transport: None,
@@ -463,37 +507,49 @@ impl ForwardManager {
             return;
         }
         let generation = host.generation;
+        let host_id = host.host_id;
         let manager = self.clone();
         host.connect_task = Some(tokio::spawn(async move {
-            manager.run_connect(session_id, generation, plan).await;
+            manager
+                .run_connect(session_id, host_id, generation, plan)
+                .await;
         }));
     }
 
-    async fn run_connect(&self, session_id: String, generation: u64, plan: Arc<ConnectionPlan>) {
+    async fn run_connect(
+        &self,
+        session_id: String,
+        host_id: u64,
+        generation: u64,
+        plan: Arc<ConnectionPlan>,
+    ) {
         {
-            let mut hosts = self.inner.lock().await;
-            let Some(host) = hosts.get_mut(&session_id) else {
+            let hosts = self.inner.lock().await;
+            let Some(host) = hosts.get(&session_id) else {
                 return;
             };
-            if host.generation != generation {
+            if host.host_id != host_id || host.generation != generation {
                 return;
             }
-            host.connect_task = None;
         }
 
-        let result = connect_plan(&plan, &self.known_hosts_lock).await;
+        let result = match &self.connector {
+            Some(connector) => connector(Arc::clone(&plan)).await,
+            None => connect_plan(&plan, &self.known_hosts_lock)
+                .await
+                .map(|client| Arc::new(client) as Arc<dyn ForwardTransport>),
+        };
         let mut to_start = Vec::new();
         {
             let mut hosts = self.inner.lock().await;
             let Some(host) = hosts.get_mut(&session_id) else {
                 return;
             };
-            if host.generation != generation {
+            if host.host_id != host_id || host.generation != generation {
                 return;
             }
             match result {
-                Ok(client) => {
-                    let transport: Arc<dyn ForwardTransport> = Arc::new(client);
+                Ok(transport) => {
                     host.transport = Some(Arc::clone(&transport));
                     host.client_error = None;
                     let manager = self.clone();
@@ -501,7 +557,7 @@ impl ForwardManager {
                     let session = session_id.clone();
                     host.monitor_task = Some(tokio::spawn(async move {
                         manager
-                            .monitor_transport(session, generation, watcher)
+                            .monitor_transport(session, host_id, generation, watcher)
                             .await;
                     }));
                     for rule in host.rules.values_mut() {
@@ -523,6 +579,7 @@ impl ForwardManager {
                 }
                 Err(error) => {
                     host.client_error = Some(error.message.clone());
+                    host.connect_task = None;
                     for rule in host.rules.values_mut() {
                         if rule.state == ForwardState::Starting {
                             rule.state = ForwardState::Error;
@@ -536,11 +593,20 @@ impl ForwardManager {
         for forward in to_start {
             let _ = self.start_rule(&session_id, forward).await;
         }
+
+        let mut hosts = self.inner.lock().await;
+        if let Some(host) = hosts.get_mut(&session_id)
+            && host.host_id == host_id
+            && host.generation == generation
+        {
+            host.connect_task = None;
+        }
     }
 
     async fn monitor_transport(
         &self,
         session_id: String,
+        host_id: u64,
         generation: u64,
         transport: Arc<dyn ForwardTransport>,
     ) {
@@ -554,7 +620,7 @@ impl ForwardManager {
                 let Some(host) = hosts.get_mut(&session_id) else {
                     return;
                 };
-                if host.generation != generation {
+                if host.host_id != host_id || host.generation != generation {
                     return;
                 }
                 host.transport = None;
@@ -583,7 +649,7 @@ impl ForwardManager {
     }
 
     async fn start_rule(&self, session_id: &str, forward: Forward) -> Result<(), CommandError> {
-        let (transport, generation) = {
+        let (transport, host_id, generation) = {
             let hosts = self.inner.lock().await;
             let Some(host) = hosts.get(session_id) else {
                 return Err(CommandError::new("not_found", "会话未连接"));
@@ -594,20 +660,20 @@ impl ForwardManager {
                 .filter(|transport| !transport.is_closed())
                 .cloned()
                 .ok_or_else(|| CommandError::new("not_found", "转发连接尚未就绪"))?;
-            (transport, host.generation)
+            (transport, host.host_id, host.generation)
         };
 
         match forward.r#type {
             ForwardType::Local => {
-                self.start_local(session_id, forward, transport, generation)
+                self.start_local(session_id, forward, transport, host_id, generation)
                     .await
             }
             ForwardType::Socks5 => {
-                self.start_socks(session_id, forward, transport, generation)
+                self.start_socks(session_id, forward, transport, host_id, generation)
                     .await
             }
             ForwardType::Remote => {
-                self.start_remote(session_id, forward, transport, generation)
+                self.start_remote(session_id, forward, transport, host_id, generation)
                     .await
             }
         }
@@ -616,12 +682,16 @@ impl ForwardManager {
     async fn ensure_dispatcher(
         &self,
         session_id: &str,
+        host_id: u64,
         transport: Arc<dyn ForwardTransport>,
     ) -> bool {
         let mut hosts = self.inner.lock().await;
         let Some(host) = hosts.get_mut(session_id) else {
             return false;
         };
+        if host.host_id != host_id {
+            return false;
+        }
         if host.dispatcher_task.is_some() {
             return true;
         }
@@ -648,9 +718,10 @@ impl ForwardManager {
         session_id: &str,
         forward: Forward,
         transport: Arc<dyn ForwardTransport>,
+        host_id: u64,
         generation: u64,
     ) -> Result<(), CommandError> {
-        let bind = forward.bind.trim().to_owned();
+        let bind = network_host(&forward.bind).to_owned();
         let port = u16::try_from(forward.local_port)
             .map_err(|_| CommandError::new("invalid_input", "远端监听端口无效"))?;
         let target_host = forward
@@ -663,11 +734,16 @@ impl ForwardManager {
             .ok_or_else(|| CommandError::new("invalid_input", "本地目标端口无效"))?;
 
         if !self
-            .ensure_dispatcher(session_id, Arc::clone(&transport))
+            .ensure_dispatcher(session_id, host_id, Arc::clone(&transport))
             .await
         {
-            self.set_rule_error(session_id, &forward.id, "无法注册远端转发通道".into())
-                .await;
+            self.set_rule_error(
+                session_id,
+                host_id,
+                &forward.id,
+                "无法注册远端转发通道".into(),
+            )
+            .await;
             return Err(CommandError::new("internal", "无法注册远端转发通道"));
         }
 
@@ -676,14 +752,24 @@ impl ForwardManager {
             let Some(host) = hosts.get(session_id) else {
                 return Err(CommandError::new("not_found", "会话未连接"));
             };
-            if host.generation != generation {
+            if host.host_id != host_id || host.generation != generation {
                 return Err(CommandError::new("not_found", "会话已重置"));
             }
             Arc::clone(&host.incoming_routes)
         };
         let (route_tx, route_rx) = mpsc::unbounded_channel();
-        if let Ok(mut routes) = routes.lock() {
-            routes.insert(port, route_tx);
+        let inserted = match routes.lock() {
+            Ok(mut routes) if !routes.contains_key(&port) => {
+                routes.insert(port, route_tx);
+                true
+            }
+            _ => false,
+        };
+        if !inserted {
+            let message = format!("远端监听端口 {port} 已被另一条转发占用");
+            self.set_rule_error(session_id, host_id, &forward.id, message.clone())
+                .await;
+            return Err(CommandError::new("conflict", message));
         }
 
         let actual_port = match transport.tcpip_forward(&bind, port).await {
@@ -692,7 +778,7 @@ impl ForwardManager {
                 if let Ok(mut routes) = routes.lock() {
                     routes.remove(&port);
                 }
-                self.set_rule_error(session_id, &forward.id, error.message.clone())
+                self.set_rule_error(session_id, host_id, &forward.id, error.message.clone())
                     .await;
                 return Err(error);
             }
@@ -720,6 +806,7 @@ impl ForwardManager {
         ));
         self.install_running(
             session_id,
+            host_id,
             &forward.id,
             generation,
             RunningForward {
@@ -741,9 +828,10 @@ impl ForwardManager {
         session_id: &str,
         forward: Forward,
         transport: Arc<dyn ForwardTransport>,
+        host_id: u64,
         generation: u64,
     ) -> Result<(), CommandError> {
-        let bind = forward.bind.trim();
+        let bind = network_host(&forward.bind);
         let port = u16::try_from(forward.local_port)
             .map_err(|_| CommandError::new("invalid_input", "本地端口无效"))?;
         let listener = match TcpListener::bind((bind, port)).await {
@@ -751,6 +839,7 @@ impl ForwardManager {
             Err(error) => {
                 self.set_rule_error(
                     session_id,
+                    host_id,
                     &forward.id,
                     format!("无法监听 {bind}:{port}：{error}"),
                 )
@@ -763,7 +852,10 @@ impl ForwardManager {
         };
         let target_host = forward
             .remote_host
-            .clone()
+            .as_deref()
+            .map(network_host)
+            .filter(|host| !host.is_empty())
+            .map(str::to_owned)
             .ok_or_else(|| CommandError::new("invalid_input", "远端主机不能为空"))?;
         let target_port = forward
             .remote_port
@@ -779,6 +871,7 @@ impl ForwardManager {
         ));
         self.install_running(
             session_id,
+            host_id,
             &forward.id,
             generation,
             RunningForward {
@@ -795,9 +888,10 @@ impl ForwardManager {
         session_id: &str,
         forward: Forward,
         transport: Arc<dyn ForwardTransport>,
+        host_id: u64,
         generation: u64,
     ) -> Result<(), CommandError> {
-        let bind = forward.bind.trim();
+        let bind = network_host(&forward.bind);
         let port = u16::try_from(forward.local_port)
             .map_err(|_| CommandError::new("invalid_input", "本地端口无效"))?;
         let listener = match TcpListener::bind((bind, port)).await {
@@ -805,6 +899,7 @@ impl ForwardManager {
             Err(error) => {
                 self.set_rule_error(
                     session_id,
+                    host_id,
                     &forward.id,
                     format!("无法监听 {bind}:{port}：{error}"),
                 )
@@ -819,6 +914,7 @@ impl ForwardManager {
         let task = tokio::spawn(run_socks_listener(listener, transport, cancel_rx));
         self.install_running(
             session_id,
+            host_id,
             &forward.id,
             generation,
             RunningForward {
@@ -833,6 +929,7 @@ impl ForwardManager {
     async fn install_running(
         &self,
         session_id: &str,
+        host_id: u64,
         forward_id: &str,
         generation: u64,
         running: RunningForward,
@@ -841,7 +938,9 @@ impl ForwardManager {
             let mut hosts = self.inner.lock().await;
             match hosts.get_mut(session_id) {
                 None => Some(running),
-                Some(host) if host.generation != generation => Some(running),
+                Some(host) if host.host_id != host_id || host.generation != generation => {
+                    Some(running)
+                }
                 Some(host) => match host.rules.get_mut(forward_id) {
                     Some(rule) if rule.state == ForwardState::Starting => {
                         rule.running = Some(running);
@@ -860,9 +959,16 @@ impl ForwardManager {
         Ok(())
     }
 
-    async fn set_rule_error(&self, session_id: &str, forward_id: &str, message: String) {
+    async fn set_rule_error(
+        &self,
+        session_id: &str,
+        host_id: u64,
+        forward_id: &str,
+        message: String,
+    ) {
         let mut hosts = self.inner.lock().await;
         if let Some(host) = hosts.get_mut(session_id)
+            && host.host_id == host_id
             && let Some(rule) = host.rules.get_mut(forward_id)
         {
             rule.state = ForwardState::Error;
@@ -997,17 +1103,30 @@ async fn handle_socks_connection_with_timeout<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Ok(target) = tokio::time::timeout(handshake_timeout, accept_request(&mut stream)).await
+    let Ok(target) = tokio::time::timeout(handshake_timeout, read_request(&mut stream)).await
     else {
         return;
     };
     let Ok(target) = target else {
         return;
     };
-    if let Ok(tunnel) = transport.direct_tcpip(&target.host, target.port).await {
-        let mut tunnel = tunnel;
-        let _ = copy_bidirectional(&mut stream, &mut tunnel).await;
+    let tunnel = match tokio::time::timeout(
+        handshake_timeout,
+        transport.direct_tcpip(&target.host, target.port),
+    )
+    .await
+    {
+        Ok(Ok(tunnel)) => tunnel,
+        _ => {
+            let _ = write_failure(&mut stream, 0x05).await;
+            return;
+        }
+    };
+    if write_success(&mut stream).await.is_err() {
+        return;
     }
+    let mut tunnel = tunnel;
+    let _ = copy_bidirectional(&mut stream, &mut tunnel).await;
 }
 
 async fn run_remote_listener(
@@ -1048,7 +1167,8 @@ mod tests {
     use crate::services::connection::ConnectionPlan;
     use async_trait::async_trait;
     use quickshell_core::{
-        AsyncStream, AuthMethod, ConnectConfig, ConnectionChain, IncomingTunnel, KnownHosts,
+        AsyncStream, AuthMethod, ConnectConfig, ConnectionChain, CoreError, IncomingTunnel,
+        KnownHosts,
     };
     use quickshell_store::{Forward, ForwardType};
     use secrecy::SecretString;
@@ -1064,6 +1184,7 @@ mod tests {
         closed: Arc<AtomicBool>,
         dropped: Arc<AtomicBool>,
         cancelled: Arc<AtomicBool>,
+        fail_direct: Arc<AtomicBool>,
         incoming: StdMutex<Option<tokio::sync::mpsc::UnboundedReceiver<IncomingTunnel>>>,
     }
 
@@ -1082,11 +1203,16 @@ mod tests {
             self.closed.store(true, Ordering::SeqCst);
         }
 
+        fn fail_direct_tunnels(&self) {
+            self.fail_direct.store(true, Ordering::SeqCst);
+        }
+
         fn new() -> Arc<Self> {
             Arc::new(FakeTransport {
                 closed: Arc::new(AtomicBool::new(false)),
                 dropped: Arc::new(AtomicBool::new(false)),
                 cancelled: Arc::new(AtomicBool::new(false)),
+                fail_direct: Arc::new(AtomicBool::new(false)),
                 incoming: StdMutex::new(None),
             })
         }
@@ -1099,6 +1225,9 @@ mod tests {
             _host: &str,
             _port: u16,
         ) -> Result<Box<dyn AsyncStream>, CommandError> {
+            if self.fail_direct.load(Ordering::SeqCst) {
+                return Err(CommandError::new("io", "forced tunnel failure"));
+            }
             let (client, mut server) = tokio::io::duplex(64 * 1024);
             tokio::spawn(async move {
                 let mut buffer = vec![0u8; 8192];
@@ -1196,6 +1325,7 @@ mod tests {
         hosts.insert(
             "s-1".into(),
             super::SessionForwardHost {
+                host_id: super::next_host_id(),
                 leases: HashSet::new(),
                 plan: plan("s-1"),
                 transport: Some(transport),
@@ -1304,6 +1434,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn socks_reports_failure_when_the_ssh_channel_cannot_open() {
+        let transport = FakeTransport::new();
+        transport.fail_direct_tunnels();
+        let (mut peer, server) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(super::handle_socks_connection_with_timeout(
+            server,
+            transport,
+            Duration::from_millis(100),
+        ));
+
+        peer.write_all(&[5, 1, 0]).await.unwrap();
+        let mut method = [0u8; 2];
+        peer.read_exact(&mut method).await.unwrap();
+        assert_eq!(method, [5, 0]);
+        peer.write_all(&[5, 1, 0, 3, 12]).await.unwrap();
+        peer.write_all(b"echo.invalid").await.unwrap();
+        peer.write_all(&22u16.to_be_bytes()).await.unwrap();
+        let mut reply = [0u8; 10];
+        peer.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply[1], 0x05);
+    }
+
+    #[tokio::test]
     async fn socks_handshake_timeout_does_not_close_an_active_tunnel() {
         let transport = FakeTransport::new();
         let (mut peer, server) = tokio::io::duplex(64 * 1024);
@@ -1331,6 +1484,100 @@ mod tests {
         assert_eq!(&buffer, b"ping");
         drop(peer);
         let _ = task.await;
+    }
+
+    fn delayed_connector(
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+        gate: Arc<tokio::sync::Notify>,
+        transport: Arc<FakeTransport>,
+    ) -> Arc<super::Connector> {
+        Arc::new(move |_plan| {
+            let calls = Arc::clone(&calls);
+            let gate = Arc::clone(&gate);
+            let transport = Arc::clone(&transport);
+            Box::pin(async move {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    gate.notified().await;
+                }
+                Ok(transport as Arc<dyn ForwardTransport>)
+            })
+        })
+    }
+
+    #[tokio::test]
+    async fn start_during_connect_shares_one_connection_and_starts_pending_rule() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let transport = FakeTransport::new();
+        let manager = ForwardManager::with_connector(
+            Arc::new(Mutex::new(())),
+            delayed_connector(Arc::clone(&calls), Arc::clone(&gate), transport),
+        );
+        let first_port = free_port();
+        let second_port = free_port();
+        let first = rule("f-1", ForwardType::Local, i64::from(first_port));
+        let mut second = rule("f-2", ForwardType::Local, i64::from(second_port));
+        second.enabled = false;
+
+        manager
+            .acquire("t-1".into(), plan("s-1"), vec![first])
+            .await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while calls.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("connect should start");
+
+        manager.start("s-1", second, plan("s-1")).await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        gate.notify_one();
+
+        wait_state(&manager, "f-1", ForwardState::Running).await;
+        wait_state(&manager, "f-2", ForwardState::Running).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        manager.remove_session("s-1").await;
+    }
+
+    #[tokio::test]
+    async fn last_close_during_connect_rebuilds_a_fresh_host() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let transport = FakeTransport::new();
+        let manager = ForwardManager::with_connector(
+            Arc::new(Mutex::new(())),
+            delayed_connector(Arc::clone(&calls), Arc::clone(&gate), transport),
+        );
+        let port = free_port();
+        manager
+            .acquire(
+                "t-1".into(),
+                plan("s-1"),
+                vec![rule("f-1", ForwardType::Local, i64::from(port))],
+            )
+            .await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while calls.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("connect should start");
+
+        manager.release("t-1").await;
+        assert!(manager.runtime().await.is_empty());
+
+        manager
+            .acquire(
+                "t-2".into(),
+                plan("s-1"),
+                vec![rule("f-1", ForwardType::Local, i64::from(port))],
+            )
+            .await;
+        wait_state(&manager, "f-1", ForwardState::Running).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        manager.remove_session("s-1").await;
     }
 
     #[tokio::test]
@@ -1423,6 +1670,40 @@ mod tests {
             }
         });
         (port, task)
+    }
+
+    #[tokio::test]
+    async fn duplicate_remote_listen_port_does_not_break_the_running_rule() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let transport = FakeTransport::new();
+        let (_incoming_tx, incoming_rx) = tokio::sync::mpsc::unbounded_channel();
+        transport.set_incoming(incoming_rx);
+        insert_host(&manager, Arc::clone(&transport)).await;
+        let port = free_port();
+        let mut first = rule("f-1", ForwardType::Remote, i64::from(port));
+        first.remote_host = Some("127.0.0.1".into());
+        first.remote_port = Some(22);
+        manager
+            .acquire("t-1".into(), plan("s-1"), vec![first])
+            .await;
+        wait_state(&manager, "f-1", ForwardState::Running).await;
+
+        let mut second = rule("f-2", ForwardType::Remote, i64::from(port));
+        second.remote_host = Some("127.0.0.1".into());
+        second.remote_port = Some(22);
+        let error = manager.start("s-1", second, plan("s-1")).await.unwrap_err();
+        assert_eq!(error.code, "conflict");
+        assert_eq!(
+            manager.runtime().await[0]
+                .forwards
+                .iter()
+                .find(|rule| rule.forward_id == "f-1")
+                .unwrap()
+                .state,
+            ForwardState::Running
+        );
+        assert!(!transport.cancelled.load(Ordering::SeqCst));
+        manager.remove_session("s-1").await;
     }
 
     #[tokio::test]
@@ -1622,6 +1903,18 @@ mod tests {
             manager.runtime().await[0].forwards[0].state,
             ForwardState::Stopped
         );
+    }
+
+    #[test]
+    fn remote_forward_errors_keep_the_bind_and_reason() {
+        let error = super::remote_forward_error(
+            "127.0.0.1",
+            8080,
+            CoreError::Io(std::io::Error::other("request denied")),
+        );
+        assert_eq!(error.code, "forward");
+        assert!(error.message.contains("127.0.0.1:8080"));
+        assert!(error.message.contains("request denied"));
     }
 
     #[tokio::test]

@@ -16,9 +16,10 @@ pub struct Socks5Target {
     pub port: u16,
 }
 
-/// Performs the SOCKS5 greeting and CONNECT request, then writes a success
-/// reply. Returns the target the caller must dial through SSH.
-pub async fn accept_request<S>(stream: &mut S) -> Result<Socks5Target, CoreError>
+/// Performs the SOCKS5 greeting and CONNECT request. Writes a failure reply for
+/// malformed/unsupported requests, but never writes success: the caller must
+/// open its tunnel first.
+pub async fn read_request<S>(stream: &mut S) -> Result<Socks5Target, CoreError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -89,8 +90,34 @@ where
         return Err(protocol_error("SOCKS5 目标端口无效"));
     }
 
-    write_reply(stream, 0x00).await?;
     Ok(Socks5Target { host, port })
+}
+
+/// Convenience helper for tests and non-managed callers that can dial before
+/// replying; the forwarding manager uses [`read_request`] + [`write_success`].
+pub async fn accept_request<S>(stream: &mut S) -> Result<Socks5Target, CoreError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let target = read_request(stream).await?;
+    write_success(stream).await?;
+    Ok(target)
+}
+
+/// Writes a success reply after the tunnel is ready.
+pub async fn write_success<S>(stream: &mut S) -> io::Result<()>
+where
+    S: AsyncWrite + Unpin,
+{
+    write_reply(stream, 0x00).await
+}
+
+/// Writes a failure reply (SOCKS5 REP code).
+pub async fn write_failure<S>(stream: &mut S, reply: u8) -> io::Result<()>
+where
+    S: AsyncWrite + Unpin,
+{
+    write_reply(stream, reply).await
 }
 
 async fn write_reply<S>(stream: &mut S, reply: u8) -> io::Result<()>

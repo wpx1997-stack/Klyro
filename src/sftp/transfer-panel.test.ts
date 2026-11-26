@@ -217,11 +217,32 @@ describe("TransferPanel", () => {
 
   it("keeps file rows name-first without horizontal scrolling", () => {
     const fileRule = /\.qs-transfer-file\s*\{([^}]*)\}/.exec(sftpCss)?.[1] ?? "";
-    expect(fileRule).toContain("12px minmax(0, 1fr) auto 18px");
+    expect(fileRule).toContain("14px minmax(0, 1fr) auto 22px");
     const bodyRule =
       /\.qs-sftp-transfers-body\s*\{([^}]*)\}/.exec(sftpCss)?.[1] ?? "";
     expect(bodyRule).toContain("overflow-x: hidden");
     expect(sftpCss).not.toContain(".qs-transfer-file-progress");
+  });
+
+  it("hides hidden header buttons despite the button display rule", () => {
+    expect(sftpCss).toMatch(
+      /\.qs-sftp-transfers \[hidden\]\s*\{[^}]*display:\s*none/s,
+    );
+  });
+
+  it("uses roomier transfer typography and spacing", () => {
+    const panelRule =
+      /\.qs-sftp-transfers\s*\{([^}]*)\}/.exec(sftpCss)?.[1] ?? "";
+    expect(panelRule).toContain("font-size: var(--qs-fs-md)");
+    const headRule =
+      /\.qs-sftp-transfers-head\s*\{([^}]*)\}/.exec(sftpCss)?.[1] ?? "";
+    expect(headRule).toContain("min-height: 40px");
+    const titleRule =
+      /\.qs-sftp-transfers-title\s*\{([^}]*)\}/.exec(sftpCss)?.[1] ?? "";
+    expect(titleRule).toContain("font-size: var(--qs-fs-lg)");
+    const emptyRule =
+      /\.qs-transfer-empty\s*\{([^}]*)\}/.exec(sftpCss)?.[1] ?? "";
+    expect(emptyRule).toContain("font-size: var(--qs-fs-md)");
   });
 
   it("renders skipped/cancelled rows once without pretending they were zero-byte transfers", () => {

@@ -266,8 +266,8 @@ describe("TransferPopover", () => {
     );
     const rule = /\.qs-transfer-popover\s*\{([^}]*)\}/.exec(sftpCss)?.[1] ?? "";
     expect(rule).toContain("position: fixed");
-    expect(rule).toContain("width: min(420px, calc(100vw - 24px))");
-    expect(rule).toContain("max-height: min(60vh, 520px)");
+    expect(rule).toContain("width: min(480px, calc(100vw - 24px))");
+    expect(rule).toContain("max-height: min(64vh, 560px)");
     expect(rule).toContain("z-index: var(--qs-z-popover)");
     expect(tokensCss).toContain("--qs-z-popover: 100;");
   });

@@ -142,19 +142,19 @@
   }
   .qs-transfer-badge {
     position: absolute;
-    top: 1px;
-    right: 0;
-    min-width: 13px;
-    height: 13px;
+    top: 0;
+    right: -2px;
+    min-width: 15px;
+    height: 15px;
     padding: 0 3px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 7px;
+    border-radius: 8px;
     background: var(--qs-color-accent);
     color: var(--qs-color-text-inverse);
     font-family: var(--qs-font-mono);
-    font-size: var(--qs-fs-xs);
+    font-size: var(--qs-fs-sm);
     line-height: 1;
     pointer-events: none;
   }

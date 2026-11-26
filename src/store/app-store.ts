@@ -65,7 +65,7 @@ export class AppStore {
         settings,
         loading: false,
         error: null,
-        credentialWarning: sessions.some((s) => s.credentialState === "unavailable"),
+        credentialWarning: hasUnavailableCredential(sessions),
       });
     } catch (error) {
       // Keep previously loaded data; only surface the error.
@@ -188,11 +188,25 @@ export class AppStore {
     }
   }
 
-  /** Deletes a session and removes it from the in-memory list. */
+  /**
+   * Deletes a session and removes it from the in-memory list. Dependent jump
+   * chains are stripped locally because the backend cascade only changes the
+   * database rows.
+   */
   async deleteSession(id: string): Promise<void> {
     try {
       await this.api.deleteSession(id);
-      this.setSessions(this.state.sessions.filter((session) => session.id !== id));
+      const sessions = this.state.sessions
+        .filter((session) => session.id !== id)
+        .map((session) =>
+          session.jumpSessions.includes(id)
+            ? {
+                ...session,
+                jumpSessions: session.jumpSessions.filter((jump) => jump !== id),
+              }
+            : session,
+        );
+      this.setSessions(sessions);
     } catch (error) {
       throw toIpcError(error);
     }
@@ -310,7 +324,11 @@ export class AppStore {
 }
 
 function hasUnavailableCredential(sessions: readonly Session[]): boolean {
-  return sessions.some((session) => session.credentialState === "unavailable");
+  return sessions.some(
+    (session) =>
+      session.credentialState === "unavailable" ||
+      session.proxyCredentialState === "unavailable",
+  );
 }
 
 /** Mirrors the backend's `sort_order, name` ordering for local inserts. */

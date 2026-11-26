@@ -197,6 +197,17 @@ describe("AppStore", () => {
     expect(store.snapshot().credentialWarning).toBe(true);
   });
 
+  it("sets credentialWarning when only a proxy credential is unavailable", async () => {
+    const api = makeApi({
+      listSessions: vi.fn(async () => [
+        makeSession({ id: "s-1", proxyCredentialState: "unavailable" }),
+      ]),
+    });
+    const store = new AppStore(api);
+    await store.loadAll();
+    expect(store.snapshot().credentialWarning).toBe(true);
+  });
+
   it("clears credentialWarning when no session is unavailable", async () => {
     const api = makeApi({
       listSessions: vi.fn(async () => [makeSession({ id: "s-1" })]),
@@ -465,6 +476,26 @@ describe("AppStore", () => {
 
     expect(store.snapshot().sessions).toEqual([]);
     expect(deleteSession).toHaveBeenCalledWith("s-1");
+  });
+
+  it("strips a deleted jump session from cached chains", async () => {
+    const jump = makeSession({ id: "j-1", name: "jump" });
+    const target = makeSession({
+      id: "s-1",
+      name: "target",
+      jumpSessions: ["j-1", "j-2"],
+    });
+    const store = new AppStore(makeApi({
+      listSessions: vi.fn(async () => [jump, target]),
+      deleteSession: vi.fn(async () => {}),
+    }));
+    await store.loadAll();
+
+    await store.deleteSession("j-1");
+
+    const cached = store.snapshot().sessions[0];
+    expect(cached.id).toBe("s-1");
+    expect(cached.jumpSessions).toEqual(["j-2"]);
   });
 
   it("persists settings and caches the backend-sanitized snapshot", async () => {

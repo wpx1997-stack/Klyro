@@ -1,11 +1,11 @@
 /**
  * Session editor dialog.
  *
- * M2 ships the shell and functional basic, network, forwarding and terminal
- * tabs. Terminal settings, `defaultPath` and `startCommand` are live;
- * forwarding rules are saved but not executed until M5. Secrets stay in memory
- * only: blank passwords/passphrases are omitted from the DTO so the backend
- * keeps whatever is in the OS credential store.
+ * Ships the basic, network, forwarding and terminal tabs. Network settings
+ * feed the real proxy/jump connection chain; forwarding rules auto-start on
+ * connect and are controlled from the topbar network popover. Secrets stay in
+ * memory only: blank passwords/passphrases are omitted from the DTO so the
+ * backend keeps whatever is in the OS credential store.
  */
 
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -185,14 +185,12 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     formMode === "update" &&
     state.credentialState === "unavailable" &&
     editing?.authType === "password";
-  const storedProxyPassword =
-    formMode === "update" &&
-    state.proxyType !== "none" &&
-    state.proxyCredentialState === "present";
-  const proxyPasswordUnavailable =
-    formMode === "update" &&
-    state.proxyType !== "none" &&
-    state.proxyCredentialState === "unavailable";
+  const proxyCredentialPresent =
+    formMode === "update" && state.proxyCredentialState === "present";
+  const proxyCredentialMissing =
+    formMode === "update" && state.proxyCredentialState === "missing";
+  const proxyCredentialUnavailable =
+    formMode === "update" && state.proxyCredentialState === "unavailable";
 
   const fieldErrors = new Map<SessionFormField, FieldHandle>();
 
@@ -461,14 +459,19 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   }
 
   function syncProxyPasswordHint(): void {
+    const usernameActive =
+      state.proxyType !== "none" && state.proxyUsername.trim() !== "";
+    const stored = usernameActive && proxyCredentialPresent;
     if (state.clearProxyPassword) {
       proxyPasswordField.setHint("保存后将清除已保存的代理密码");
-    } else if (proxyPasswordUnavailable && state.proxyPassword === "") {
+    } else if (usernameActive && proxyCredentialUnavailable && state.proxyPassword === "") {
       proxyPasswordField.setHint("凭据库暂不可用，留空保存将保留已保存的代理密码");
-    } else if (storedProxyPassword && state.proxyPassword === "") {
+    } else if (stored && state.proxyPassword === "") {
       proxyPasswordField.setHint("已保存，留空保持不变");
-    } else if (storedProxyPassword && state.proxyPassword !== "") {
+    } else if (stored && state.proxyPassword !== "") {
       proxyPasswordField.setHint("保存后将替换已保存的代理密码");
+    } else if (usernameActive && proxyCredentialMissing && state.proxyPassword === "") {
+      proxyPasswordField.setHint("尚未保存代理密码；留空将使用空密码");
     } else if (state.proxyPassword !== "") {
       proxyPasswordField.setHint("保存后将写入本机凭据库");
     } else {
@@ -479,7 +482,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
         ? "SOCKS5 使用 RFC 1929 用户名/密码；留空表示不认证。"
         : "HTTP 使用 Basic 认证；留空表示不认证。",
     );
-    proxyPasswordTools.hidden = !storedProxyPassword;
+    proxyPasswordTools.hidden = !stored;
     proxyPasswordClear.disabled = state.clearProxyPassword;
   }
 
@@ -718,6 +721,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
         state.jumpSessions[index],
         state.jumpSessions[index - 1],
       ];
+      invalidateConnectionStatus();
       renderJumpRows();
       jumpRows[index - 1]?.focus();
     });
@@ -734,6 +738,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
         state.jumpSessions[index],
         state.jumpSessions[index + 1],
       ];
+      invalidateConnectionStatus();
       renderJumpRows();
       jumpRows[index + 1]?.focus();
     });
@@ -745,6 +750,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     remove.addEventListener("click", () => {
       state.jumpSessions.splice(index, 1);
       jumpField.setError(undefined);
+      invalidateConnectionStatus();
       renderJumpRows();
       addJumpButton.focus();
     });
@@ -775,6 +781,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   addJumpButton.addEventListener("click", () => {
     state.jumpSessions.push("");
     jumpField.setError(undefined);
+    invalidateConnectionStatus();
     renderJumpRows();
     jumpRows[jumpRows.length - 1]?.focus();
   });

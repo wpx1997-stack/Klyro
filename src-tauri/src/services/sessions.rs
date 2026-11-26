@@ -150,7 +150,18 @@ pub fn create(
             clear_proxy_password,
         },
     )?;
-    apply_secret_changes(vault, &changes)?;
+    if let Err(error) = apply_secret_changes(vault, &changes) {
+        let primary = CommandError::from(error);
+        let accounts: Vec<String> = changes
+            .set
+            .iter()
+            .map(|(account, _)| account.clone())
+            .collect();
+        return match delete_secret_accounts(vault, accounts.iter().map(String::as_str)) {
+            Ok(()) => Err(primary),
+            Err(_) => Err(compensation_failure("创建会话", &id, &primary.code)),
+        };
+    }
 
     match store.create_session(&id, &input) {
         Ok(created) => {
@@ -554,6 +565,8 @@ mod tests {
         /// When set, `set` fails only for this exact account (used to simulate
         /// a partial apply: deletes succeed, but writing the new secret fails).
         fail_set_account: Option<String>,
+        /// When set, `set` fails for any account ending with this suffix.
+        fail_set_account_suffix: Option<String>,
         /// When set, the first `delete` for this exact account fails.
         fail_delete_account_once: Option<String>,
         delete_once_used: AtomicBool,
@@ -619,7 +632,13 @@ mod tests {
         }
 
         fn set(&self, account: &str, secret: &SecretString) -> Result<(), VaultError> {
-            if self.fail_set || self.fail_set_account.as_deref() == Some(account) {
+            if self.fail_set
+                || self.fail_set_account.as_deref() == Some(account)
+                || self
+                    .fail_set_account_suffix
+                    .as_deref()
+                    .is_some_and(|suffix| account.ends_with(suffix))
+            {
                 return Err(VaultError::Unavailable("forced".into()));
             }
             if let Some(inner) = &self.inner {
@@ -798,6 +817,28 @@ mod tests {
         let err = create(&mut store, &vault, sample_form()).unwrap_err();
         assert_eq!(err.code, "database");
         assert_eq!(vault.secret_count(), 0);
+        assert!(store.list_sessions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn create_rolls_back_an_already_written_password_when_proxy_password_fails() {
+        let mut store = Store::open_in_memory().unwrap();
+        let inner = Arc::new(MemoryCredentialStore::default());
+        let vault = FailingVault {
+            fail_set_account_suffix: Some(":proxy-password".into()),
+            inner: Some(Arc::clone(&inner)),
+            ..Default::default()
+        };
+        let mut form = sample_form();
+        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_host = Some("proxy.local".into());
+        form.proxy_port = Some(3128);
+        form.proxy_username = Some("proxy-user".into());
+        form.proxy_password = Some("proxy-secret".into());
+
+        let error = create(&mut store, &vault, form).unwrap_err();
+        assert_eq!(error.code, "credential");
+        assert_eq!(inner.secret_count(), 0);
         assert!(store.list_sessions().unwrap().is_empty());
     }
 

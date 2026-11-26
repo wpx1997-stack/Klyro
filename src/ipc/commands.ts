@@ -13,6 +13,7 @@ import type {
   ConnectSessionResult,
   DirListing,
   Folder,
+  NetworkSession,
   RemoteEntry,
   Session,
   SessionForm,
@@ -150,6 +151,9 @@ export interface AppApi {
   stopAllLogTails(): Promise<void>;
   /** File/folder paths copied in Explorer; empty for text/image clipboards. */
   readClipboardFiles(): Promise<string[]>;
+  listNetworkStatus(): Promise<NetworkSession[]>;
+  startForward(sessionId: string, forwardId: string): Promise<void>;
+  stopForward(sessionId: string, forwardId: string): Promise<void>;
   testConnection(request: TestConnectionRequest): Promise<TestConnectionResult>;
   /**
    * Opens a real PTY. Both channels must exist before invoking so the first
@@ -214,6 +218,11 @@ export const api: AppApi & SftpApi = {
   stopLogTail: (tailId) => call<void>("stop_log_tail", { tailId }),
   stopAllLogTails: () => call<void>("stop_all_log_tails"),
   readClipboardFiles: () => call<string[]>("read_clipboard_files"),
+  listNetworkStatus: () => call<NetworkSession[]>("list_network_status"),
+  startForward: (sessionId, forwardId) =>
+    call<void>("start_forward", { sessionId, forwardId }),
+  stopForward: (sessionId, forwardId) =>
+    call<void>("stop_forward", { sessionId, forwardId }),
   testConnection: (request) => call<TestConnectionResult>("test_connection", { request }),
   connectSession: (request, onData, onEvent) => {
     // `onData` carries `InvokeResponseBody::Raw`, exposed as an ArrayBuffer.

@@ -14,6 +14,7 @@ import {
   type AppearanceSettings,
 } from "./lib/theme";
 import { installWindowCloseGuard } from "./lib/window-close";
+import { NetworkPopover } from "./network/network-popover";
 import { syncWindowTheme } from "./lib/window-theme";
 import { SessionLogDialog } from "./session-log/dialog";
 import { openEditor } from "./sftp/editor";
@@ -191,6 +192,21 @@ async function boot(): Promise<void> {
         subscribe: (listener) => workspaceStore.subscribe(listener),
       },
       onError: (message) => showToast("error", "传输失败", message),
+    });
+
+    const networkPopover = new NetworkPopover({
+      api,
+      tabs: {
+        activeSessionId: () => {
+          const ws = workspaceStore.snapshot();
+          if (ws.activeTabId === HOME_TAB_ID) {
+            return null;
+          }
+          return workspaceStore.tabForId(ws.activeTabId)?.sessionId ?? null;
+        },
+        subscribe: (listener) => workspaceStore.subscribe(listener),
+      },
+      onError: (message) => showToast("error", "网络转发", message),
     });
 
     const snippetStore = new SnippetStore(api);
@@ -430,11 +446,16 @@ async function boot(): Promise<void> {
       topbarActions: [
         snippetPopover.button,
         sessionLogDialog.button,
+        networkPopover.button,
         transferPopover.button,
       ],
       onOpenPalette: () => commandPalette.open(),
     });
-    root.append(transferPopover.element, snippetPopover.element);
+    root.append(
+      transferPopover.element,
+      snippetPopover.element,
+      networkPopover.element,
+    );
 
     // M2 keeps terminal state in memory; ask before discarding live sessions.
     // A confirmed exit only disposes the controller and destroys the window,

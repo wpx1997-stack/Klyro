@@ -66,6 +66,35 @@ export interface ForwardForm {
   enabled: boolean;
 }
 
+export type ForwardRuntimeState =
+  | "offline"
+  | "stopped"
+  | "starting"
+  | "running"
+  | "stopping"
+  | "error";
+
+/** One forwarding rule's runtime status in the network popover. */
+export interface ForwardRuntime {
+  id: string;
+  type: ForwardType;
+  bind: string;
+  localPort: number;
+  remoteHost: string | null;
+  remotePort: number | null;
+  enabled: boolean;
+  state: ForwardRuntimeState;
+  message: string | null;
+}
+
+/** A live session and all of its forwarding rules. */
+export interface NetworkSession {
+  sessionId: string;
+  sessionName: string;
+  connected: boolean;
+  forwards: ForwardRuntime[];
+}
+
 export interface Session {
   id: string;
   name: string;

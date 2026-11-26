@@ -1,0 +1,190 @@
+  /* ---- Network popover ---- */
+  .qs-network-popover {
+    position: fixed;
+    top: calc(var(--qs-topbar-h) + var(--qs-space-1));
+    right: var(--qs-space-3);
+    z-index: var(--qs-z-popover);
+    width: min(520px, calc(100vw - 24px));
+    max-height: min(64vh, 560px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--qs-color-bg-elevated);
+    border: 1px solid var(--qs-color-border-strong);
+    border-radius: var(--qs-radius-md);
+    box-shadow: var(--qs-shadow-2);
+  }
+
+  .qs-network-popover[hidden] {
+    display: none;
+  }
+
+  .qs-network-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--qs-space-2);
+    padding: var(--qs-space-2) var(--qs-space-3);
+    border-bottom: 1px solid var(--qs-color-border);
+  }
+
+  .qs-network-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--qs-fs-md);
+    font-weight: 650;
+    color: var(--qs-color-text);
+  }
+
+  .qs-network-title .qs-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--qs-color-accent);
+  }
+
+  .qs-network-body {
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--qs-space-2);
+  }
+
+  .qs-network-empty {
+    padding: var(--qs-space-6) var(--qs-space-4);
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-md);
+    text-align: center;
+  }
+
+  .qs-network-session {
+    padding: var(--qs-space-2);
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-surface-2);
+  }
+
+  .qs-network-session + .qs-network-session {
+    margin-top: var(--qs-space-2);
+  }
+
+  .qs-network-session-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--qs-space-2);
+    padding: 0 2px var(--qs-space-1);
+  }
+
+  .qs-network-session-name {
+    font-size: var(--qs-fs-md);
+    font-weight: 650;
+    color: var(--qs-color-text);
+  }
+
+  .qs-network-session-state {
+    font-size: 9.5px;
+    color: var(--qs-color-text-faint);
+  }
+
+  .qs-network-rule {
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-2);
+    padding: 7px 6px;
+    border-top: 1px solid var(--qs-color-border);
+  }
+
+  .qs-network-rule-main {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .qs-network-rule-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--qs-fs-sm);
+    color: var(--qs-color-text);
+  }
+
+  .qs-network-rule-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+  }
+
+  .qs-network-pill {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 9px;
+    font-weight: 650;
+    color: var(--qs-color-text-muted);
+    background: var(--qs-color-surface-3);
+  }
+
+  .qs-network-pill.is-running {
+    color: var(--qs-color-success);
+    background: var(--qs-color-success-soft);
+  }
+
+  .qs-network-pill.is-starting,
+  .qs-network-pill.is-stopping {
+    color: var(--qs-color-warning);
+    background: var(--qs-color-warning-soft);
+  }
+
+  .qs-network-pill.is-error {
+    color: var(--qs-color-danger);
+    background: var(--qs-color-danger-soft);
+  }
+
+  .qs-network-auto-off {
+    font-size: 9px;
+    color: var(--qs-color-text-faint);
+  }
+
+  .qs-network-rule-message {
+    flex-basis: 100%;
+    order: 3;
+    font-size: 9.5px;
+    line-height: 1.45;
+    color: var(--qs-color-danger);
+    padding-left: 6px;
+  }
+
+  .qs-network-rule-action {
+    flex: none;
+    width: var(--qs-control-height-sm);
+    height: var(--qs-control-height-sm);
+    border-radius: 6px;
+  }
+
+  .qs-network-rule-action:disabled {
+    opacity: 0.45;
+  }
+
+  .qs-network-badge {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 13px;
+    height: 13px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background: var(--qs-color-accent);
+    color: var(--qs-color-on-accent);
+    font-size: 8px;
+    font-weight: 700;
+    line-height: 13px;
+    text-align: center;
+  }
+
+  .qs-network-badge.is-error {
+    background: var(--qs-color-danger);
+    color: var(--qs-color-text-inverse);
+  }
+
+  .qs-topbar-network {
+    position: relative;
+  }

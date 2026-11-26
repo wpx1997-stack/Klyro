@@ -138,3 +138,20 @@ fn show_fatal(app: &tauri::App, message: String) {
         .kind(tauri_plugin_dialog::MessageDialogKind::Error)
         .show(move |_| handle.exit(1));
 }
+
+#[cfg(test)]
+mod tests {
+    /// Initial windows must fit the monitor work area (taskbar excluded),
+    /// otherwise the status bar starts off-screen on smaller/scaled displays.
+    #[test]
+    fn initial_window_fits_the_work_area() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let window = &config["app"]["windows"][0];
+        assert_eq!(window["center"], true);
+        assert!(
+            window["preventOverflow"].is_object() || window["preventOverflow"] == true,
+            "window must enable preventOverflow"
+        );
+    }
+}

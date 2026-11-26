@@ -20,6 +20,7 @@ use crate::dto::{ConnectSessionRequest, ConnectSessionResult};
 use crate::error::CommandError;
 use crate::services::connection::resolve_session_auth_off_thread;
 use crate::state::AppPaths;
+use crate::tail::LogTailManager;
 use crate::terminal::{
     BatchBuffer, FLUSH_INTERVAL_MS, ManagedTerminal, SessionLogContext, SessionLogManager,
     TerminalCloseCause, TerminalCommand, TerminalControl, TerminalEvent, TerminalManager,
@@ -70,6 +71,7 @@ pub async fn connect(
     known_hosts_lock: &tokio::sync::Mutex<()>,
     terminals: TerminalManager,
     session_logs: SessionLogManager,
+    tail: LogTailManager,
     request: ConnectSessionRequest,
     on_data: Channel<InvokeResponseBody>,
     on_event: Channel<TerminalEvent>,
@@ -135,6 +137,7 @@ pub async fn connect(
         on_event.clone(),
         terminals.clone(),
         session_logs,
+        tail.clone(),
         terminal_id.clone(),
         Arc::clone(&user_closed),
     ));
@@ -146,6 +149,7 @@ pub async fn connect(
     {
         // The webview is gone. Dropping the entry closes the connection, which
         // ends the reader task; there is nothing to return.
+        tail.stop_terminal(&terminal_id);
         terminals.remove(&terminal_id).await;
         return Err(CommandError::internal("无法发送终端事件"));
     }
@@ -186,12 +190,14 @@ fn send_raw(on_data: &Channel<InvokeResponseBody>, bytes: Vec<u8>) -> bool {
 }
 
 /// Reads terminal output, batches it (16 KB or 8 ms), and reports the close.
+#[allow(clippy::too_many_arguments)]
 async fn run_reader(
     mut reader: TerminalReader,
     on_data: Channel<InvokeResponseBody>,
     on_event: Channel<TerminalEvent>,
     terminals: TerminalManager,
     session_logs: SessionLogManager,
+    tail: LogTailManager,
     terminal_id: String,
     user_closed: Arc<AtomicBool>,
 ) {
@@ -254,6 +260,7 @@ async fn run_reader(
         reason,
     });
 
+    tail.stop_terminal(&terminal_id);
     // Dropping the entry releases the SshClient and ends the PTY channel.
     terminals.remove(&terminal_id).await;
 }
@@ -481,6 +488,7 @@ mod tests {
             &tokio::sync::Mutex::new(()),
             terminals.clone(),
             crate::terminal::SessionLogManager::default(),
+            crate::tail::LogTailManager::default(),
             ConnectSessionRequest {
                 session_id: session.id.clone(),
                 cols: 0,

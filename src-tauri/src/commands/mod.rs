@@ -8,6 +8,7 @@ pub mod sessions;
 pub mod settings;
 pub mod sftp;
 pub mod snippets;
+pub mod tail;
 pub mod terminal;
 pub mod window;
 

@@ -287,6 +287,7 @@ fn find_header_end(bytes: &[u8]) -> Option<usize> {
 }
 
 fn encode_address(host: &str) -> Result<Vec<u8>, CoreError> {
+    let host = host.trim().trim_start_matches('[').trim_end_matches(']');
     if let Ok(address) = host.parse::<std::net::Ipv4Addr>() {
         let mut out = vec![0x01];
         out.extend_from_slice(&address.octets());

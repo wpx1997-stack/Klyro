@@ -387,13 +387,17 @@ async fn connect_hop(
         .as_ref()
         .map(|proxy| proxy.port)
         .unwrap_or(config.port);
+    let network_host = destination_host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
 
     let stream: BoxStream = match &previous {
         Some(previous) => Box::new(
             previous
                 .handle
                 .channel_open_direct_tcpip(
-                    destination_host,
+                    network_host,
                     u32::from(destination_port),
                     "127.0.0.1",
                     0,
@@ -401,7 +405,7 @@ async fn connect_hop(
                 .await?
                 .into_stream(),
         ),
-        None => Box::new(TcpStream::connect((destination_host, destination_port)).await?),
+        None => Box::new(TcpStream::connect((network_host, destination_port)).await?),
     };
     let stream = match &config.proxy {
         Some(proxy) => negotiate_stream(stream, proxy, &config.host, config.port).await?,
@@ -423,7 +427,12 @@ async fn connect_hop(
     });
 
     let handler = ClientHandler {
-        host: config.host.clone(),
+        host: config
+            .host
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned(),
         port: config.port,
         known_hosts,
         forwarded_tx: Some(forwarded_tx),

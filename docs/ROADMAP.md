@@ -80,6 +80,8 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
   首次成功连接执行一次
 - 终端搜索（Ctrl+F）、复制/粘贴（Ctrl+Shift+C/V，Ctrl+C 仍是 SIGINT）、
   resize 后远端 `stty size` 一致
+- 清屏保留历史：`top`/`clear` 等发送 `CSI 2 J` 时先把当前屏滚入 scrollback，
+  避免之前命令的输出被清掉
 - 性能：10 MB/s 合成输出（约 13.7 MiB）完整送达 xterm，流式期间可输入/滚动；
   详见 `docs/PERF_NOTES.md`
 
@@ -139,7 +141,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 **计划：** `docs/superpowers/plans/2026-11-25-m3-sftp.md`
 
-**验收：** 前端 446 项测试通过（另有 1 项 opt-in 性能基准默认跳过）、`tsc --noEmit`、
+**验收：** 前端 452 项测试通过（另有 1 项 opt-in 性能基准默认跳过）、`tsc --noEmit`、
 样式检查与生产构建通过；`cargo test --workspace` 通过；WSL OpenSSH live 测试
 （core 17 项、Tauri 6 项，需 `QS_TEST_SSH_KEY_PATH`）通过；5000 项目录可在 jsdom
 中完整渲染并过滤，数据见 `docs/PERF_NOTES.md`。桌面原生拖拽/选择器、5000 项实机首屏、

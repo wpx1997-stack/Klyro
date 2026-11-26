@@ -18,6 +18,7 @@ import {
 } from "./search";
 import { buildTerminalTheme } from "./terminal-theme";
 import { terminalOptions } from "./xterm-options";
+import { preserveClearScreen } from "./scrollback-clear";
 
 export interface TerminalView {
   readonly terminal: Terminal;
@@ -101,6 +102,7 @@ export function createTerminalView(
   container.addEventListener("keydown", onKeyDown, true);
 
   let resizeObserver: ResizeObserver | null = null;
+  let clearCarry: Uint8Array = new Uint8Array(0);
 
   // WebGL is an optional accelerator: drivers, remote sessions and some
   // WebView2 configurations can fail to create a context. Any failure keeps
@@ -126,7 +128,15 @@ export function createTerminalView(
     terminal,
     searchAddon,
     write(data: ArrayBuffer): void {
-      terminal.write(new Uint8Array(data));
+      const filtered = preserveClearScreen(
+        new Uint8Array(data),
+        terminal.rows,
+        clearCarry,
+      );
+      clearCarry = filtered.carry;
+      if (filtered.data.length > 0) {
+        terminal.write(filtered.data);
+      }
     },
     fit(): void {
       if (container.clientWidth === 0 || container.clientHeight === 0) {

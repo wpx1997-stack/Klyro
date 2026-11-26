@@ -84,6 +84,18 @@ function noteBadge(session: Session): HTMLElement | null {
   return badge;
 }
 
+function logBadge(session: Session): HTMLElement | null {
+  if (!session.logEnabled) {
+    return null;
+  }
+  const badge = el("span", "qs-session-card-log", [
+    icon("i-log", "qs-icon"),
+    "日志",
+  ]);
+  badge.title = "已启用会话日志";
+  return badge;
+}
+
 function tagChips(tags: string[]): HTMLElement {
   const container = el("div", "qs-tags");
   for (const tag of tags.slice(0, 2)) {
@@ -372,8 +384,10 @@ export function createSessionCard(
 
   const connecting = actions.isSessionConnecting?.(session.id) === true;
   const note = noteBadge(session);
+  const log = logBadge(session);
   const metaChildren: Node[] = [
     ...(note ? [note] : []),
+    ...(log ? [log] : []),
     tagChips(session.tags),
   ];
   if (connecting) {
@@ -409,6 +423,7 @@ export function createSessionRow(
   const more = moreButton();
   const connecting = actions.isSessionConnecting?.(session.id) === true;
   const note = noteBadge(session);
+  const log = logBadge(session);
   if (connecting) {
     row.classList.add("is-connecting");
     row.setAttribute("aria-busy", "true");
@@ -419,6 +434,7 @@ export function createSessionRow(
     el("span", "qs-session-row__name", [session.name]),
     el("span", "qs-session-row__host", [endpoint(session)]),
     ...(note ? [note] : []),
+    ...(log ? [log] : []),
     tagChips(session.tags),
     ...(connecting
       ? [

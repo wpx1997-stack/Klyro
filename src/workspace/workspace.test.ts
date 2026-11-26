@@ -31,7 +31,7 @@ function session(overrides: Partial<Session> & { id: string }): Session {
     autoReconnect: false,
     defaultPath: null,
     startCommand: null,
-    logEnabled: false,
+    logEnabled: overrides.logEnabled ?? false,
     tags: [],
     note: null,
     color: "blue",
@@ -141,6 +141,24 @@ describe("workspace view", () => {
     expect(root.querySelector(".qs-topbar")?.textContent).not.toContain(
       "快速连接",
     );
+  });
+
+  it("shows the session log state in the status bar", () => {
+    const { view, workspaceStore } = mount({}, [
+      session({ id: "s1", logEnabled: true }),
+    ]);
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    expect(view.statusbar.textContent).toContain("日志");
+    expect(view.statusbar.textContent).toContain("记录中");
+    expect(view.statusbar.querySelector('use[href="#i-log"]')).not.toBeNull();
+
+    workspaceStore.setLogIntent("t1", false);
+    expect(view.statusbar.textContent).toContain("已暂停");
+
+    workspaceStore.setStatus("t1", "disconnected");
+    workspaceStore.setLogIntent("t1", null);
+    expect(view.statusbar.textContent).toContain("已启用");
   });
 
   it("activates a tab, hides home, and shows session details in the status bar", () => {

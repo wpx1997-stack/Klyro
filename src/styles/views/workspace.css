@@ -282,7 +282,7 @@
   /* ---- Status bar ---- */
   .qs-statusbar {
     flex: none;
-    height: 26px;
+    height: 30px;
     display: flex;
     align-items: center;
     gap: var(--qs-space-3);
@@ -290,7 +290,7 @@
     background: var(--qs-color-bg-elevated);
     border-top: 1px solid var(--qs-color-border);
     color: var(--qs-color-text-faint);
-    font-size: var(--qs-fs-xs);
+    font-size: var(--qs-fs-md);
     white-space: nowrap;
     overflow: hidden;
   }
@@ -307,9 +307,18 @@
     text-overflow: ellipsis;
   }
   .qs-statusbar-icon {
-    width: 12px;
-    height: 12px;
+    width: 13px;
+    height: 13px;
     flex: none;
+  }
+  .qs-statusbar-log {
+    color: var(--qs-color-text-muted);
+  }
+  .qs-statusbar-log.is-recording {
+    color: var(--qs-color-success);
+  }
+  .qs-statusbar-log.is-paused {
+    color: var(--qs-color-warning);
   }
   .qs-statusbar-spacer {
     flex: 1;

@@ -84,6 +84,20 @@ describe("session card terminal entry", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it("marks sessions with session logging enabled", () => {
+    const card = createSessionCard(session({ logEnabled: true }));
+    const row = createSessionRow(session({ logEnabled: true }));
+    const plain = createSessionCard(session({ logEnabled: false }));
+
+    for (const element of [card, row]) {
+      const badge = element.querySelector(".qs-session-card-log");
+      expect(badge).not.toBeNull();
+      expect(badge?.textContent).toContain("日志");
+      expect(badge?.querySelector('use[href="#i-log"]')).not.toBeNull();
+    }
+    expect(plain.querySelector(".qs-session-card-log")).toBeNull();
+  });
+
   it("shows the note instead of the auth method", () => {
     const current = session({
       authType: "password",

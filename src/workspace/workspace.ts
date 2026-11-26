@@ -840,6 +840,21 @@ export class WorkspaceView {
           AUTH_LABELS[session.authType],
         ]),
       );
+
+      if (session.logEnabled || tab.logIntent !== null) {
+        const enabled = tab.logIntent ?? session.logEnabled;
+        const recording = enabled && tab.status === "connected";
+        const label = recording ? "记录中" : enabled ? "已启用" : "已暂停";
+        const logGroup = statusGroup([
+          icon("i-log", "qs-icon qs-statusbar-icon"),
+          `日志 ${label}`,
+        ]);
+        logGroup.classList.add("qs-statusbar-log");
+        logGroup.classList.toggle("is-recording", recording);
+        logGroup.classList.toggle("is-paused", !enabled);
+        logGroup.title = `会话日志：${label}`;
+        groups.push(logGroup);
+      }
     }
 
     groups.push(statusGroup([STATUS_LABELS[tab.status]]));

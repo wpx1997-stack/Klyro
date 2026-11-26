@@ -231,6 +231,24 @@
     width: 11px;
     height: 11px;
   }
+  .qs-session-card-log {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 18px;
+    padding: 0 6px;
+    border: 1px solid var(--qs-color-border);
+    border-radius: 5px;
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text-muted);
+    font-size: 9px;
+    white-space: nowrap;
+    flex: none;
+  }
+  .qs-session-card-log .qs-icon {
+    width: 10px;
+    height: 10px;
+  }
   .qs-tags {
     display: inline-flex;
     align-items: center;

@@ -147,7 +147,20 @@ git commit -m "feat(settings): add shortcut overrides and paste guard flag"
 **Interfaces:**
 - Extends:
   ```ts
+  interface SearchDecorationOptions {
+    matchBackground?: string;
+    matchBorder?: string;
+    matchOverviewRuler?: string;
+    activeMatchBackground?: string;
+    activeMatchBorder?: string;
+    activeMatchColorOverviewRuler?: string;
+  }
+  interface SearchOptions {
+    decorations?: SearchDecorationOptions;
+  }
   interface SearchAddonLike {
+    findNext(term: string, options?: SearchOptions): boolean;
+    findPrevious(term: string, options?: SearchOptions): boolean;
     onDidChangeResults?(
       listener: (event: { resultIndex: number; resultCount: number }) => void,
     ): { dispose(): void };
@@ -176,6 +189,10 @@ it("shows N/M, no-result, and hides the count when empty", () => {
   search.open();
   search.input.value = "foo";
   search.input.dispatchEvent(new Event("input"));
+  expect(addon.findNext).toHaveBeenCalledWith(
+    "foo",
+    expect.objectContaining({ decorations: expect.any(Object) }),
+  );
   expect(count.hidden).toBe(false);
   emit({ resultIndex: 0, resultCount: 3 });
   expect(count.textContent).toBe("1/3");
@@ -183,6 +200,8 @@ it("shows N/M, no-result, and hides the count when empty", () => {
   expect(count.textContent).toBe("3/3");
   emit({ resultIndex: 0, resultCount: 0 });
   expect(count.textContent).toBe("无结果");
+  emit({ resultIndex: 0, resultCount: 1000 });
+  expect(count.textContent).toBe("1/1000+");
   search.input.value = "";
   search.input.dispatchEvent(new Event("input"));
   expect(count.hidden).toBe(true);
@@ -194,18 +213,20 @@ Also test `dispose()` calls the subscription disposer and hides the count on clo
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `npx vitest run src/terminal/search.test.ts`
-Expected: FAIL — count missing/event unsupported.
+Expected: FAIL — count missing/options unsupported.
 
-- [ ] **Step 3: Implement count**
+- [ ] **Step 3: Implement count and highlights**
 
+- Add decorations to every `findNext`/`findPrevious` call so the addon tracks results. Read colors from semantic tokens once per search: `matchBackground`/`activeMatchBackground` from `--qs-color-accent-soft`, borders from `--qs-color-accent-border`/`--qs-color-accent`, overview ruler from `--qs-color-accent`.
 - Create `const count = el("span", "qs-terminal-search-count"); count.hidden = true;` between input and previous button.
 - Subscribe when `onDidChangeResults` exists; store disposer.
 - Update text:
   - term empty → hidden.
   - `resultCount === 0` → `无结果`.
+  - `resultCount >= 1000` → `${resultIndex >= 0 ? resultIndex + 1 : ""}/1000+` (or `1000+` when no index).
   - `resultIndex >= 0` → `${resultIndex + 1}/${resultCount}`.
   - else `共 ${resultCount} 个`.
-- On close hide; on open with a term show last count; `dispose()` unsubscribes and removes.
+- On close hide and clear decorations; on open with a term show last count; `dispose()` unsubscribes and removes.
 - CSS: `.qs-terminal-search-count` 48px min width, centered, `var(--qs-fs-xs)`, faint; keep the search bar width.
 
 - [ ] **Step 4: Run tests and typecheck**
@@ -247,6 +268,11 @@ git commit -m "feat(terminal): show search match counts"
   }
   function analyzePaste(text: string): PasteRisk | null;
   function confirmPasteRisk(risk: PasteRisk): Promise<boolean>;
+  function pasteTerminalText(
+    terminal: { paste(text: string): void },
+    text: string,
+    deps?: ClipboardDeps,
+  ): Promise<boolean>;
   ```
 - `ClipboardDeps` adds `guardPaste?: boolean; confirmPaste?: (risk: PasteRisk) => Promise<boolean>;`.
 
@@ -304,6 +330,14 @@ it("does not confirm when the guard is disabled", async () => {
   expect(confirmPaste).not.toHaveBeenCalled();
   expect(term.paste).toHaveBeenCalledWith("one\ntwo");
 });
+it("guards text supplied by a native paste event", async () => {
+  const term = { paste: vi.fn() };
+  const confirmPaste = vi.fn(async () => false);
+  await expect(
+    pasteTerminalText(term, "one\ntwo", { guardPaste: true, confirmPaste }),
+  ).resolves.toBe(false);
+  expect(term.paste).not.toHaveBeenCalled();
+});
 ```
 
 Dialog test: render `confirmPasteRisk({ lines: 2, chars: 7, reasons: ["multiline"], preview: "one\ntwo" })`; assert reason text/line count/preview; cancel resolves false; confirm resolves true.
@@ -320,14 +354,15 @@ Expected: FAIL — modules/functions missing.
 
 - [ ] **Step 4: Wire clipboard and terminal view**
 
-- Extend `pasteTerminalClipboard`; if `guardPaste` and `risk`, call `confirmPaste`; if missing or false, return false without pasting.
-- In `xterm-view.ts`, keep current settings in a local variable; paste calls pass:
+- Extend `pasteTerminalClipboard`; extract `pasteTerminalText(terminal, text, deps)` that analyzes/confirms and calls `terminal.paste(text)` only on success. `pasteTerminalClipboard` reads the clipboard then delegates. If `guardPaste` and risk, call `confirmPaste`; if missing or false, return false without pasting.
+- In `xterm-view.ts`, keep current settings in a local variable; custom paste calls pass:
   ```ts
   {
     guardPaste: currentSettings.confirmRiskyPaste,
     confirmPaste: confirmPasteRisk,
   }
   ```
+- Add a capture-phase `paste` listener on the terminal host: if the target is inside `.qs-terminal-search` or not inside the xterm element, return; read `event.clipboardData?.getData("text")`; if empty return; `preventDefault()` and call `pasteTerminalText` with the same guard. This covers native context-menu/Shift+Insert paste.
 - Add `confirmRiskyPaste` to `TerminalSettings` and comparison in `settings-sync.ts`; update its tests so a change triggers an update and a shortcuts change does not (shortcuts handled in Task 5).
 - Keep single-line paste behavior and error toasts unchanged.
 
@@ -370,7 +405,7 @@ git commit -m "feat(terminal): confirm risky pastes"
   }
   const SHORTCUT_ACTIONS: readonly ShortcutDefinition[];
   const DEFAULT_SHORTCUTS: Record<ShortcutActionId, string>;
-  const RESERVED_CHORDS: readonly string[];
+  const RESERVED_CHORDS: Readonly<Record<string, string>>;
   function chordFromEvent(event: KeyboardEvent): string | null;
   function formatChord(chord: string, mac?: boolean): string;
   function validateShortcut(
@@ -394,9 +429,9 @@ Cover:
 - `chordFromEvent` normalizes Ctrl/Meta to `Mod`, Shift, and shifted punctuation (`|`→`\`, `_`→`-`, `?`→`/`).
 - Rejects Alt, no Mod, modifier-only, Space/Enter/Escape.
 - `formatChord("Mod+Shift+C")` → `Ctrl+Shift+C` and `⌘+Shift+C` on mac.
-- Reserved chords `Mod+C/D/Z` are rejected.
+- Reserved chords `Mod+C/D/Z/V` are rejected, with `Mod+V` reporting the file-area reason.
 - Duplicate override is rejected with the conflicting action label.
-- `resolveShortcuts` returns all defaults for `{}`/undefined/unknown IDs; applies valid overrides; ignores invalid/reserved overrides; first action wins duplicate overrides.
+- `resolveShortcuts` returns all defaults for `{}`/undefined/unknown IDs; applies valid overrides; ignores invalid/reserved overrides; applies overrides before defaults so a freed default can be reassigned; a still-conflicting action resolves to `undefined` (hand-edited config only).
 - `nextTerminalTabId` cycles forward/back, wraps, starts at first/last from home, returns null with no tabs.
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -406,10 +441,18 @@ Expected: FAIL — modules missing.
 
 - [ ] **Step 3: Implement definitions and keymap**
 
-- Definitions exactly match the spec table and labels.
+- Definitions exactly match the spec table and labels. Reserved map:
+  ```ts
+  {
+    "Mod+C": "该快捷键保留给终端",
+    "Mod+D": "该快捷键保留给终端",
+    "Mod+Z": "该快捷键保留给终端",
+    "Mod+V": "该快捷键保留给文件区粘贴上传",
+  }
+  ```
 - `chordFromEvent`: reject `isComposing`, Alt, missing Mod; normalize key; allow `Tab`, arrows, Home/End, PageUp/PageDown, F1–F12, and printable single characters; reject Escape/Enter/Space/Backspace/Delete.
-- `validateShortcut`: returns `"该快捷键保留给终端"`, `"已被「<label>」使用"`, or `"快捷键需要 Ctrl/Cmd + 一个非修饰键"`; `null` when valid.
-- `resolveShortcuts`: baseline defaults; apply valid, non-reserved, unused overrides in definition order; failed override falls back to default if free; omit if still conflicting.
+- `validateShortcut`: returns the reserved message, `"已被「<label>」使用"`, or `"快捷键需要 Ctrl/Cmd + 一个非修饰键"`; `null` when valid. Validate by resolving the candidate overrides and checking the action keeps the candidate chord.
+- `resolveShortcuts`: apply valid, non-reserved, unique overrides first in definition order; then fill defaults for actions still unassigned, skipping used chords; leave `undefined` only when a hand-edited conflict exhausts both.
 - `nextTerminalTabId`: pure modulo cycle; empty → null.
 
 - [ ] **Step 4: Run tests and typecheck**
@@ -614,8 +657,9 @@ git commit -m "feat(shortcuts): dispatch workspace shortcuts"
 
 Cover:
 - Renders one row per action with formatted defaults.
+- A hand-edited conflicting config that resolves to `undefined` shows “未设置” and the row reset button.
 - Clicking a key button and dispatching `Mod+Shift+P` calls `setShortcuts` with `{ palette: "Mod+Shift+P" }`.
-- Conflict and reserved chords show an inline error and do not call `setShortcuts`.
+- Conflict and reserved chords show an inline error and do not call `setShortcuts`; `Mod+V` prompts the file-area reason.
 - Esc cancels capture without changing overrides.
 - Per-row reset removes only that override.
 - “全部恢复默认” calls `confirmDialog`; cancel keeps overrides, confirm sets `{}`.

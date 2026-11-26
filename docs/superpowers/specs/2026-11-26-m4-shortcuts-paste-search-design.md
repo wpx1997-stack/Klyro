@@ -60,13 +60,15 @@
 
 ## 5. 搜索计数
 
-- `SearchAddonLike` 增加可选 `onDidChangeResults(listener)`；真实 xterm addon 提供该事件。
+- `SearchAddonLike` 增加可选 `onDidChangeResults(listener)` 和带 `decorations` 的搜索选项；真实 xterm addon 只有传入 decorations 时才会统计并触发 `onDidChangeResults`。
+- 搜索时给所有匹配加轻量高亮（accent-soft 背景 + accent-border 描边，当前匹配沿用 xterm 选区），颜色从当前主题的语义 token 读取；关闭搜索时清除。
 - 搜索条在输入框与上一个/下一个按钮之间增加计数文本 `.qs-terminal-search-count`：
   - 输入为空：隐藏。
   - `resultCount === 0`：显示“无结果”。
+  - `resultCount >= 1000` 时上限显示 `1000+`（xterm 默认 `highlightLimit`），例如 `3/1000+`。
   - `resultIndex >= 0`：显示 `${resultIndex + 1}/${resultCount}`。
   - 其他有结果情况：显示 `共 N 个`。
-- 事件订阅在视图销毁时释放；关闭搜索时清空计数。
+- 事件订阅在视图销毁时释放；关闭搜索时清空计数与高亮。
 - 不改变现有搜索快捷键、Enter/Shift+Enter/Esc 行为。
 
 ## 6. 粘贴保护
@@ -103,6 +105,10 @@ interface PasteRisk {
   - `<pre>` 预览前几行，文本只通过 `textContent` 写入。
   - 按钮“取消” / “仍要粘贴”；Esc/遮罩取消。
 - 用户确认后调用 `terminal.paste(text)`；取消则什么都不发。
+- 保护覆盖两条粘贴路径：
+  - 自定义快捷键：读取 `navigator.clipboard`。
+  - xterm 原生 paste 事件（右键菜单、Shift+Insert 等）：在终端宿主捕获 `paste`，阻止默认行为，使用 `event.clipboardData` 的文本走同一套分析/确认，再调用 `terminal.paste`。
+  - 搜索框内的原生粘贴保持浏览器默认行为，不拦截。
 - 剪贴板读取失败/空内容保持现有行为。
 
 ### 6.3 接入
@@ -110,7 +116,8 @@ interface PasteRisk {
 - `pasteTerminalClipboard` 增加可选守卫参数：
   - `guardPaste?: boolean`
   - `confirmPaste?: (risk: PasteRisk) => Promise<boolean>`
-- `xterm-view` 保存当前 `confirmRiskyPaste`，粘贴时传入守卫和 `confirmPasteRisk`。
+- 新增 `pasteTerminalText(terminal, text, deps)` 供原生 paste 路径复用；守卫只分析一次，确认后原样传给 `terminal.paste`。
+- `xterm-view` 保存当前 `confirmRiskyPaste`，自定义快捷键与宿主 `paste` 事件都传入守卫和 `confirmPasteRisk`。
 - 终端设置同步比较新增 `confirmRiskyPaste`，保存后立即作用于已打开终端。
 
 ## 7. 快捷键
@@ -134,7 +141,9 @@ interface PasteRisk {
 | splitRight | 向右分屏查看日志 | `Mod+Shift+\` |
 | splitDown | 向下分屏查看日志 | `Mod+Shift+-` |
 
-保留键：`Mod+C`、`Mod+D`、`Mod+Z` 永远透传给终端，不能分配。
+保留键：
+- `Mod+C`、`Mod+D`、`Mod+Z` 永远透传给终端。
+- `Mod+V` 保留给 SFTP 文件区的“粘贴上传”，避免被全局动作吞掉。
 
 ### 7.2 键位解析
 
@@ -143,10 +152,10 @@ interface PasteRisk {
 - `chordFromEvent(event)` 输出规范字符串，例如 `Mod+Shift+C`；Shift 产生的符号做反向归一化（`|`→`\`、`_`→`-`、`?`→`/` 等）。
 - `formatChord` 在 Windows 显示 `Ctrl+...`，macOS 显示 `⌘...`。
 - `resolveShortcuts(overrides)`：
-  - 以默认键为基线。
-  - 只接受合法、非保留、无冲突的覆盖项。
-  - 覆盖项冲突时按动作定义顺序先到先得；失败项回退默认；仍冲突则该项禁用。
-  - 未知动作 ID 忽略。
+  - 先应用所有合法、非保留、互不重复的覆盖项（按动作定义顺序先到先得）。
+  - 再为没有覆盖项的动作补默认键；默认键已被覆盖项占用时，该动作显示“未设置”。
+  - UI 捕获时用同一解析函数校验冲突，正常操作不会产生“未设置”；手改配置时才可能出现，设置表提供恢复默认。
+  - 未知动作 ID 忽略；非法覆盖回退默认。
 - 默认键本身不会冲突。
 
 ### 7.3 分发
@@ -179,7 +188,8 @@ interface PasteRisk {
 - 每行有“恢复默认”按钮，已是默认时禁用。
 - 表格底部“全部恢复默认”按钮，带确认对话框；无覆盖项时禁用。
 - 所有修改只进入设置草稿；点“保存”才持久化；取消/关闭整体回滚。
-- 设置说明中标注 `Ctrl+C / Ctrl+D / Ctrl+Z` 保留给终端。
+- 设置说明中标注 `Ctrl+C / Ctrl+D / Ctrl+Z` 保留给终端，`Ctrl+V` 保留给文件区粘贴上传。
+- “未设置”行（仅手改配置可能）可单独恢复默认。
 
 ## 8. 数据模型与兼容
 

@@ -188,13 +188,6 @@ describe("runConnectionTest", () => {
   it("caps confirmations at ten jumps plus the target", async () => {
     const confirmHostKey = vi.fn(async () => true);
     const test = vi.fn(async (request: TestConnectionRequest) => {
-      if (request.trustedHosts.length >= 11) {
-        throw new IpcError("unknown_host_key", "未知", {
-          host: `h${request.trustedHosts.length}`,
-          port: 22,
-          fingerprint: `SHA256:${request.trustedHosts.length}`,
-        });
-      }
       throw new IpcError("unknown_host_key", "未知", {
         host: `h${request.trustedHosts.length}`,
         port: 22,

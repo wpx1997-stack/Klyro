@@ -407,6 +407,9 @@ export class NetworkPopover {
       this.options.onError?.(toIpcError(error).message);
     } finally {
       this.busy.delete(key);
+      if (this.opened) {
+        this.render();
+      }
       await this.refresh();
     }
   }

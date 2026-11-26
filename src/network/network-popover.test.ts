@@ -41,6 +41,8 @@ function fakeApi(sessions: NetworkSession[]) {
   };
 }
 
+const popovers: NetworkPopover[] = [];
+
 function setup(sessions: NetworkSession[], active: string | null = "s-1") {
   const listeners = new Set<() => void>();
   const api = fakeApi(sessions);
@@ -56,6 +58,7 @@ function setup(sessions: NetworkSession[], active: string | null = "s-1") {
     intervalMs: 20,
   });
   document.body.append(popover.element, popover.button);
+  popovers.push(popover);
   return { api, popover, listeners };
 }
 
@@ -70,6 +73,9 @@ async function waitFor(condition: () => boolean, timeout = 1000): Promise<void> 
 }
 
 afterEach(() => {
+  for (const popover of popovers.splice(0)) {
+    popover.dispose();
+  }
   vi.useRealTimers();
   document.body.replaceChildren();
 });
@@ -163,6 +169,23 @@ describe("NetworkPopover", () => {
     startButton?.click();
     await waitFor(() => second.api.startForward.mock.calls.length === 1);
     expect(second.api.startForward).toHaveBeenCalledWith("s-1", "f-1");
+  });
+
+  it("re-enables the action after a failed start", async () => {
+    const { api, popover } = setup([session({ forwards: [forward({ state: "stopped" })] })]);
+    api.startForward.mockRejectedValueOnce(new Error("boom"));
+    await waitFor(() => api.listNetworkStatus.mock.calls.length >= 1);
+    popover.open();
+    const button = popover.element.querySelector<HTMLButtonElement>(
+      ".qs-network-rule-action",
+    );
+    button?.click();
+    await waitFor(() => api.startForward.mock.calls.length === 1);
+    await waitFor(
+      () =>
+        popover.element.querySelector<HTMLButtonElement>(".qs-network-rule-action")
+          ?.disabled === false,
+    );
   });
 
   it("does not rebuild identical rows or steal focus on polling ticks", async () => {

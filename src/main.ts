@@ -5,6 +5,7 @@ import { buildAppCommands } from "./commands/app-commands";
 import { CommandPalette } from "./commands/command-palette";
 import { api } from "./ipc/commands";
 import { toIpcError } from "./ipc/errors";
+import type { Snippet } from "./ipc/types";
 import { showToast } from "./lib/dom";
 import {
   applyAppearance,
@@ -18,6 +19,8 @@ import { openEditor } from "./sftp/editor";
 import { SftpPanel } from "./sftp/panel";
 import { TransferPopover } from "./sftp/transfer-popover";
 import { TransferStore } from "./sftp/transfer-store";
+import { SnippetPopover } from "./snippets/snippet-popover";
+import { SnippetStore } from "./snippets/snippet-store";
 import { AppStore } from "./store/app-store";
 import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
 import { TerminalController } from "./terminal/terminal-session";
@@ -164,6 +167,32 @@ async function boot(): Promise<void> {
       onError: (message) => showToast("error", "传输失败", message),
     });
 
+    const snippetStore = new SnippetStore(api);
+    void snippetStore
+      .load()
+      .catch((error) =>
+        showToast("warning", "快捷命令加载失败", toIpcError(error).message),
+      );
+    const sendSnippet = (snippet: Snippet, execute: boolean): void => {
+      const tabId = workspaceStore.snapshot().activeTabId;
+      const tab = workspaceStore.tabForId(tabId);
+      if (!tab || tab.status !== "connected" || !controller) {
+        showToast("warning", "当前会话未连接", "连接成功后才能发送快捷命令");
+        return;
+      }
+      controller.write(tabId, execute ? `${snippet.command}\r` : snippet.command);
+      controller.focus(tabId);
+      void snippetStore.markUsed(snippet.id);
+    };
+    const snippetPopover = new SnippetPopover({
+      store: snippetStore,
+      actions: {
+        insert: (snippet) => sendSnippet(snippet, false),
+        run: (snippet) => sendSnippet(snippet, true),
+      },
+      onError: (message) => showToast("error", "快捷命令失败", message),
+    });
+
     const commandPalette = new CommandPalette({
       getCommands: () => {
         const app = store.snapshot();
@@ -278,10 +307,10 @@ async function boot(): Promise<void> {
     });
 
     renderShell(root, home, workspaceView, store, workspaceStore, {
-      topbarActions: [transferPopover.button],
+      topbarActions: [snippetPopover.button, transferPopover.button],
       onOpenPalette: () => commandPalette.open(),
     });
-    root.append(transferPopover.element);
+    root.append(transferPopover.element, snippetPopover.element);
 
     // M2 keeps terminal state in memory; ask before discarding live sessions.
     // A confirmed exit only disposes the controller and destroys the window,

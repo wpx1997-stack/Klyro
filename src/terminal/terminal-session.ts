@@ -614,6 +614,11 @@ export class TerminalController {
     this.sendRaw(bridge, data);
   }
 
+  /** Focuses a live terminal without changing tab state. */
+  focus(tabId: string): void {
+    this.bridges.get(tabId)?.view.focus();
+  }
+
   /** Sends a new PTY size and mirrors it into the status bar. */
   resize(tabId: string, cols: number, rows: number): void {
     const bridge = this.bridges.get(tabId);

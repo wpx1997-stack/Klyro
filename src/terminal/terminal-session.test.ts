@@ -113,6 +113,7 @@ function createFakeView() {
   const writes: string[] = [];
   const settings: unknown[] = [];
   let themeUpdates = 0;
+  let focuses = 0;
   const terminal = {
     cols: 100,
     rows: 30,
@@ -157,7 +158,9 @@ function createFakeView() {
       fits += 1;
       applySize(fitCols, fitRows);
     },
-    focus() {},
+    focus() {
+      focuses += 1;
+    },
     dispose() {
       disposed = true;
       resizeListeners.clear();
@@ -188,6 +191,9 @@ function createFakeView() {
     },
     get themeUpdates() {
       return themeUpdates;
+    },
+    get focuses() {
+      return focuses;
     },
   };
 }
@@ -337,6 +343,21 @@ describe("TerminalController.openSession", () => {
       { id: "tab-term-2", sessionId: "s1", terminalId: "term-2" },
     ]);
     expect(workspaceStore.snapshot().activeTabId).toBe("tab-term-2");
+  });
+
+  it("focuses the view of a live tab and ignores unknown tabs", async () => {
+    const { controller, workspaceStore, api, views } = setup();
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    const before = views[0].focuses;
+    controller.focus(tabId);
+    expect(views[0].focuses).toBe(before + 1);
+
+    controller.focus("missing");
+    expect(views[0].focuses).toBe(before + 1);
   });
 
   it("closes every tab belonging to a session", async () => {

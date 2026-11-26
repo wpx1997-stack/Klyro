@@ -31,3 +31,4 @@
 @import "./views/workspace.css" layer(views);
 @import "./views/sftp.css" layer(views);
 @import "./views/palette.css" layer(views);
+@import "./views/snippets.css" layer(views);

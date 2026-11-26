@@ -71,6 +71,8 @@ function actions(): AppCommandActions {
     setSftpPlacement: vi.fn(),
     openTransfers: vi.fn(),
     openSessionLog: vi.fn(),
+    openSplit: vi.fn(),
+    closeSplit: vi.fn(),
   };
 }
 
@@ -79,6 +81,7 @@ function appInput(
     collapsed?: boolean;
     placement?: SftpPlacement;
     activeTabId?: string;
+    splitOpen?: boolean;
   } = {},
 ): AppCommandInput {
   const sessions = [
@@ -94,6 +97,7 @@ function appInput(
     tabs,
     activeTabId: overrides.activeTabId ?? "t1",
     isSftpCollapsed: () => overrides.collapsed ?? false,
+    isSplitOpen: () => overrides.splitOpen ?? false,
     placement: overrides.placement ?? "left",
     tabForSession: (sessionId) => (sessionId === "s1" ? "t1" : null),
     actions: actions(),
@@ -107,6 +111,8 @@ describe("buildAppCommands", () => {
       "操作",
       "操作",
       "操作",
+      "当前标签页",
+      "当前标签页",
       "当前标签页",
       "当前标签页",
       "当前标签页",
@@ -136,6 +142,29 @@ describe("buildAppCommands", () => {
       .find((command) => command.id === "open-session-log")!
       .run();
     expect(input.actions.openSessionLog).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens both split directions from the palette", () => {
+    const input = appInput();
+    const commands = buildAppCommands(input);
+
+    commands.find((command) => command.id === "split-log-right")!.run();
+    commands.find((command) => command.id === "split-log-down")!.run();
+
+    expect(input.actions.openSplit).toHaveBeenNthCalledWith(1, "vertical");
+    expect(input.actions.openSplit).toHaveBeenNthCalledWith(2, "horizontal");
+  });
+
+  it("only offers close-split while a split is open", () => {
+    const closed = buildAppCommands(appInput());
+    expect(
+      closed.some((command) => command.id === "close-split-log"),
+    ).toBe(false);
+
+    const input = appInput({ splitOpen: true });
+    const open = buildAppCommands(input);
+    open.find((command) => command.id === "close-split-log")!.run();
+    expect(input.actions.closeSplit).toHaveBeenCalledWith("t1");
   });
 
   it("focuses an already-open session instead of opening a second connection", () => {

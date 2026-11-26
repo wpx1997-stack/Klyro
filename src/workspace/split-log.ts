@@ -174,6 +174,8 @@ export class SplitLogPane {
       this.errorMessage = message;
       this.render();
       this.onError?.(message);
+      // Let WorkspaceView remove a split that never started.
+      throw error;
     }
   }
 
@@ -209,7 +211,7 @@ export class SplitLogPane {
     this.connected = true;
     this.terminalId = terminalId;
     if (shouldRestart) {
-      void this.start(terminalId, this.path!);
+      void this.start(terminalId, this.path!).catch(() => undefined);
     } else {
       this.render();
     }
@@ -314,7 +316,7 @@ export class SplitLogPane {
     if (!this.connected || this.terminalId === null || this.path === null) {
       return;
     }
-    void this.start(this.terminalId, this.path);
+    void this.start(this.terminalId, this.path).catch(() => undefined);
   }
 
   private stopTail(generation: number): void {

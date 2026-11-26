@@ -383,6 +383,8 @@ describe("workspace view", () => {
 
     let items = openMenu();
     expect(items.map((item) => item.textContent)).toEqual([
+      "向右分屏查看日志",
+      "向下分屏查看日志",
       "关闭",
       "关闭左侧全部",
       "关闭右侧全部",
@@ -390,23 +392,26 @@ describe("workspace view", () => {
       "复制新会话",
     ]);
 
-    items[0].click();
+    const item = (label: string): HTMLButtonElement =>
+      items.find((entry) => entry.textContent === label)!;
+
+    item("关闭").click();
     expect(onCloseTab).toHaveBeenCalledWith("t2");
 
     items = openMenu();
-    items[1].click();
+    item("关闭左侧全部").click();
     expect(onCloseTabs).toHaveBeenLastCalledWith(["t1"]);
 
     items = openMenu();
-    items[2].click();
+    item("关闭右侧全部").click();
     expect(onCloseTabs).toHaveBeenLastCalledWith(["t3"]);
 
     items = openMenu();
-    items[3].click();
+    item("关闭其他选项卡").click();
     expect(onCloseTabs).toHaveBeenLastCalledWith(["t1", "t3"]);
 
     items = openMenu();
-    items[4].click();
+    item("复制新会话").click();
     expect(onDuplicateTab).toHaveBeenCalledWith("t2");
   });
 
@@ -1039,6 +1044,62 @@ describe("workspace split log", () => {
     expect(splitPanes[0].setConnection).toHaveBeenLastCalledWith("term-2", true);
   });
 
+  it("offers split actions in the tab menu and close-split only while open", async () => {
+    const { root, view, workspaceStore } = mountWithSplit();
+    workspaceStore.addTab(
+      tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }),
+    );
+    const tabNode = root.querySelector<HTMLElement>(".qs-tab-terminal")!;
+    const openMenu = (): HTMLButtonElement[] => {
+      document.body.dispatchEvent(
+        new Event("pointerdown", { bubbles: true }),
+      );
+      tabNode.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+      return Array.from(
+        document.querySelectorAll<HTMLButtonElement>(".qs-menu__item"),
+      );
+    };
+    const labels = (items: HTMLButtonElement[]): string[] =>
+      items.map((item) => item.textContent ?? "");
+    const item = (items: HTMLButtonElement[], label: string): HTMLButtonElement =>
+      items.find((entry) => entry.textContent === label)!;
+
+    let items = openMenu();
+    expect(labels(items)).toEqual([
+      "向右分屏查看日志",
+      "向下分屏查看日志",
+      "关闭",
+    ]);
+    expect(item(items, "向右分屏查看日志").disabled).toBe(false);
+    item(items, "向右分屏查看日志").click();
+    expect(view.isSplitOpen("t1")).toBe(true);
+
+    items = openMenu();
+    expect(labels(items)[2]).toBe("关闭分屏");
+    workspaceStore.setStatus("t1", "disconnected");
+
+    items = openMenu();
+    expect(labels(items)).toEqual(["关闭分屏", "关闭"]);
+    item(items, "关闭分屏").click();
+    expect(view.isSplitOpen("t1")).toBe(false);
+
+    items = openMenu();
+    expect(labels(items)).toEqual([
+      "向右分屏查看日志",
+      "向下分屏查看日志",
+      "关闭",
+    ]);
+    expect(item(items, "向右分屏查看日志").disabled).toBe(true);
+    expect(item(items, "向下分屏查看日志").disabled).toBe(true);
+  });
+
   it("disposes the split when the tab is removed", async () => {
     const { view, workspaceStore, splitPanes } = mountWithSplit();
     workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
@@ -1069,7 +1130,13 @@ describe("workspace split log", () => {
         panel.selectedPath.mockReturnValue("/srv/app.log");
         return panel as unknown as SftpPanelLike;
       },
-      createSplitPane: () => pane as unknown as SplitLogPaneLike,
+      createSplitPane: (callbacks) => {
+        pane.start = vi.fn(async () => {
+          callbacks.onError("tail: cannot open");
+          throw new Error("tail: cannot open");
+        });
+        return pane as unknown as SplitLogPaneLike;
+      },
     });
     workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
 

@@ -566,6 +566,37 @@ describe("file operations menu", () => {
     expect(menuItem("权限").disabled).toBe(true);
   });
 
+  it("adds log split actions for files only", () => {
+    const openLogSplit = vi.fn();
+    openFileOpsMenu({
+      entry: remoteEntry(),
+      canDownload: false,
+      x: 10,
+      y: 10,
+      actions: { ...menuActions(), openLogSplit },
+    });
+
+    expect(menuLabels()).toEqual([
+      "向右分屏查看日志",
+      "向下分屏查看日志",
+      "下载",
+      "重命名",
+      "删除",
+      "权限",
+    ]);
+    menuItem("向右分屏查看日志").click();
+    expect(openLogSplit).toHaveBeenCalledWith("vertical");
+
+    openFileOpsMenu({
+      entry: remoteEntry({ kind: "dir", path: "/home/qs/docs" }),
+      canDownload: false,
+      x: 10,
+      y: 10,
+      actions: { ...menuActions(), openLogSplit },
+    });
+    expect(menuLabels()).toEqual(["下载", "重命名", "删除", "权限"]);
+  });
+
   it("lists blank-area actions", () => {
     const actions = menuActions();
     openFileOpsMenu({ entry: null, canDownload: false, x: 10, y: 10, actions });
@@ -581,6 +612,7 @@ describe("SftpPanel file operations", () => {
   function panelHarness(options: {
     opsError?: unknown;
     onOperationError?: (message: string) => void;
+    onOpenLogSplit?: (path: string, direction: "vertical" | "horizontal") => void;
   } = {}) {
     const entries: RemoteEntry[] = [
       remoteEntry(),
@@ -636,18 +668,23 @@ describe("SftpPanel file operations", () => {
       },
       onOpenFile: vi.fn(),
       onOperationError: options.onOperationError,
+      onOpenLogSplit: options.onOpenLogSplit,
     });
     document.body.append(panel.element);
     return { panel, list, ops, entries };
   }
 
-  async function openPanel(): Promise<{
+  async function openPanel(options: {
+    opsError?: unknown;
+    onOperationError?: (message: string) => void;
+    onOpenLogSplit?: (path: string, direction: "vertical" | "horizontal") => void;
+  } = {}): Promise<{
     panel: SftpPanel;
     list: ReturnType<typeof vi.fn>;
     ops: ReturnType<typeof fakeOps>;
     entries: RemoteEntry[];
   }> {
-    const harness = panelHarness();
+    const harness = panelHarness(options);
     await harness.panel.open("term-1", "/home/qs");
     return harness;
   }
@@ -717,6 +754,50 @@ describe("SftpPanel file operations", () => {
         '.qs-sftp-row[data-path="/home/qs/b.txt"]',
       ),
     ).not.toBeNull();
+  });
+
+  it("exposes the selected regular file and current directory", async () => {
+    const { panel } = await openPanel();
+
+    expect(panel.selectedPath()).toBeNull();
+    expect(panel.currentPath()).toBe("/home/qs");
+
+    panel.store.select("/home/qs/a.txt");
+    expect(panel.selectedPath()).toBe("/home/qs/a.txt");
+
+    panel.store.select("/home/qs/docs");
+    expect(panel.selectedPath()).toBeNull();
+  });
+
+  it("opens log splits from file rows but not from folders", async () => {
+    const openLogSplit = vi.fn();
+    const { panel } = await openPanel({ onOpenLogSplit: openLogSplit });
+    const contextmenu = (path: string): void => {
+      panel.element
+        .querySelector<HTMLElement>(`.qs-sftp-row[data-path="${path}"]`)!
+        .dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: 20,
+            clientY: 20,
+          }),
+        );
+    };
+
+    contextmenu("/home/qs/a.txt");
+    expect(menuLabels().slice(0, 2)).toEqual([
+      "向右分屏查看日志",
+      "向下分屏查看日志",
+    ]);
+    menuItem("向右分屏查看日志").click();
+    expect(openLogSplit).toHaveBeenCalledWith(
+      "/home/qs/a.txt",
+      "vertical",
+    );
+
+    contextmenu("/home/qs/docs");
+    expect(menuLabels()).toEqual(["下载", "重命名", "删除", "权限"]);
   });
 
   it("deletes a folder recursively from the row menu after confirmation", async () => {

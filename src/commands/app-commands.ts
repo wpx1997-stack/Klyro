@@ -5,6 +5,7 @@
 
 import type { Session } from "../ipc/types";
 import type { SftpPlacement } from "../sftp/placement";
+import type { SplitDirection } from "../workspace/split-log";
 import { HOME_TAB_ID, type WorkspaceTab } from "../workspace/store";
 import type { PaletteCommand } from "./command-palette";
 
@@ -20,6 +21,8 @@ export interface AppCommandActions {
   setSftpPlacement(placement: SftpPlacement): void;
   openTransfers(): void;
   openSessionLog(): void;
+  openSplit(direction: SplitDirection): void;
+  closeSplit(tabId: string): void;
 }
 
 export interface AppCommandInput {
@@ -27,6 +30,7 @@ export interface AppCommandInput {
   tabs: readonly WorkspaceTab[];
   activeTabId: string;
   isSftpCollapsed(tabId: string): boolean;
+  isSplitOpen(tabId: string): boolean;
   placement: SftpPlacement;
   tabForSession(sessionId: string): string | null;
   actions: AppCommandActions;
@@ -135,6 +139,42 @@ export function buildAppCommands(input: AppCommandInput): PaletteCommand[] {
         run: () => actions.openSessionLog(),
       },
     );
+
+    const connected =
+      activeTab.status === "connected" && activeTab.terminalId !== null;
+    if (connected) {
+      commands.push(
+        {
+          id: "split-log-right",
+          group: "当前标签页",
+          title: "向右分屏查看日志",
+          subtitle: activeTab.title,
+          keywords: "split log 分屏 日志 右侧 垂直",
+          iconId: "i-columns",
+          run: () => actions.openSplit("vertical"),
+        },
+        {
+          id: "split-log-down",
+          group: "当前标签页",
+          title: "向下分屏查看日志",
+          subtitle: activeTab.title,
+          keywords: "split log 分屏 日志 下方 水平",
+          iconId: "i-rows",
+          run: () => actions.openSplit("horizontal"),
+        },
+      );
+    }
+    if (input.isSplitOpen(activeTab.id)) {
+      commands.push({
+        id: "close-split-log",
+        group: "当前标签页",
+        title: "关闭日志分屏",
+        subtitle: activeTab.title,
+        keywords: "close split log 关闭 分屏 日志",
+        iconId: "i-x",
+        run: () => actions.closeSplit(activeTab.id),
+      });
+    }
   }
 
   for (const tab of input.tabs) {

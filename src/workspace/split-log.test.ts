@@ -174,7 +174,9 @@ describe("SplitLogPane", () => {
       message: "终端已断开",
     });
 
-    await ctx.pane.start("term-1", "/var/log/a.log");
+    await expect(
+      ctx.pane.start("term-1", "/var/log/a.log"),
+    ).rejects.toMatchObject({ message: "终端已断开" });
     await flush();
 
     expect(ctx.onError).toHaveBeenCalledWith("终端已断开");

@@ -30,6 +30,8 @@ import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
 import { TerminalController } from "./terminal/terminal-session";
 import { createTerminalView } from "./terminal/xterm-view";
 import { HOME_TAB_ID, WorkspaceStore } from "./workspace/store";
+import { SplitLogPane } from "./workspace/split-log";
+import { promptSplitPath } from "./workspace/split-path-dialog";
 import { createWorkspaceView } from "./workspace/workspace";
 import { openSessionEditor } from "./views/session-editor";
 import { renderSessionManager } from "./views/session-manager";
@@ -152,6 +154,9 @@ async function boot(): Promise<void> {
               workspaceView.sftpPlacement === "left" ? "bottom" : "left",
             ),
           readClipboardFiles: () => api.readClipboardFiles(),
+          onOpenLogSplit: (path, direction) => {
+            void workspaceView.openSplitForTab(tabId, direction, path);
+          },
           onOpenFile: (entry) => {
             void openEditor({
               api,
@@ -164,6 +169,15 @@ async function boot(): Promise<void> {
         });
         return panel;
       },
+      createSplitPane: (callbacks) =>
+        new SplitLogPane({
+          api,
+          onClose: callbacks.onClose,
+          onError: callbacks.onError,
+        }),
+      promptSplitPath,
+      onSplitError: (message) =>
+        showToast("error", "分屏日志", message),
     });
 
     const transferPopover = new TransferPopover({
@@ -243,6 +257,7 @@ async function boot(): Promise<void> {
           tabs: ws.tabs,
           activeTabId: ws.activeTabId,
           isSftpCollapsed: (tabId) => workspaceView.isSftpCollapsed(tabId),
+          isSplitOpen: (tabId) => workspaceView.isSplitOpen(tabId),
           placement: workspaceView.sftpPlacement,
           tabForSession: (sessionId) =>
             ws.tabs.find((tab) => tab.sessionId === sessionId)?.id ?? null,
@@ -261,6 +276,13 @@ async function boot(): Promise<void> {
             openTransfers: () =>
               openTransfersPanel(snippetPopover, transferPopover),
             openSessionLog: () => sessionLogDialog.open(),
+            openSplit: (direction) => {
+              const tabId = workspaceStore.snapshot().activeTabId;
+              if (tabId !== HOME_TAB_ID) {
+                void workspaceView.openSplitForTab(tabId, direction);
+              }
+            },
+            closeSplit: (tabId) => workspaceView.closeSplitForTab(tabId),
           },
         });
       },
@@ -368,7 +390,12 @@ async function boot(): Promise<void> {
       getSettings: () => store.snapshot().settings,
       onCloseRequested: (handler) => getCurrentWindow().onCloseRequested(handler),
       destroy: () => getCurrentWindow().destroy(),
-      flushLogs: () => api.stopAllSessionLogs(),
+      flushLogs: async () => {
+        await Promise.all([
+          api.stopAllSessionLogs(),
+          api.stopAllLogTails(),
+        ]);
+      },
       dispose: () => controller?.dispose(),
       onError: (error) =>
         showToast("error", "关闭窗口失败", toIpcError(error).message),

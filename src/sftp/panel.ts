@@ -32,6 +32,7 @@ import {
 import type { SftpPlacement } from "./placement";
 import { confirmTransferSummary } from "./transfer-panel";
 import type { TransferStore } from "./transfer-store";
+import type { SplitDirection } from "../workspace/split-log";
 
 /** The browse API surface the panel needs (tests inject a small fake). */
 export type SftpBrowseApi = Pick<
@@ -83,6 +84,8 @@ export interface SftpPanelOptions {
   onCollapseChange?: (collapsed: boolean) => void;
   /** Switches the workspace between the left column and the bottom drawer. */
   onTogglePlacement?: () => void;
+  /** Opens a read-only log split for a file row's context menu. */
+  onOpenLogSplit?: (path: string, direction: SplitDirection) => void;
 }
 
 /** Returns the parent directory for the "up" action, or null at the root. */
@@ -838,6 +841,10 @@ export class SftpPanel {
         newFile: () => undefined,
         newFolder: () => undefined,
         refresh: () => void this.store.refresh(),
+        openLogSplit: this.options.onOpenLogSplit
+          ? (direction) =>
+              this.options.onOpenLogSplit?.(entry.path, direction)
+          : undefined,
       },
     });
   }
@@ -1074,6 +1081,17 @@ export class SftpPanel {
     return (
       state.entries.find((entry) => entry.path === state.selection) ?? null
     );
+  }
+
+  /** The selected regular file's remote path, or null for dirs/no selection. */
+  selectedPath(): string | null {
+    const entry = this.selectedEntry();
+    return entry?.kind === "file" ? entry.path : null;
+  }
+
+  /** The remote directory currently shown in the list. */
+  currentPath(): string | null {
+    return this.store.snapshot().path;
   }
 
   /** The element used for blank-space hit testing (list or its empty state). */

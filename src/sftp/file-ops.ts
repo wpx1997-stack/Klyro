@@ -19,6 +19,7 @@ import { el } from "../lib/dom";
 import { toIpcError } from "../ipc/errors";
 import type { SftpFileOpsApi } from "../ipc/commands";
 import type { RemoteEntry } from "../ipc/types";
+import type { SplitDirection } from "../workspace/split-log";
 
 export type PermissionScope = "owner" | "group" | "other";
 export type PermissionBit = "read" | "write" | "exec";
@@ -596,6 +597,8 @@ export interface FileOpsMenuActions {
   newFile: () => void;
   newFolder: () => void;
   refresh: () => void;
+  /** Opens a read-only log split; only rendered for regular files. */
+  openLogSplit?: (direction: SplitDirection) => void;
 }
 
 export interface FileOpsMenuOptions {
@@ -617,7 +620,24 @@ export function openFileOpsMenu(options: FileOpsMenuOptions): MenuHandle {
 
   if (entry) {
     const canChangeMode = entry.kind === "file" || entry.kind === "dir";
+    const splitEntries: MenuEntry[] =
+      entry.kind === "file" && actions.openLogSplit
+        ? [
+            {
+              label: "向右分屏查看日志",
+              iconId: "i-columns",
+              onSelect: () => actions.openLogSplit?.("vertical"),
+            },
+            {
+              label: "向下分屏查看日志",
+              iconId: "i-rows",
+              onSelect: () => actions.openLogSplit?.("horizontal"),
+            },
+            { separator: true },
+          ]
+        : [];
     entries = [
+      ...splitEntries,
       {
         label: "下载",
         iconId: "i-download",

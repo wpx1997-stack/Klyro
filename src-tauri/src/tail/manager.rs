@@ -20,9 +20,25 @@ struct Entry {
     task: JoinHandle<()>,
 }
 
+type Registry = Arc<Mutex<HashMap<String, Entry>>>;
+
+/// Removes the registry entry when its tail task ends, however it ends.
+struct TailCleanup {
+    tail_id: String,
+    registry: Registry,
+}
+
+impl Drop for TailCleanup {
+    fn drop(&mut self) {
+        if let Ok(mut entries) = self.registry.lock() {
+            entries.remove(&self.tail_id);
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct LogTailManager {
-    inner: Arc<Mutex<HashMap<String, Entry>>>,
+    inner: Registry,
 }
 
 impl LogTailManager {
@@ -40,7 +56,13 @@ impl LogTailManager {
             .await
             .map_err(CommandError::from)?;
         let tail_id = uuid::Uuid::new_v4().to_string();
-        let task = tokio::spawn(run_tail(reader, on_event));
+        let task = tokio::spawn(run_tail(
+            tail_id.clone(),
+            Arc::clone(&self.inner),
+            reader,
+            on_event,
+        ));
+        let finished = task.is_finished();
         self.inner.lock().unwrap().insert(
             tail_id.clone(),
             Entry {
@@ -48,11 +70,16 @@ impl LogTailManager {
                 task,
             },
         );
+        if finished {
+            // The task ended before it was registered; do not leak its entry.
+            self.stop(&tail_id);
+        }
         Ok(tail_id)
     }
 
     pub fn stop(&self, tail_id: &str) {
-        if let Some(entry) = self.inner.lock().unwrap().remove(tail_id) {
+        let entry = { self.inner.lock().unwrap().remove(tail_id) };
+        if let Some(entry) = entry {
             entry.task.abort();
         }
     }
@@ -104,7 +131,13 @@ impl LogTailManager {
     }
 }
 
-async fn run_tail(mut reader: CommandReader, on_event: Channel<TailEvent>) {
+async fn run_tail(
+    tail_id: String,
+    registry: Registry,
+    mut reader: CommandReader,
+    on_event: Channel<TailEvent>,
+) {
+    let _cleanup = TailCleanup { tail_id, registry };
     let mut assembler = LineAssembler::default();
     let mut pending = Vec::new();
     let mut last_error: Option<String> = None;

@@ -512,10 +512,10 @@ export class WorkspaceView {
 
     try {
       await pane.start(currentTab.terminalId, target);
-    } catch (error) {
+    } catch {
+      // The pane already reported the message through `onError`; a split that
+      // never started must not stay mounted.
       this.closeSplitForTab(tabId);
-      const message = error instanceof Error ? error.message : String(error);
-      this.options.onSplitError?.(message);
     }
   }
 
@@ -802,8 +802,47 @@ export class WorkspaceView {
       const left = tabs.slice(0, index).map((item) => item.id);
       const right = tabs.slice(index + 1).map((item) => item.id);
       const others = [...left, ...right];
+      const current = tabs.find((item) => item.id === tab.id);
+      const connected =
+        current?.status === "connected" && current.terminalId !== null;
+      const splitOpen = this.splitPanes.has(tab.id);
+      const splitEntries = splitOpen && !connected
+        ? [
+            {
+              label: "关闭分屏",
+              iconId: "i-x",
+              onSelect: () => this.closeSplitForTab(tab.id),
+            },
+          ]
+        : [
+            {
+              label: "向右分屏查看日志",
+              iconId: "i-columns",
+              disabled: !connected,
+              onSelect: () =>
+                void this.openSplitForTab(tab.id, "vertical"),
+            },
+            {
+              label: "向下分屏查看日志",
+              iconId: "i-rows",
+              disabled: !connected,
+              onSelect: () =>
+                void this.openSplitForTab(tab.id, "horizontal"),
+            },
+            ...(splitOpen
+              ? [
+                  {
+                    label: "关闭分屏",
+                    iconId: "i-x",
+                    onSelect: () => this.closeSplitForTab(tab.id),
+                  },
+                ]
+              : []),
+            { separator: true as const },
+          ];
       openMenu({
         entries: [
+          ...splitEntries,
           {
             label: "关闭",
             iconId: "i-x",

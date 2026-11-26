@@ -43,8 +43,45 @@ describe("preserveClearScreen", () => {
     );
   });
 
+  it("reassembles a CSI 3 J split across chunks", () => {
+    const first = preserveClearScreen(encoder.encode(`before${ESC}[3`), 5);
+    expect(text(first.data)).toBe("before");
+    expect(text(first.carry)).toBe(`${ESC}[3`);
+
+    const second = preserveClearScreen(
+      encoder.encode("Jafter"),
+      5,
+      first.carry,
+    );
+    expect(text(second.data)).toBe(
+      `${ESC}[5;1H${"\n".repeat(5)}${ESC}[H${ESC}[2Jafter`,
+    );
+  });
+
+  it("replaces CSI 3 J with the same scroll-then-clear sequence", () => {
+    const result = preserveClearScreen(
+      encoder.encode(`${ESC}[3Jafter`),
+      10,
+    );
+    expect(text(result.data)).toBe(
+      `${ESC}[10;1H${"\n".repeat(10)}${ESC}[H${ESC}[2Jafter`,
+    );
+  });
+
+  it("only scrolls once when 2J and 3J arrive together", () => {
+    const result = preserveClearScreen(
+      encoder.encode(`${ESC}[2J${ESC}[3J`),
+      10,
+      undefined,
+      5,
+    );
+    expect(text(result.data)).toBe(
+      `${ESC}[10;1H${"\n".repeat(5)}${ESC}[H${ESC}[2J${ESC}[H${ESC}[2J`,
+    );
+  });
+
   it("does not replace other J modes", () => {
-    const input = `${ESC}[3J${ESC}[?2J${ESC}[0J`;
+    const input = `${ESC}[?2J${ESC}[0J`;
     const result = preserveClearScreen(encoder.encode(input), 10);
     expect(text(result.data)).toBe(input);
     expect(result.carry).toHaveLength(0);

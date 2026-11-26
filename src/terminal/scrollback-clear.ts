@@ -12,8 +12,9 @@
 const ESC = 0x1b;
 const LBRACKET = 0x5b;
 const TWO = 0x32;
+const THREE = 0x33;
 const J = 0x4a;
-const PATTERN = [ESC, LBRACKET, TWO, J] as const;
+const PATTERN = [ESC, LBRACKET] as const;
 const EMPTY = new Uint8Array(0);
 const ENCODER = new TextEncoder();
 const MAX_ROWS = 500;
@@ -42,11 +43,11 @@ function clearSequence(rows: number, scrollLines: number): Uint8Array {
   return ENCODER.encode(`${scroll}\x1b[H\x1b[2J`);
 }
 
-function isPatternAt(source: Uint8Array, index: number): boolean {
+function isClearAt(source: Uint8Array, index: number): boolean {
   return (
     source[index] === ESC &&
     source[index + 1] === LBRACKET &&
-    source[index + 2] === TWO &&
+    (source[index + 2] === TWO || source[index + 2] === THREE) &&
     source[index + 3] === J
   );
 }
@@ -57,7 +58,19 @@ function isPatternPrefix(
   length: number,
 ): boolean {
   for (let index = 0; index < length; index += 1) {
-    if (source[start + index] !== PATTERN[index]) {
+    if (index < PATTERN.length) {
+      if (source[start + index] !== PATTERN[index]) {
+        return false;
+      }
+      continue;
+    }
+    if (index === 2) {
+      if (source[start + index] !== TWO && source[start + index] !== THREE) {
+        return false;
+      }
+      continue;
+    }
+    if (source[start + index] !== J) {
       return false;
     }
   }
@@ -110,17 +123,20 @@ export function preserveClearScreen(
   }
 
   const replacement = clearSequence(rows, scrollLines);
+  const emptyReplacement = clearSequence(rows, 0);
   const pieces: Uint8Array[] = [];
   let searchFrom = 0;
   let segmentStart = 0;
+  let firstClear = true;
 
-  while (searchFrom <= source.length - PATTERN.length) {
-    if (isPatternAt(source, searchFrom)) {
+  while (searchFrom <= source.length - 4) {
+    if (isClearAt(source, searchFrom)) {
       if (searchFrom > segmentStart) {
         pieces.push(source.subarray(segmentStart, searchFrom));
       }
-      pieces.push(replacement);
-      searchFrom += PATTERN.length;
+      pieces.push(firstClear ? replacement : emptyReplacement);
+      firstClear = false;
+      searchFrom += 4;
       segmentStart = searchFrom;
     } else {
       searchFrom += 1;
@@ -128,7 +144,7 @@ export function preserveClearScreen(
   }
 
   let hold = 0;
-  const available = Math.min(PATTERN.length - 1, source.length - segmentStart);
+  const available = Math.min(3, source.length - segmentStart);
   for (let length = available; length > 0; length -= 1) {
     if (isPatternPrefix(source, source.length - length, length)) {
       hold = length;

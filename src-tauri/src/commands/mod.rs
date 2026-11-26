@@ -6,6 +6,7 @@ pub mod folders;
 pub mod sessions;
 pub mod settings;
 pub mod sftp;
+pub mod snippets;
 pub mod terminal;
 
 use std::sync::Arc;

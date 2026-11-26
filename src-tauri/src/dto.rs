@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use quickshell_core::{DirListing, RemoteEntry, TextEncoding, TextFile};
 use quickshell_store::{
-    AuthType, Folder, Forward, ForwardInput, ForwardType, ProxyType, Session, SessionInput,
+    AuthType, Folder, Forward, ForwardInput, ForwardType, ProxyType, Session, SessionInput, Snippet,
 };
 
 /// A folder as returned to the frontend.
@@ -30,6 +30,45 @@ impl From<Folder> for FolderDto {
             updated_at: folder.updated_at,
         }
     }
+}
+
+/// A saved command snippet returned to the frontend.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnippetDto {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub category: String,
+    pub description: String,
+    pub last_used_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<Snippet> for SnippetDto {
+    fn from(snippet: Snippet) -> Self {
+        SnippetDto {
+            id: snippet.id,
+            name: snippet.name,
+            command: snippet.command,
+            category: snippet.category,
+            description: snippet.description,
+            last_used_at: snippet.last_used_at,
+            created_at: snippet.created_at,
+            updated_at: snippet.updated_at,
+        }
+    }
+}
+
+/// A command snippet submitted by the frontend for creation or update.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnippetFormDto {
+    pub name: String,
+    pub command: String,
+    pub category: String,
+    pub description: String,
 }
 
 /// Whether the credential a session needs is available. Serialized as
@@ -464,7 +503,7 @@ mod tests {
     use super::{
         ConnectSessionRequest, ConnectSessionResult, CredentialState, DirListingDto, FolderDto,
         RemoteEntryDto, SessionDto, SessionFormDto, SftpTextFileDto, SftpWriteTextRequest,
-        TransferPlanSummary,
+        SnippetDto, SnippetFormDto, TransferPlanSummary,
     };
     use crate::sftp::TransferDirection;
     use quickshell_core::{DirListing, RemoteEntry, RemoteEntryKind, TextEncoding, TextFile};
@@ -507,6 +546,33 @@ mod tests {
         let json = serde_json::to_string(&dto).unwrap();
         assert!(json.contains("\"parentId\":null"));
         assert!(json.contains("\"createdAt\":\"t\""));
+    }
+
+    #[test]
+    fn snippet_dto_and_form_use_camel_case() {
+        let dto = SnippetDto {
+            id: "s-1".into(),
+            name: "查看磁盘".into(),
+            command: "df -h".into(),
+            category: "系统".into(),
+            description: "水位".into(),
+            last_used_at: None,
+            created_at: "t".into(),
+            updated_at: "t".into(),
+        };
+        let json = serde_json::to_string(&dto).unwrap();
+        assert!(json.contains("\"lastUsedAt\":null"));
+        assert!(json.contains("\"command\":\"df -h\""));
+        assert!(!json.contains("last_used_at"));
+
+        let form: SnippetFormDto = serde_json::from_str(
+            r#"{"name":"查看磁盘","command":"df -h","category":"系统","description":"水位"}"#,
+        )
+        .unwrap();
+        assert_eq!(form.name, "查看磁盘");
+        assert_eq!(form.command, "df -h");
+        assert_eq!(form.category, "系统");
+        assert_eq!(form.description, "水位");
     }
 
     #[test]

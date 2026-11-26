@@ -6,7 +6,10 @@ use crate::error::StoreError;
 
 /// SQL migration scripts, applied in order: index `i` migrates the schema from
 /// `user_version` `i` to `i + 1`.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/001_init.sql"),
+    include_str!("../migrations/002_snippets.sql"),
+];
 
 /// A handle to the QuickShell SQLite database.
 pub struct Store {
@@ -106,9 +109,9 @@ mod tests {
     fn rejects_a_database_from_a_newer_application() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("quickshell.db");
-        // Simulate a future application that has applied two migrations.
+        // Simulate a future application that has applied more migrations.
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.pragma_update(None, "user_version", 2).unwrap();
+        conn.pragma_update(None, "user_version", 3).unwrap();
         drop(conn);
 
         match Store::open(&path) {
@@ -125,9 +128,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("quickshell.db");
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 1);
+        assert_eq!(store.schema_version().unwrap(), 2);
         drop(store);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 1);
+        assert_eq!(store.schema_version().unwrap(), 2);
     }
 }

@@ -11,10 +11,11 @@ mod db;
 mod folders;
 mod sessions;
 mod settings;
+mod snippets;
 
 pub use db::Store;
 pub use error::StoreError;
 pub use models::{
     Accent, AppSettings, AuthType, CursorStyle, Density, Folder, Forward, ForwardInput,
-    ForwardType, ProxyType, Session, SessionInput, ThemeSetting,
+    ForwardType, ProxyType, Session, SessionInput, Snippet, ThemeSetting,
 };

@@ -12,6 +12,20 @@ pub struct Folder {
     pub updated_at: String,
 }
 
+/// A saved command snippet. Commands are single-line: they are inserted into a
+/// live shell and must never carry CR/LF by themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snippet {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub category: String,
+    pub description: String,
+    pub last_used_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 /// SSH authentication method. Secret material (passwords, passphrases) is never
 /// stored here; only the chosen method and an optional key path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

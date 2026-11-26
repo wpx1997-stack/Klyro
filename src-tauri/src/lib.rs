@@ -7,6 +7,7 @@ pub mod secrets;
 pub mod services;
 pub mod sftp;
 pub mod state;
+pub mod tail;
 pub mod terminal;
 pub mod vault;
 

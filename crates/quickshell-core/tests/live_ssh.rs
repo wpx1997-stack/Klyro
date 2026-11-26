@@ -1,7 +1,7 @@
 use quickshell_core::{
-    encode_text, join_remote, AuthMethod, ConnectConfig, CoreError, KnownHosts, ProgressFn,
-    RemoteEntryKind, SshClient, TerminalOutput, TerminalReader, TextEncoding, TransferCancel,
-    MAX_TEXT_BYTES,
+    encode_text, join_remote, AuthMethod, CommandOutput, ConnectConfig, CoreError, KnownHosts,
+    ProgressFn, RemoteEntryKind, SshClient, TerminalOutput, TerminalReader, TextEncoding,
+    TransferCancel, MAX_TEXT_BYTES,
 };
 use secrecy::SecretString;
 use std::path::{Path, PathBuf};
@@ -1499,4 +1499,37 @@ async fn terminal_streams_and_resizes() {
     assert!(closed.is_ok(), "terminal should end after close");
 
     drop(client);
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn command_reader_streams_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+    let client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+    let mut reader = client
+        .start_command("printf 'one\\ntwo\\n'")
+        .await
+        .expect("command should start");
+
+    let mut stdout = Vec::new();
+    let mut exit = None;
+    while let Some(output) = reader
+        .next_output()
+        .await
+        .expect("command output should succeed")
+    {
+        match output {
+            CommandOutput::Data(data) => stdout.extend_from_slice(&data),
+            CommandOutput::Stderr(_) => {}
+            CommandOutput::ExitStatus(status) => exit = Some(status),
+        }
+    }
+
+    let text = String::from_utf8_lossy(&stdout);
+    assert!(text.contains("one"), "unexpected stdout: {text:?}");
+    assert!(text.contains("two"), "unexpected stdout: {text:?}");
+    assert_eq!(exit, Some(0));
 }

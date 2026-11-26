@@ -27,6 +27,45 @@ pub struct ExecOutput {
     pub exit_status: Option<u32>,
 }
 
+/// One chunk of a long-running command's output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandOutput {
+    Data(Vec<u8>),
+    Stderr(Vec<u8>),
+    ExitStatus(u32),
+}
+
+/// A streaming command channel, used for remote log tailing.
+pub struct CommandReader {
+    channel: russh::Channel<russh::client::Msg>,
+}
+
+impl CommandReader {
+    /// Returns the next chunk, or `None` after the remote command closes.
+    pub async fn next_output(&mut self) -> Result<Option<CommandOutput>, CoreError> {
+        while let Some(message) = self.channel.wait().await {
+            match message {
+                ChannelMsg::Data { data } => {
+                    return Ok(Some(CommandOutput::Data(data.to_vec())));
+                }
+                ChannelMsg::ExtendedData { ext: 1, data } => {
+                    return Ok(Some(CommandOutput::Stderr(data.to_vec())));
+                }
+                ChannelMsg::ExitStatus { exit_status } => {
+                    return Ok(Some(CommandOutput::ExitStatus(exit_status)));
+                }
+                ChannelMsg::Close => return Ok(None),
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+
+    pub async fn close(&mut self) {
+        let _ = self.channel.close().await;
+    }
+}
+
 struct ClientHandler {
     host: String,
     port: u16,
@@ -99,6 +138,14 @@ impl SshClient {
         &self,
     ) -> Result<russh::Channel<russh::client::Msg>, CoreError> {
         Ok(self.handle.channel_open_session().await?)
+    }
+
+    /// Opens a long-running command channel; output is read with
+    /// [`CommandReader::next_output`].
+    pub async fn start_command(&self, command: &str) -> Result<CommandReader, CoreError> {
+        let channel = self.open_session().await?;
+        channel.exec(true, command).await?;
+        Ok(CommandReader { channel })
     }
 
     pub async fn exec(&mut self, command: &str) -> Result<ExecOutput, CoreError> {

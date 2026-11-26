@@ -17,7 +17,7 @@ pub use sftp::{
 };
 pub use sftp_text::{decode_text, encode_text, TextEncoding, TextFile, MAX_TEXT_BYTES};
 pub use sftp_transfer::{ProgressFn, TransferCancel, TRANSFER_CHUNK_SIZE};
-pub use ssh::{ExecOutput, SshClient};
+pub use ssh::{CommandOutput, CommandReader, ExecOutput, SshClient};
 pub use terminal::{
     normalize_terminal_size, TerminalOutput, TerminalReader, TerminalSession, TerminalWriter,
 };

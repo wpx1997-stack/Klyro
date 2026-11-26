@@ -568,6 +568,7 @@ describe("SnippetPopover", () => {
     dialog.querySelector<HTMLButtonElement>(".qs-snippet-save")!.click();
     await flush();
 
+    expect(createSnippet).toHaveBeenCalledTimes(1);
     expect(createSnippet).toHaveBeenCalledWith({
       name: "Docker 日志（副本）",
       category: "Docker",
@@ -580,6 +581,11 @@ describe("SnippetPopover", () => {
         .getAttribute("aria-selected"),
     ).toBe("true");
     expect(popover.element.textContent).toContain("Docker 日志（副本）");
+    expect(
+      cardByText(popover, "Docker 日志（副本）").querySelector<HTMLButtonElement>(
+        ".qs-snippet-play",
+      )!.disabled,
+    ).toBe(true);
 
     popover.element
       .querySelector<HTMLButtonElement>('.qs-snippet-tab[data-tab="builtin"]')!
@@ -599,11 +605,61 @@ describe("SnippetPopover", () => {
     await flush(2);
 
     expect(createSnippet).not.toHaveBeenCalled();
+    expect(document.querySelector(".qs-dialog")).toBeNull();
     expect(
       popover.element
         .querySelector<HTMLElement>('.qs-snippet-tab[data-tab="builtin"]')!
         .getAttribute("aria-selected"),
     ).toBe("true");
+  });
+
+  it("keeps the copy dialog open when saving fails", async () => {
+    const { popover, createSnippet } = await mount();
+    createSnippet.mockRejectedValueOnce({
+      code: "database",
+      message: "写入失败",
+    });
+    popover.button.click();
+
+    cardByText(popover, "Docker 日志")
+      .querySelector<HTMLButtonElement>(".qs-snippet-copy")!
+      .click();
+    const dialog = document.querySelector<HTMLElement>(".qs-dialog")!;
+    dialog.querySelector<HTMLButtonElement>(".qs-snippet-save")!.click();
+    await flush();
+
+    expect(createSnippet).toHaveBeenCalledTimes(1);
+    expect(document.body.contains(dialog)).toBe(true);
+    expect(
+      dialog.querySelector<HTMLElement>(".qs-snippet-form-error")?.textContent,
+    ).toContain("写入失败");
+  });
+
+  it("can copy the same built-in twice", async () => {
+    const { popover, createSnippet } = await mount();
+    popover.button.click();
+
+    const copyOnce = async (): Promise<void> => {
+      cardByText(popover, "Docker 日志")
+        .querySelector<HTMLButtonElement>(".qs-snippet-copy")!
+        .click();
+      document.querySelector<HTMLButtonElement>(".qs-snippet-save")!.click();
+      await flush();
+    };
+
+    await copyOnce();
+    expect(createSnippet).toHaveBeenCalledTimes(1);
+
+    popover.element
+      .querySelector<HTMLButtonElement>('.qs-snippet-tab[data-tab="builtin"]')!
+      .click();
+    await copyOnce();
+
+    expect(createSnippet).toHaveBeenCalledTimes(2);
+    const copies = Array.from(
+      popover.element.querySelectorAll<HTMLElement>(".qs-snippet-card"),
+    ).filter((card) => card.textContent?.includes("Docker 日志（副本）"));
+    expect(copies).toHaveLength(2);
   });
 
   it("uses icon ids that resolve to sprite symbols", async () => {

@@ -26,6 +26,21 @@ describe("QuickCommand mapping", () => {
     });
   });
 
+  it("detects placeholders in user snippets without flagging redirection", () => {
+    expect(
+      fromUserSnippet({
+        ...snippet,
+        command: "docker logs -t -f --tail 10 <容器名>",
+      }).requiresInput,
+    ).toBe(true);
+    expect(
+      fromUserSnippet({
+        ...snippet,
+        command: "cat < input.txt",
+      }).requiresInput,
+    ).toBe(false);
+  });
+
   it("maps a built-in and keeps its placeholder flag", () => {
     expect(
       fromBuiltinSnippet({

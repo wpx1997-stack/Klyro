@@ -11,6 +11,16 @@ import type { BuiltinSnippet } from "./builtin-snippets";
 
 export type QuickCommandSource = "builtin" | "user";
 
+/**
+ * A `<placeholder>` token. Requiring a closing `>` and no whitespace keeps
+ * ordinary shell redirection (`cmd < file`) from disabling the Run action.
+ */
+const INPUT_PLACEHOLDER = /<[^<>\s]+>/;
+
+export function commandNeedsInput(command: string): boolean {
+  return INPUT_PLACEHOLDER.test(command);
+}
+
 export interface QuickCommand {
   id: string;
   name: string;
@@ -29,7 +39,7 @@ export function fromUserSnippet(snippet: Snippet): QuickCommand {
     category: snippet.category,
     description: snippet.description,
     source: "user",
-    requiresInput: false,
+    requiresInput: commandNeedsInput(snippet.command),
   };
 }
 

@@ -107,7 +107,9 @@ export interface Session {
   proxyType: ProxyType;
   proxyHost: string | null;
   proxyPort: number | null;
+  proxyUsername: string | null;
   jumpHost: string | null;
+  jumpSessions: string[];
   keepalive: number;
   timeout: number;
   autoReconnect: boolean;
@@ -123,6 +125,7 @@ export interface Session {
   updatedAt: string;
   forwards: Forward[];
   credentialState: CredentialState;
+  proxyCredentialState: CredentialState;
 }
 
 /**
@@ -140,7 +143,9 @@ export interface SessionForm {
   proxyType: ProxyType;
   proxyHost: string | null;
   proxyPort: number | null;
+  proxyUsername: string | null;
   jumpHost: string | null;
+  jumpSessions: string[];
   keepalive: number;
   timeout: number;
   autoReconnect: boolean;
@@ -154,8 +159,10 @@ export interface SessionForm {
   forwards: ForwardForm[];
   password?: string;
   passphrase?: string;
+  proxyPassword?: string;
   clearPassword: boolean;
   clearPassphrase: boolean;
+  clearProxyPassword: boolean;
 }
 
 /** Global application settings; extends the appearance fields with terminal. */

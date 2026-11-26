@@ -20,7 +20,9 @@ function makeSession(partial: Partial<Session> & { id: string }): Session {
     proxyType: partial.proxyType ?? "none",
     proxyHost: partial.proxyHost ?? null,
     proxyPort: partial.proxyPort ?? null,
+    proxyUsername: partial.proxyUsername ?? null,
     jumpHost: partial.jumpHost ?? null,
+    jumpSessions: partial.jumpSessions ?? [],
     keepalive: partial.keepalive ?? 30,
     timeout: partial.timeout ?? 10,
     autoReconnect: partial.autoReconnect ?? true,
@@ -36,6 +38,7 @@ function makeSession(partial: Partial<Session> & { id: string }): Session {
     updatedAt: partial.updatedAt ?? "2026-11-24T00:00:00Z",
     forwards: partial.forwards ?? [],
     credentialState: partial.credentialState ?? "present",
+    proxyCredentialState: partial.proxyCredentialState ?? "not_required",
   };
 }
 

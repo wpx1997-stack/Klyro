@@ -21,7 +21,9 @@ function session(id: string, name: string, host: string): Session {
     proxyType: "none",
     proxyHost: null,
     proxyPort: null,
+    proxyUsername: null,
     jumpHost: null,
+    jumpSessions: [],
     keepalive: 30,
     timeout: 10,
     autoReconnect: false,
@@ -37,6 +39,7 @@ function session(id: string, name: string, host: string): Session {
     updatedAt: "2026-11-26T00:00:00Z",
     forwards: [],
     credentialState: "present",
+    proxyCredentialState: "not_required",
   };
 }
 

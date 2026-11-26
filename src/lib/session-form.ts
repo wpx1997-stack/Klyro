@@ -67,7 +67,14 @@ export interface SessionFormState {
   proxyType: ProxyType;
   proxyHost: string;
   proxyPort: string;
+  proxyUsername: string;
+  /** New proxy password typed by the user; never logged or persisted here. */
+  proxyPassword: string;
+  clearProxyPassword: boolean;
+  proxyCredentialState: CredentialState;
   jumpHost: string;
+  jumpSessions: string[];
+  savedSessionId: string | null;
   keepalive: number;
   timeout: number;
   autoReconnect: boolean;
@@ -87,6 +94,7 @@ export type SessionFormField =
   | "proxyHost"
   | "proxyPort"
   | "jumpHost"
+  | "jumpSessions"
   | "keepalive"
   | "timeout"
   | "forwards";
@@ -97,7 +105,6 @@ const PORT_ERROR = "端口必须在 1–65535 之间";
 const PROXY_PORT_ERROR = "代理端口必须在 1–65535 之间";
 const LOCAL_PORT_ERROR = "本地端口必须在 1–65535 之间";
 const REMOTE_PORT_ERROR = "远端端口必须在 1–65535 之间";
-const JUMP_HOST_ERROR = "跳板机格式应为 user@host[:port]";
 const KEEPALIVE_ERROR = "Keepalive 必须在 1–3600 秒之间";
 const TIMEOUT_ERROR = "超时必须在 1–120 秒之间";
 
@@ -123,7 +130,13 @@ const DEFAULTS: SessionFormState = {
   proxyType: "none",
   proxyHost: "",
   proxyPort: "",
+  proxyUsername: "",
+  proxyPassword: "",
+  clearProxyPassword: false,
+  proxyCredentialState: "not_required",
   jumpHost: "",
+  jumpSessions: [],
+  savedSessionId: null,
   keepalive: 30,
   timeout: 10,
   autoReconnect: true,
@@ -143,6 +156,7 @@ export function createFormDefaults(partial: Partial<SessionFormState> = {}): Ses
     ...DEFAULTS,
     ...partial,
     tags: partial.tags ? [...partial.tags] : [],
+    jumpSessions: partial.jumpSessions ? [...partial.jumpSessions] : [],
     forwards: copyForwards(partial.forwards ?? []),
   };
 }
@@ -166,7 +180,11 @@ export function formStateFromSession(session: Session): SessionFormState {
     proxyType: session.proxyType,
     proxyHost: session.proxyHost ?? "",
     proxyPort: session.proxyPort === null ? "" : String(session.proxyPort),
+    proxyUsername: session.proxyUsername ?? "",
+    proxyCredentialState: session.proxyCredentialState,
     jumpHost: session.jumpHost ?? "",
+    jumpSessions: [...session.jumpSessions],
+    savedSessionId: session.id,
     keepalive: session.keepalive,
     timeout: session.timeout,
     autoReconnect: session.autoReconnect,
@@ -212,21 +230,56 @@ function requiresPassword(state: SessionFormState, mode: SessionFormMode): boole
   return !mayHaveStoredPassword || state.clearPassword;
 }
 
-const JUMP_HOST_PATTERN = /^[^@\s]+@(?:\[[0-9a-fA-F:.]+\]|[^\s:@]+)(?::(\d+))?$/;
-
-function isValidJumpHost(value: string): boolean {
-  const match = JUMP_HOST_PATTERN.exec(value.trim());
-  if (!match) {
-    return false;
-  }
-  if (match[1] === undefined) {
+/** Whether a forward bind address stays on the local machine. */
+export function isLoopbackBind(bind: string): boolean {
+  const value = bind.trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  if (value === "" || value === "localhost" || value === "::1") {
     return true;
   }
-  const port = Number(match[1]);
-  return Number.isInteger(port) && port >= 1 && port <= 65535;
+  const parts = value.split(".");
+  return (
+    parts.length === 4 &&
+    parts[0] === "127" &&
+    parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+  );
 }
 
-/** Validates proxy, jump host and connection-maintenance settings. */
+/** Warning shown when a forwarding rule listens beyond loopback. */
+export function forwardBindWarning(type: ForwardType, bind: string): string | null {
+  if (isLoopbackBind(bind)) {
+    return null;
+  }
+  return type === "remote"
+    ? "远端服务器所在网络可访问此监听。"
+    : "绑定到非回环地址，局域网内其他设备可访问此转发。";
+}
+
+/** Validates the ordered saved-session jump chain. */
+export function validateJumpChain(
+  ids: readonly string[],
+  currentSessionId?: string,
+): string | undefined {
+  if (ids.length > 10) {
+    return "跳板机最多 10 跳";
+  }
+  const seen = new Set<string>();
+  for (const id of ids) {
+    const value = id.trim();
+    if (value === "") {
+      return "请选择跳板机会话";
+    }
+    if (currentSessionId && value === currentSessionId) {
+      return "不能把当前会话设为跳板机";
+    }
+    if (seen.has(value)) {
+      return "跳板机不能重复";
+    }
+    seen.add(value);
+  }
+  return undefined;
+}
+
+/** Validates proxy, jump chain and connection-maintenance settings. */
 export function validateNetwork(state: SessionFormState): FormErrors {
   const errors: FormErrors = {};
 
@@ -241,8 +294,12 @@ export function validateNetwork(state: SessionFormState): FormErrors {
     }
   }
 
-  if (state.jumpHost.trim() !== "" && !isValidJumpHost(state.jumpHost)) {
-    errors.jumpHost = JUMP_HOST_ERROR;
+  const jumpError = validateJumpChain(
+    state.jumpSessions,
+    state.savedSessionId ?? undefined,
+  );
+  if (jumpError) {
+    errors.jumpSessions = jumpError;
   }
 
   if (!Number.isInteger(state.keepalive) || state.keepalive < 1 || state.keepalive > 3600) {
@@ -356,9 +413,7 @@ export function validateTestConnection(
   if (state.authType === "key" && !state.keyPath.trim()) {
     errors.keyPath = "请选择或输入私钥路径";
   }
-  if (!Number.isInteger(state.timeout) || state.timeout < 1 || state.timeout > 120) {
-    errors.timeout = TIMEOUT_ERROR;
-  }
+  Object.assign(errors, validateNetwork(state));
 
   return errors;
 }
@@ -439,6 +494,9 @@ export function toSessionFormDto(state: SessionFormState): SessionForm {
     state.authType === "password" && state.password !== "" ? state.password : undefined;
   const passphrase =
     state.authType === "key" && state.passphrase !== "" ? state.passphrase : undefined;
+  const proxyEnabled = state.proxyType !== "none";
+  const proxyPassword =
+    proxyEnabled && state.proxyPassword !== "" ? state.proxyPassword : undefined;
 
   return {
     name: state.name.trim(),
@@ -449,9 +507,11 @@ export function toSessionFormDto(state: SessionFormState): SessionForm {
     authType: state.authType,
     keyPath: state.authType === "key" ? optionalText(state.keyPath) : null,
     proxyType: state.proxyType,
-    proxyHost: optionalText(state.proxyHost),
-    proxyPort: parseOptionalPort(state.proxyPort),
+    proxyHost: proxyEnabled ? optionalText(state.proxyHost) : null,
+    proxyPort: proxyEnabled ? parseOptionalPort(state.proxyPort) : null,
+    proxyUsername: proxyEnabled ? optionalText(state.proxyUsername) : null,
     jumpHost: optionalText(state.jumpHost),
+    jumpSessions: state.jumpSessions.map((id) => id.trim()).filter((id) => id !== ""),
     keepalive: state.keepalive,
     timeout: state.timeout,
     autoReconnect: state.autoReconnect,
@@ -465,9 +525,12 @@ export function toSessionFormDto(state: SessionFormState): SessionForm {
     forwards: state.forwards.map(toForwardDto),
     ...(password !== undefined ? { password } : {}),
     ...(passphrase !== undefined ? { passphrase } : {}),
+    ...(proxyPassword !== undefined ? { proxyPassword } : {}),
     clearPassword:
       state.authType === "password" && state.clearPassword && password === undefined,
     clearPassphrase:
       state.authType === "key" && state.clearPassphrase && passphrase === undefined,
+    clearProxyPassword:
+      proxyEnabled && state.clearProxyPassword && proxyPassword === undefined,
   };
 }

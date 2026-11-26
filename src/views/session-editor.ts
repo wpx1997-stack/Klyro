@@ -20,6 +20,7 @@ import { RequestGeneration } from "../lib/request-generation";
 import { resolveTabNavigation } from "../lib/tab-navigation";
 import {
   createFormDefaults,
+  forwardBindWarning,
   formStateFromSession,
   toSessionFormDto,
   toTestConnectionRequest,
@@ -79,7 +80,13 @@ const TAB_ERROR_FIELDS: ReadonlyArray<{
   { tab: "basic", fields: ["name", "host", "port", "user", "password", "keyPath"] },
   {
     tab: "network",
-    fields: ["proxyHost", "proxyPort", "jumpHost", "keepalive", "timeout"],
+    fields: [
+      "proxyHost",
+      "proxyPort",
+      "jumpSessions",
+      "keepalive",
+      "timeout",
+    ],
   },
   { tab: "forwarding", fields: ["forwards"] },
 ];
@@ -177,6 +184,14 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     formMode === "update" &&
     state.credentialState === "unavailable" &&
     editing?.authType === "password";
+  const storedProxyPassword =
+    formMode === "update" &&
+    state.proxyType !== "none" &&
+    state.proxyCredentialState === "present";
+  const proxyPasswordUnavailable =
+    formMode === "update" &&
+    state.proxyType !== "none" &&
+    state.proxyCredentialState === "unavailable";
 
   const fieldErrors = new Map<SessionFormField, FieldHandle>();
 
@@ -444,6 +459,27 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     }
   }
 
+  function syncProxyPasswordHint(): void {
+    if (state.clearProxyPassword) {
+      proxyPasswordField.setHint("保存后将清除已保存的代理密码");
+    } else if (proxyPasswordUnavailable && state.proxyPassword === "") {
+      proxyPasswordField.setHint("凭据库暂不可用，留空保存将保留已保存的代理密码");
+    } else if (storedProxyPassword && state.proxyPassword === "") {
+      proxyPasswordField.setHint("已保存，留空保持不变");
+    } else if (storedProxyPassword && state.proxyPassword !== "") {
+      proxyPasswordField.setHint("保存后将替换已保存的代理密码");
+    } else {
+      proxyPasswordField.setHint("无认证或空密码时可留空；密码仅保存在本机凭据库");
+    }
+    proxyUsernameField.setHint(
+      state.proxyType === "socks5"
+        ? "SOCKS5 使用 RFC 1929 用户名/密码；留空表示不认证。"
+        : "HTTP 使用 Basic 认证；留空表示不认证。",
+    );
+    proxyPasswordTools.hidden = !storedProxyPassword;
+    proxyPasswordClear.disabled = state.clearProxyPassword;
+  }
+
   const passphraseBlock = el("div", "qs-field-block", [passphraseField.root]);
   keyPanel.append(keyField.root, passphraseBlock);
 
@@ -555,29 +591,205 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     proxyPortField.setError(undefined);
   });
 
+  const proxyUsernameInput = textInput(
+    "s-proxy-username",
+    state.proxyUsername,
+    "留空表示不使用代理认证",
+  );
+  const proxyUsernameField = createField({
+    label: "代理用户名（可选）",
+    control: proxyUsernameInput,
+    controlId: "s-proxy-username",
+    hint: "HTTP 使用 Basic；SOCKS5 使用 RFC 1929。",
+    full: true,
+  });
+  proxyUsernameInput.addEventListener("input", () => {
+    state.proxyUsername = proxyUsernameInput.value;
+    syncProxyPasswordHint();
+  });
+
+  const proxyPasswordInput = textInput(
+    "s-proxy-password",
+    state.proxyPassword,
+    "留空表示无密码或保持已保存密码",
+    "password",
+  );
+  proxyPasswordInput.autocomplete = "new-password";
+  const proxyPasswordVisibility = iconButton("i-eye", "显示或隐藏代理密码");
+  const proxyPasswordAffix = el("div", "qs-input-affix", [
+    proxyPasswordInput,
+    proxyPasswordVisibility,
+  ]);
+  const proxyPasswordClear = el("button", "qs-btn qs-btn-ghost qs-btn-xs", ["清除"]);
+  proxyPasswordClear.type = "button";
+  const proxyPasswordTools = el("div", "qs-secret-tools", [proxyPasswordClear]);
+  const proxyPasswordControl = el("div", "qs-secret-control", [
+    proxyPasswordAffix,
+    proxyPasswordTools,
+  ]);
+  const proxyPasswordField = createField({
+    label: "代理密码（可选）",
+    control: proxyPasswordControl,
+    controlId: "s-proxy-password",
+    full: true,
+  });
+  proxyPasswordVisibility.addEventListener("click", () => {
+    const visible = proxyPasswordInput.type === "password";
+    proxyPasswordInput.type = visible ? "text" : "password";
+    proxyPasswordVisibility.replaceChildren(icon(visible ? "i-eye-off" : "i-eye"));
+    proxyPasswordVisibility.setAttribute(
+      "aria-label",
+      visible ? "隐藏代理密码" : "显示代理密码",
+    );
+  });
+  proxyPasswordInput.addEventListener("input", () => {
+    state.proxyPassword = proxyPasswordInput.value;
+    if (proxyPasswordInput.value !== "") {
+      state.clearProxyPassword = false;
+    }
+    syncProxyPasswordHint();
+  });
+  proxyPasswordClear.addEventListener("click", () => {
+    state.proxyPassword = "";
+    state.clearProxyPassword = true;
+    proxyPasswordInput.value = "";
+    syncProxyPasswordHint();
+  });
+
   const proxyFields = el("div", "qs-form-grid qs-proxy-fields", [
     proxyHostField.root,
     proxyPortField.root,
+    proxyUsernameField.root,
+    proxyPasswordField.root,
   ]);
 
-  const jumpHostInput = textInput("s-jump-host", state.jumpHost, "user@gateway:22");
-  const jumpHostField = createField({
-    label: "跳板机（可选）",
-    control: jumpHostInput,
-    controlId: "s-jump-host",
-    hint: "格式：user@host[:port]",
+  const jumpList = el("div", "qs-jump-list");
+  const jumpField = createField({
+    label: "跳板机链（可选）",
+    control: jumpList,
+    controlId: "s-jump-sessions",
+    hint: "按顺序连接。每跳使用该会话自己的主机、用户、认证、代理与 keepalive；跳板会话自己的跳板链会被忽略。",
     full: true,
   });
-  fieldErrors.set("jumpHost", jumpHostField);
-  jumpHostInput.addEventListener("input", () => {
-    state.jumpHost = jumpHostInput.value;
-    jumpHostField.setError(undefined);
+  fieldErrors.set("jumpSessions", jumpField);
+  let jumpRows: HTMLSelectElement[] = [];
+
+  function createJumpRow(jumpId: string, index: number): HTMLElement {
+    const rowNumber = index + 1;
+    const select = document.createElement("select");
+    select.className = "qs-select";
+    select.setAttribute("aria-label", `跳板机 ${rowNumber}`);
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = "选择跳板机会话";
+    select.append(empty);
+    for (const session of appStore.snapshot().sessions) {
+      if (session.id === editing?.id) {
+        continue;
+      }
+      const option = document.createElement("option");
+      option.value = session.id;
+      option.textContent = `${session.name} · ${session.user}@${session.host}:${session.port}`;
+      select.append(option);
+    }
+    select.value = jumpId;
+    select.addEventListener("change", () => {
+      state.jumpSessions[index] = select.value;
+      jumpField.setError(undefined);
+      invalidateConnectionStatus();
+    });
+    jumpRows.push(select);
+
+    const up = el("button", "qs-icon-btn", [icon("i-chevron-up")]);
+    up.type = "button";
+    up.title = "上移";
+    up.disabled = index === 0;
+    up.addEventListener("click", () => {
+      if (index === 0) {
+        return;
+      }
+      [state.jumpSessions[index - 1], state.jumpSessions[index]] = [
+        state.jumpSessions[index],
+        state.jumpSessions[index - 1],
+      ];
+      renderJumpRows();
+      jumpRows[index - 1]?.focus();
+    });
+
+    const down = el("button", "qs-icon-btn", [icon("i-chevron-down")]);
+    down.type = "button";
+    down.title = "下移";
+    down.disabled = index === state.jumpSessions.length - 1;
+    down.addEventListener("click", () => {
+      if (index >= state.jumpSessions.length - 1) {
+        return;
+      }
+      [state.jumpSessions[index + 1], state.jumpSessions[index]] = [
+        state.jumpSessions[index],
+        state.jumpSessions[index + 1],
+      ];
+      renderJumpRows();
+      jumpRows[index + 1]?.focus();
+    });
+
+    const remove = el("button", "qs-icon-btn qs-forward-remove", [icon("i-trash")]);
+    remove.type = "button";
+    remove.title = "删除";
+    remove.setAttribute("aria-label", `删除跳板机 ${rowNumber}`);
+    remove.addEventListener("click", () => {
+      state.jumpSessions.splice(index, 1);
+      jumpField.setError(undefined);
+      renderJumpRows();
+      addJumpButton.focus();
+    });
+
+    return el("div", "qs-jump-row", [
+      el("span", "qs-jump-index", [String(rowNumber)]),
+      select,
+      up,
+      down,
+      remove,
+    ]);
+  }
+
+  function renderJumpRows(): void {
+    jumpRows = [];
+    jumpList.replaceChildren();
+    state.jumpSessions.forEach((jumpId, index) => {
+      jumpList.append(createJumpRow(jumpId, index));
+    });
+    jumpList.hidden = state.jumpSessions.length === 0;
+  }
+
+  const addJumpButton = el("button", "qs-btn qs-btn-secondary qs-btn-sm", [
+    icon("i-plus"),
+    "添加跳板机",
+  ]);
+  addJumpButton.type = "button";
+  addJumpButton.addEventListener("click", () => {
+    state.jumpSessions.push("");
+    jumpField.setError(undefined);
+    renderJumpRows();
+    jumpRows[jumpRows.length - 1]?.focus();
   });
+  renderJumpRows();
+
+  const oldJumpNote =
+    editing?.jumpHost && editing.jumpHost.trim() !== ""
+      ? inlineNote(
+          "i-alert-triangle",
+          `旧版跳板机配置：${editing.jumpHost}。当前不会使用，也不会自动转换。`,
+        )
+      : null;
 
   const proxyGrid = el("div", "qs-form-grid", [
     proxyTypeField.root,
     proxyFields,
-    jumpHostField.root,
+  ]);
+  const jumpGrid = el("div", "qs-form-grid", [
+    jumpField.root,
+    el("div", "qs-forward-actions", [addJumpButton]),
+    ...(oldJumpNote ? [oldJumpNote] : []),
   ]);
 
   const keepaliveInput = textInput("s-keepalive", String(state.keepalive), "30", "number");
@@ -635,8 +847,12 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
 
   const networkPanel = el("div", "qs-editor-panel", [
     formSection("代理", [proxyGrid]),
+    formSection("跳板机", [jumpGrid]),
     formSection("连接保持", [maintenanceGrid]),
-    inlineNote("i-info", "代理/跳板机设置当前只保存；测试或打开终端遇到这些配置会提示暂不支持（实际连接在 M5）。"),
+    inlineNote(
+      "i-info",
+      "测试连接和打开终端会使用这里的代理与跳板链；代理密码与主密码一样只保存在本机凭据库。",
+    ),
   ]);
   networkPanel.id = "qs-editor-panel-network";
 
@@ -662,14 +878,16 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     el(
       "div",
       "qs-forward-empty__desc",
-      ["点击“添加规则”创建本地、远程或 SOCKS5 转发。当前只保存规则，端口转发在 M5 实现。"],
+      [
+        "点击“添加规则”创建本地、远程或 SOCKS5 转发。连接成功后自动启动启用项；可在顶部网络弹层手动启停。",
+      ],
     ),
   ]);
   const forwardField = createField({
     label: "转发规则",
     control: forwardScroll,
     controlId: "s-forwards",
-    hint: "当前只保存规则，M5 才会实际启用。",
+    hint: "连接成功后自动启动启用项；修改后重新连接或手动启动生效。",
   });
   fieldErrors.set("forwards", forwardField);
 
@@ -711,11 +929,20 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     const bindInput = textInput(`s-forward-${index}-bind`, forward.bind, "127.0.0.1");
     bindInput.setAttribute("aria-label", `规则 ${rowNumber} 绑定地址`);
     const bindCell = forwardCell(bindInput);
+    const bindWarning = el("div", "qs-forward-warning");
+    bindWarning.hidden = true;
+    bindCell.root.insertBefore(bindWarning, bindCell.root.lastElementChild);
     bindInput.addEventListener("input", () => {
       forward.bind = bindInput.value;
       bindCell.setError(undefined);
       forwardField.setError(undefined);
+      syncBindWarning();
     });
+    function syncBindWarning(): void {
+      const message = forwardBindWarning(forward.type, bindInput.value);
+      bindWarning.textContent = message ?? "";
+      bindWarning.hidden = message === null;
+    }
 
     const localPortInput = textInput(
       `s-forward-${index}-local-port`,
@@ -803,6 +1030,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
         remoteHostCell.setError(undefined);
         remotePortCell.setError(undefined);
       }
+      syncBindWarning();
     }
     typeSelect.addEventListener("change", () => {
       forward.type = typeSelect.value as ForwardType;
@@ -1105,11 +1333,13 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
 
   function syncProxyFields(): void {
     proxyFields.hidden = state.proxyType === "none";
+    syncProxyPasswordHint();
   }
 
   function syncSecretHints(): void {
     updatePasswordHint();
     updatePassphraseHint();
+    syncProxyPasswordHint();
     passwordTools.hidden = !storedPassword;
     passphraseTools.hidden = !storedPassphrase;
     passwordClear.disabled = state.clearPassword;
@@ -1327,7 +1557,8 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     passphraseInput,
     proxyHostInput,
     proxyPortInput,
-    jumpHostInput,
+    proxyUsernameInput,
+    proxyPasswordInput,
     timeoutInput,
   ]) {
     control.addEventListener("input", invalidateConnectionStatus);
@@ -1335,6 +1566,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
   proxyTypeSelect.addEventListener("change", invalidateConnectionStatus);
   passwordClear.addEventListener("click", invalidateConnectionStatus);
   passphraseClear.addEventListener("click", invalidateConnectionStatus);
+  proxyPasswordClear.addEventListener("click", invalidateConnectionStatus);
 
   syncAuthPanels();
   syncProxyFields();

@@ -39,7 +39,9 @@ function makeSession(partial: Partial<Session> & { id: string }): Session {
     proxyType: partial.proxyType ?? "none",
     proxyHost: partial.proxyHost ?? null,
     proxyPort: partial.proxyPort ?? null,
+    proxyUsername: partial.proxyUsername ?? null,
     jumpHost: partial.jumpHost ?? null,
+    jumpSessions: partial.jumpSessions ?? [],
     keepalive: partial.keepalive ?? 30,
     timeout: partial.timeout ?? 10,
     autoReconnect: partial.autoReconnect ?? true,
@@ -55,6 +57,7 @@ function makeSession(partial: Partial<Session> & { id: string }): Session {
     updatedAt: partial.updatedAt ?? "2026-11-24T00:00:00Z",
     forwards: partial.forwards ?? [],
     credentialState: partial.credentialState ?? "present",
+    proxyCredentialState: partial.proxyCredentialState ?? "not_required",
   };
 }
 
@@ -210,7 +213,12 @@ describe("AppStore", () => {
     const listener = vi.fn();
     store.subscribe(listener);
 
-    const form = { ...created, clearPassword: false, clearPassphrase: false };
+    const form = {
+      ...created,
+      clearPassword: false,
+      clearPassphrase: false,
+      clearProxyPassword: false,
+    };
     await expect(store.createSession(form)).resolves.toBe(created);
     expect(store.snapshot().sessions).toEqual([created]);
     expect(listener).toHaveBeenCalled();
@@ -226,7 +234,12 @@ describe("AppStore", () => {
     const store = new AppStore(api);
     await store.loadAll();
 
-    const form = { ...updated, clearPassword: false, clearPassphrase: false };
+    const form = {
+      ...updated,
+      clearPassword: false,
+      clearPassphrase: false,
+      clearProxyPassword: false,
+    };
     await store.updateSession("s-1", form);
     expect(store.snapshot().sessions[0].name).toBe("new");
 

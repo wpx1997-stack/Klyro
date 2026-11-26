@@ -178,7 +178,9 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     proxyType: "none",
     proxyHost: null,
     proxyPort: null,
+    proxyUsername: null,
     jumpHost: null,
+    jumpSessions: [],
     keepalive: 30,
     timeout: 15,
     autoReconnect: true,
@@ -194,6 +196,7 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     updatedAt: "2026-11-24T00:00:00Z",
     forwards: [],
     credentialState: "present",
+    proxyCredentialState: "not_required",
     ...overrides,
   };
 }

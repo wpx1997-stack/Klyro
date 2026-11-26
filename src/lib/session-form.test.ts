@@ -3,9 +3,12 @@ import type { Session } from "../ipc/types";
 import {
   createFormDefaults,
   formStateFromSession,
+  forwardBindWarning,
+  isLoopbackBind,
   toForwardDto,
   toSessionFormDto,
   toTestConnectionRequest,
+  validateJumpChain,
   validateSessionForm,
   validateTestConnection,
   type ForwardFormState,
@@ -40,7 +43,9 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     proxyType: "none",
     proxyHost: null,
     proxyPort: null,
+    proxyUsername: null,
     jumpHost: null,
+    jumpSessions: [],
     keepalive: 30,
     timeout: 10,
     autoReconnect: true,
@@ -56,6 +61,7 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     updatedAt: "2026-11-24T00:00:00Z",
     forwards: [],
     credentialState: "present",
+    proxyCredentialState: "not_required",
     ...overrides,
   };
 }
@@ -158,27 +164,42 @@ describe("network validation", () => {
     expect(validateSessionForm(form, "create").proxyPort).toBeUndefined();
   });
 
-  it("rejects invalid proxy ports, keepalive, timeout and jump host formats", () => {
+  it("rejects invalid proxy ports, keepalive and timeout", () => {
     const form = {
       ...validForm(),
       proxyType: "http" as const,
       proxyHost: "proxy.local",
       proxyPort: "70000",
-      jumpHost: "gateway:22",
       keepalive: 0,
       timeout: 121,
     };
     const errors = validateSessionForm(form, "create");
     expect(errors.proxyPort).toBe("代理端口必须在 1–65535 之间");
-    expect(errors.jumpHost).toBe("跳板机格式应为 user@host[:port]");
     expect(errors.keepalive).toBe("Keepalive 必须在 1–3600 秒之间");
     expect(errors.timeout).toBe("超时必须在 1–120 秒之间");
   });
 
-  it("accepts loose user@host[:port] jump host formats", () => {
-    for (const jumpHost of ["jump@gateway", "jump@gateway:2222", "deploy@[::1]:22"]) {
-      expect(validateSessionForm({ ...validForm(), jumpHost }, "create")).toEqual({});
-    }
+  it("validates the saved-session jump chain", () => {
+    expect(validateJumpChain([""])).toBe("请选择跳板机会话");
+    expect(validateJumpChain(["a", "a"])).toBe("跳板机不能重复");
+    expect(validateJumpChain(["s-1"], "s-1")).toBe("不能把当前会话设为跳板机");
+    expect(validateJumpChain(Array.from({ length: 11 }, (_, i) => `j-${i}`))).toBe(
+      "跳板机最多 10 跳",
+    );
+    expect(validateJumpChain(["j-1", "j-2"])).toBeUndefined();
+  });
+
+  it("warns only for non-loopback forward binds", () => {
+    expect(isLoopbackBind("127.0.0.1")).toBe(true);
+    expect(isLoopbackBind("127.10.0.2")).toBe(true);
+    expect(isLoopbackBind("localhost")).toBe(true);
+    expect(isLoopbackBind("::1")).toBe(true);
+    expect(isLoopbackBind("0.0.0.0")).toBe(false);
+    expect(isLoopbackBind("192.168.1.10")).toBe(false);
+    expect(forwardBindWarning("local", "0.0.0.0")).toContain("局域网内其他设备");
+    expect(forwardBindWarning("socks5", "0.0.0.0")).toContain("局域网内其他设备");
+    expect(forwardBindWarning("remote", "0.0.0.0")).toContain("远端服务器");
+    expect(forwardBindWarning("local", "127.0.0.1")).toBeNull();
   });
 });
 
@@ -294,6 +315,39 @@ describe("toSessionFormDto", () => {
     expect(dto.clearPassphrase).toBe(false);
   });
 
+  it("omits blank proxy passwords and only clears an active proxy", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      proxyType: "http",
+      proxyHost: "proxy.local",
+      proxyPort: "3128",
+      proxyUsername: "proxy-user",
+      proxyPassword: "",
+      proxyCredentialState: "present",
+    };
+    const blank = toSessionFormDto(form);
+    expect(blank.proxyPassword).toBeUndefined();
+    expect(blank.clearProxyPassword).toBe(false);
+
+    const cleared = toSessionFormDto({
+      ...form,
+      clearProxyPassword: true,
+    });
+    expect(cleared.clearProxyPassword).toBe(true);
+
+    const disabled = toSessionFormDto({
+      ...form,
+      proxyType: "none",
+      proxyPassword: "stale",
+      clearProxyPassword: true,
+    });
+    expect(disabled.proxyHost).toBeNull();
+    expect(disabled.proxyPort).toBeNull();
+    expect(disabled.proxyUsername).toBeNull();
+    expect(disabled.proxyPassword).toBeUndefined();
+    expect(disabled.clearProxyPassword).toBe(false);
+  });
+
   it("preserves forwards, network and terminal fields", () => {
     const forwards: ForwardFormState[] = [
       {
@@ -311,7 +365,10 @@ describe("toSessionFormDto", () => {
       proxyType: "http",
       proxyHost: "proxy.local",
       proxyPort: "3128",
+      proxyUsername: "proxy-user",
+      proxyPassword: "proxy-secret",
       jumpHost: "jump@gateway:22",
+      jumpSessions: ["j-1", "j-2"],
       keepalive: 45,
       timeout: 15,
       autoReconnect: false,
@@ -337,7 +394,10 @@ describe("toSessionFormDto", () => {
     expect(dto.proxyType).toBe("http");
     expect(dto.proxyHost).toBe("proxy.local");
     expect(dto.proxyPort).toBe(3128);
+    expect(dto.proxyUsername).toBe("proxy-user");
+    expect(dto.proxyPassword).toBe("proxy-secret");
     expect(dto.jumpHost).toBe("jump@gateway:22");
+    expect(dto.jumpSessions).toEqual(["j-1", "j-2"]);
     expect(dto.keepalive).toBe(45);
     expect(dto.timeout).toBe(15);
     expect(dto.autoReconnect).toBe(false);
@@ -440,7 +500,7 @@ describe("connection test request", () => {
     expect("passphrase" in errors).toBe(false);
   });
 
-  it("flags an invalid timeout but leaves unsupported proxy settings to the backend", () => {
+  it("flags an invalid timeout and proxy fields before testing", () => {
     const form: SessionFormState = {
       ...validForm(),
       timeout: 0,
@@ -450,8 +510,8 @@ describe("connection test request", () => {
     };
     const errors = validateTestConnection(form, "create");
     expect(errors.timeout).toBe("超时必须在 1–120 秒之间");
-    expect(errors.proxyHost).toBeUndefined();
-    expect(errors.proxyPort).toBeUndefined();
+    expect(errors.proxyHost).toBe("请输入代理主机");
+    expect(errors.proxyPort).toBe("请输入代理端口");
   });
 });
 

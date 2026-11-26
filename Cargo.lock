@@ -4279,6 +4279,7 @@ dependencies = [
 name = "quickshell-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.21.7",
  "encoding_rs",
  "rand 0.8.8",
  "russh",

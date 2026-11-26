@@ -57,11 +57,11 @@ QuickShell 是一个面向个人工作流的现代化 SSH GUI 客户端，目标
 - 跟随终端 cwd（best effort，OSC 7 / `/proc`）
 
 ### 网络能力
-- 本地 / 远程 / SOCKS5 端口转发
-- 多级跳板机（ProxyJump）
-- HTTP / SOCKS5 代理
-- known_hosts 校验与首次信任确认
-- keepalive、自动重连
+- 本地 / 远程 / SOCKS5 端口转发；连接后自动启动启用项，可在顶部网络弹层手动启停
+- 多级跳板机（ProxyJump）：有序引用已保存会话，每跳使用自己的主机/用户/凭据
+- HTTP CONNECT（Basic）与 SOCKS5（用户名密码）代理；代理密码存 OS 凭据库
+- known_hosts 校验与首次信任确认；多跳按精确指纹逐台确认
+- keepalive、自动重连（3 次，1/2/4 秒退避）
 
 ### 效率
 - 快捷命令（变量、多行，先只发当前会话）

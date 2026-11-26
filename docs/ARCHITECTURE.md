@@ -206,8 +206,9 @@ pub enum CoreError {
 | `connect_session` / `disconnect_session` | SSH 生命周期 |
 | `terminal_write` / `terminal_resize` | 终端输入与尺寸 |
 | `sftp_list` / `sftp_read` / `sftp_write` / `sftp_mkdir` / `sftp_remove` / `sftp_rename` / `sftp_chmod` | 文件 |
-| `test_connection` | 连接测试，不建立持久会话 |
-| `list_forwards` / `start_forward` / `stop_forward` | 转发 |
+| `test_connection` | 用当前表单的代理/跳板链测试，不建立持久会话 |
+| `list_network_status` | 活动会话的转发运行状态 |
+| `start_forward` / `stop_forward` | 手动启停单条转发 |
 | `get_settings` / `update_settings` | 设置 |
 
 终端事件：
@@ -234,23 +235,28 @@ sessions(
   host TEXT NOT NULL, port INTEGER NOT NULL, user TEXT NOT NULL,
   auth_type TEXT NOT NULL,            -- password | key
   key_path TEXT,                      -- 公钥认证使用
-  proxy_type TEXT, proxy_host TEXT, proxy_port INTEGER,
+  proxy_type TEXT, proxy_host TEXT, proxy_port INTEGER, proxy_username TEXT,
   jump_host TEXT, keepalive INTEGER, timeout INTEGER,
   auto_reconnect INTEGER, default_path TEXT, start_command TEXT,
   log_enabled INTEGER, tags TEXT, note TEXT,
   created_at TEXT, updated_at TEXT
 )
+session_jumps(session_id TEXT, jump_session_id TEXT, sort_order INTEGER,
+              PRIMARY KEY(session_id, sort_order),
+              UNIQUE(session_id, jump_session_id))
 snippets(id TEXT PRIMARY KEY, name TEXT, command TEXT, category TEXT, description TEXT)
 forwards(id TEXT PRIMARY KEY, session_id TEXT, type TEXT, bind TEXT, local_port INTEGER, remote_host TEXT, remote_port INTEGER, enabled INTEGER)
 settings(key TEXT PRIMARY KEY, value TEXT)
 known_hosts 沿用 OpenSSH 格式文件（不存 SQLite）
 ```
 
-密码 / 私钥口令不进 SQLite：
+密码 / 私钥口令 / 代理密码不进 SQLite：
 
 - Windows：Credential Manager（`keyring`）
 - macOS：Keychain（`keyring`）
-- 键名：`quickshell:session:<id>:password` / `quickshell:session:<id>:passphrase`
+- 键名：`quickshell:session:<id>:password` / `quickshell:session:<id>:passphrase` / `quickshell:session:<id>:proxy-password`
+
+转发运行状态不持久化：每个有活动终端的会话拥有一条按引用计数的转发主机连接；最后一个终端关闭时释放。连接相关的会话修改会停止并重建转发主机，规则在下一次连接或手动启动时生效。
 
 ## 7. 认证与主机校验
 

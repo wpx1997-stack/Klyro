@@ -192,3 +192,24 @@ npm run tauri build -- --debug --no-bundle
 8. 关闭标签/退出 App 后，在 WSL 中用 `ps -ef | grep '[s]shd'` 与
    `pgrep -af 'sftp-server'` 抽查该测试用户没有遗留的 SFTP 子进程；
    传输中的任务应先被取消并清理临时文件。
+
+## 8. M5 网络能力 live 测试
+
+先按第 1–2 节启动 sshd。以下命令使用同一台 sshd 作为目标与跳板机：
+
+```powershell
+$env:QS_TEST_SSH_HOST="127.0.0.1"
+$env:QS_TEST_SSH_PORT="2222"
+$env:QS_TEST_SSH_USER="qs"
+$env:QS_TEST_SSH_PASSWORD="qs-test"
+
+# 跳板链 + HTTP/SOCKS5 代理认证
+cargo test -p quickshell-core --test live_ssh jump_chain -- --ignored --nocapture --test-threads=1
+cargo test -p quickshell-core --test live_ssh proxy -- --ignored --nocapture --test-threads=1
+
+# 转发管理器：本地/SOCKS5/远程转发
+cargo test -p quickshell services::forwards::tests::live_ -- --ignored --nocapture --test-threads=1
+```
+
+代理测试会在 `127.0.0.1` 启动一次性 HTTP CONNECT / SOCKS5 代理并验证认证；远程转发测试要求 WSL localhost 转发可用（必要时改用 `wsl hostname -I`）。
+

@@ -13,6 +13,7 @@ import { el, icon } from "../lib/dom";
 import type { SftpPlacement } from "../sftp/placement";
 import type { TransferStore } from "../sftp/transfer-store";
 import { MAX_RECONNECT_ATTEMPTS } from "../terminal/reconnect";
+import type { SplitDirection } from "./split-log";
 import {
   HOME_TAB_ID,
   WorkspaceStore,
@@ -47,7 +48,28 @@ export interface SftpPanelLike {
   dropAt?(paths: string[], x: number, y: number): void | Promise<void>;
   dragOverAt?(x: number, y: number): void;
   clearDropHighlight?(): void;
+  /** The selected entry when it is a regular file; null otherwise. */
+  selectedPath?(): string | null;
+  /** The directory currently shown in the panel. */
+  currentPath?(): string | null;
   dispose?(): void;
+}
+
+/** Structural slice of `SplitLogPane` the workspace layout drives. */
+export interface SplitLogPaneLike {
+  readonly element: HTMLElement;
+  start(terminalId: string, path: string): Promise<void>;
+  setDirection(direction: SplitDirection): void;
+  setConnection(terminalId: string | null, connected: boolean): void;
+  close(): void;
+  dispose(): void;
+}
+
+export interface SplitPaneCallbacks {
+  /** The pane's close button was used; the workspace removes the split. */
+  onClose(): void;
+  /** A non-fatal pane error, surfaced as a toast by the shell. */
+  onError(message: string): void;
 }
 
 export interface WorkspaceViewOptions {
@@ -65,6 +87,12 @@ export interface WorkspaceViewOptions {
   onDuplicateTab?: (tabId: string) => void;
   /** Creates the left SFTP file panel for a tab (Task 6). */
   createSftpPanel?: (tabId: string) => SftpPanelLike | null;
+  /** Creates the split log pane; omitted in isolated views/tests. */
+  createSplitPane?: (callbacks: SplitPaneCallbacks) => SplitLogPaneLike;
+  /** Prompts for a log path when the SFTP panel has no file selected. */
+  promptSplitPath?: (defaultPath: string) => Promise<string | null>;
+  /** Surfaces pane failures (toast in the app shell). */
+  onSplitError?: (message: string) => void;
 }
 
 const STATUS_LABELS: Record<TabStatus, string> = {
@@ -100,6 +128,12 @@ const SFTP_MIN_HEIGHT = 22;
 const SFTP_MAX_HEIGHT = 55;
 const SFTP_DEFAULT_HEIGHT = 35;
 const SFTP_HEIGHT_STEP = 2;
+
+const SPLIT_RATIO_STORAGE_KEY = "qs.split.ratio";
+const SPLIT_DEFAULT_RATIO = 50;
+const SPLIT_MIN_RATIO = 20;
+const SPLIT_MAX_RATIO = 80;
+const SPLIT_RATIO_STEP = 2;
 
 function clampSftpWidth(percent: number): number {
   return Math.min(
@@ -176,6 +210,36 @@ function storeSftpPlacement(placement: SftpPlacement): void {
   }
 }
 
+function clampSplitRatio(percent: number): number {
+  return Math.min(
+    SPLIT_MAX_RATIO,
+    Math.max(
+      SPLIT_MIN_RATIO,
+      Number.isFinite(percent) ? percent : SPLIT_DEFAULT_RATIO,
+    ),
+  );
+}
+
+function readStoredSplitRatio(): number {
+  try {
+    const raw = localStorage.getItem(SPLIT_RATIO_STORAGE_KEY);
+    if (raw === null) {
+      return SPLIT_DEFAULT_RATIO;
+    }
+    return clampSplitRatio(Number(raw));
+  } catch {
+    return SPLIT_DEFAULT_RATIO;
+  }
+}
+
+function storeSplitRatio(percent: number): void {
+  try {
+    localStorage.setItem(SPLIT_RATIO_STORAGE_KEY, String(percent));
+  } catch {
+    // Storage can be unavailable (private mode); the in-memory ratio works.
+  }
+}
+
 export class WorkspaceView {
   readonly element: HTMLElement;
   readonly workspace: HTMLElement;
@@ -190,6 +254,9 @@ export class WorkspaceView {
   private readonly expandRails = new Map<string, HTMLElement>();
   private readonly sftpPanels = new Map<string, SftpPanelLike>();
   private readonly boundSftpTerminals = new Map<string, string>();
+  private readonly splitPanes = new Map<string, SplitLogPaneLike>();
+  private readonly splitDirections = new Map<string, SplitDirection>();
+  private readonly splitResizers = new Map<string, HTMLElement>();
   private readonly collapsedSftp = new Set<string>();
   private readonly bannerKeys = new Map<string, string>();
   private readonly tabNodes = new Map<string, HTMLElement>();
@@ -200,6 +267,7 @@ export class WorkspaceView {
   private widthPercent = readStoredSftpWidth();
   private heightPercent = readStoredSftpHeight();
   private placement: SftpPlacement = readStoredSftpPlacement();
+  private splitPercent = readStoredSplitRatio();
 
   constructor(
     private readonly workspaceStore: WorkspaceStore,
@@ -362,6 +430,238 @@ export class WorkspaceView {
     this.sftpPanelFor(tabId)?.setDisconnected?.(!connected);
   }
 
+  /** Whether this tab currently has a log split mounted. */
+  isSplitOpen(tabId: string): boolean {
+    return this.splitPanes.has(tabId);
+  }
+
+  /** Current split log size as a percentage of the terminal slot. */
+  get splitRatioPercent(): number {
+    return this.splitPercent;
+  }
+
+  /**
+   * Opens (or reorients) the log split for a tab.
+   *
+   * With no explicit path the SFTP selection wins; an empty selection prompts,
+   * seeded with the current SFTP directory. Reopening an existing split only
+   * flips the axis and never restarts the tail.
+   */
+  async openSplitForTab(
+    tabId: string,
+    direction: SplitDirection,
+    path?: string,
+  ): Promise<void> {
+    if (this.splitPanes.has(tabId)) {
+      this.applySplitDirection(tabId, direction);
+      return;
+    }
+
+    const findTab = (): WorkspaceTab | undefined =>
+      this.workspaceStore.snapshot().tabs.find((item) => item.id === tabId);
+    const tab = findTab();
+    if (!tab || tab.status !== "connected" || tab.terminalId === null) {
+      this.options.onSplitError?.("终端尚未连接，无法查看日志");
+      return;
+    }
+
+    let target = path && path.length > 0 ? path : null;
+    if (target === null) {
+      target = this.sftpPanels.get(tabId)?.selectedPath?.() ?? null;
+    }
+    if (target === null) {
+      if (!this.options.promptSplitPath) {
+        this.options.onSplitError?.("请选择要查看的日志文件");
+        return;
+      }
+      const current = this.sftpPanels.get(tabId)?.currentPath?.() ?? "/var/log/";
+      const base = current.endsWith("/") ? current : `${current}/`;
+      target = await this.options.promptSplitPath(base);
+      if (target === null) {
+        return;
+      }
+    }
+
+    const currentTab = findTab();
+    const slot = this.terminalSlots.get(tabId);
+    if (
+      !currentTab ||
+      currentTab.status !== "connected" ||
+      currentTab.terminalId === null ||
+      !slot ||
+      !this.options.createSplitPane
+    ) {
+      this.options.onSplitError?.("终端尚未连接，无法查看日志");
+      return;
+    }
+    if (this.splitPanes.has(tabId)) {
+      this.applySplitDirection(tabId, direction);
+      return;
+    }
+
+    const pane = this.options.createSplitPane({
+      onClose: () => this.closeSplitForTab(tabId),
+      onError: (message) => this.options.onSplitError?.(message),
+    });
+    const resizer = this.createSplitResizer(tabId);
+    this.splitPanes.set(tabId, pane);
+    this.splitDirections.set(tabId, direction);
+    this.splitResizers.set(tabId, resizer);
+    slot.append(resizer, pane.element);
+    this.applySplitDirection(tabId, direction);
+
+    try {
+      await pane.start(currentTab.terminalId, target);
+    } catch (error) {
+      this.closeSplitForTab(tabId);
+      const message = error instanceof Error ? error.message : String(error);
+      this.options.onSplitError?.(message);
+    }
+  }
+
+  /** Removes a tab's split, stopping its tail and releasing the DOM. */
+  closeSplitForTab(tabId: string): void {
+    const pane = this.splitPanes.get(tabId);
+    if (!pane) {
+      return;
+    }
+    this.splitPanes.delete(tabId);
+    this.splitDirections.delete(tabId);
+    const resizer = this.splitResizers.get(tabId);
+    resizer?.remove();
+    this.splitResizers.delete(tabId);
+    const slot = this.terminalSlots.get(tabId);
+    slot?.classList.remove("is-split-vertical", "is-split-horizontal");
+    slot?.style.removeProperty("--qs-split-size");
+    pane.dispose();
+  }
+
+  /** Applies a clamped split ratio to every open pane. */
+  setSplitRatio(percent: number): number {
+    this.splitPercent = clampSplitRatio(percent);
+    storeSplitRatio(this.splitPercent);
+    for (const tabId of this.splitPanes.keys()) {
+      const slot = this.terminalSlots.get(tabId);
+      if (slot) {
+        this.applySplitSize(slot);
+      }
+      const resizer = this.splitResizers.get(tabId);
+      const direction = this.splitDirections.get(tabId);
+      if (resizer && direction) {
+        this.configureSplitResizer(resizer, direction);
+      }
+    }
+    return this.splitPercent;
+  }
+
+  private applySplitDirection(
+    tabId: string,
+    direction: SplitDirection,
+  ): void {
+    this.splitDirections.set(tabId, direction);
+    const slot = this.terminalSlots.get(tabId);
+    const resizer = this.splitResizers.get(tabId);
+    const pane = this.splitPanes.get(tabId);
+    if (!slot || !resizer || !pane) {
+      return;
+    }
+    const vertical = direction === "vertical";
+    slot.classList.toggle("is-split-vertical", vertical);
+    slot.classList.toggle("is-split-horizontal", !vertical);
+    this.applySplitSize(slot);
+    this.configureSplitResizer(resizer, direction);
+    pane.setDirection(direction);
+  }
+
+  private applySplitSize(slot: HTMLElement): void {
+    slot.style.setProperty("--qs-split-size", `${this.splitPercent}%`);
+  }
+
+  private configureSplitResizer(
+    resizer: HTMLElement,
+    direction: SplitDirection,
+  ): void {
+    const vertical = direction === "vertical";
+    resizer.setAttribute("aria-orientation", vertical ? "vertical" : "horizontal");
+    resizer.setAttribute(
+      "aria-label",
+      vertical ? "调整日志分屏宽度" : "调整日志分屏高度",
+    );
+    resizer.setAttribute("aria-valuemin", String(SPLIT_MIN_RATIO));
+    resizer.setAttribute("aria-valuemax", String(SPLIT_MAX_RATIO));
+    resizer.setAttribute("aria-valuenow", String(this.splitPercent));
+    resizer.setAttribute("aria-valuetext", `${this.splitPercent}%`);
+    resizer.title = vertical
+      ? "拖动或使用左右方向键调整日志宽度"
+      : "拖动或使用上下方向键调整日志高度";
+  }
+
+  private createSplitResizer(tabId: string): HTMLElement {
+    const resizer = el("div", "qs-split-resizer");
+    resizer.tabIndex = 0;
+    resizer.setAttribute("role", "separator");
+    resizer.addEventListener("mousedown", (event) => {
+      this.startSplitResize(tabId, event);
+    });
+    resizer.addEventListener("keydown", (event) => {
+      this.handleSplitResizeKeydown(tabId, event);
+    });
+    return resizer;
+  }
+
+  private handleSplitResizeKeydown(
+    tabId: string,
+    event: KeyboardEvent,
+  ): void {
+    const direction = this.splitDirections.get(tabId);
+    if (!direction) {
+      return;
+    }
+    const step = event.shiftKey ? SPLIT_RATIO_STEP * 2.5 : SPLIT_RATIO_STEP;
+    if (direction === "vertical") {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+        return;
+      }
+      event.preventDefault();
+      const delta = event.key === "ArrowLeft" ? step : -step;
+      this.setSplitRatio(this.splitPercent + delta);
+      return;
+    }
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+      return;
+    }
+    event.preventDefault();
+    const delta = event.key === "ArrowUp" ? step : -step;
+    this.setSplitRatio(this.splitPercent + delta);
+  }
+
+  private startSplitResize(tabId: string, event: MouseEvent): void {
+    const slot = this.terminalSlots.get(tabId);
+    const direction = this.splitDirections.get(tabId);
+    if (!slot || !direction || event.button !== 0) {
+      return;
+    }
+    const rect = slot.getBoundingClientRect();
+    const vertical = direction === "vertical";
+    if (vertical ? rect.width <= 0 : rect.height <= 0) {
+      return;
+    }
+    event.preventDefault();
+
+    const move = (moveEvent: MouseEvent): void => {
+      const percent = vertical
+        ? ((rect.right - moveEvent.clientX) / rect.width) * 100
+        : ((rect.bottom - moveEvent.clientY) / rect.height) * 100;
+      this.setSplitRatio(percent);
+    };
+    const stop = (): void => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", stop);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", stop);
+  }
+
   /**
    * Rebuilds the tab bar only when tabs are added/removed. Status-only changes
    * update the existing dots in place, so focus survives connect/disconnect.
@@ -414,6 +714,9 @@ export class WorkspaceView {
   dispose(): void {
     this.unsubscribeWorkspace();
     this.unsubscribeSessions();
+    for (const tabId of [...this.splitPanes.keys()]) {
+      this.closeSplitForTab(tabId);
+    }
     for (const panel of this.sftpPanels.values()) {
       panel.close();
       panel.dispose?.();
@@ -566,6 +869,7 @@ export class WorkspaceView {
     const open = new Set(tabs.map((tab) => tab.id));
     for (const [id, pane] of this.panes) {
       if (!open.has(id)) {
+        this.closeSplitForTab(id);
         this.sftpPanels.get(id)?.close();
         this.sftpPanels.get(id)?.dispose?.();
         pane.remove();
@@ -590,6 +894,12 @@ export class WorkspaceView {
       const slot = this.terminalSlots.get(tab.id);
       if (slot) {
         this.updateBanner(slot, tab);
+      }
+      const split = this.splitPanes.get(tab.id);
+      if (split) {
+        const terminalId = tab.terminalId;
+        const connected = tab.status === "connected" && terminalId !== null;
+        split.setConnection(connected ? terminalId : null, connected);
       }
     }
 

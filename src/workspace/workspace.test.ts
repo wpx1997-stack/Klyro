@@ -8,6 +8,8 @@ import { WorkspaceStore, type WorkspaceTab } from "./store";
 import {
   createWorkspaceView,
   type SftpPanelLike,
+  type SplitLogPaneLike,
+  type SplitPaneCallbacks,
   type WorkspaceSessionSource,
   type WorkspaceViewOptions,
 } from "./workspace";
@@ -48,7 +50,7 @@ function tab(overrides: Partial<WorkspaceTab> & Pick<WorkspaceTab, "id" | "sessi
   return {
     id: overrides.id,
     sessionId: overrides.sessionId,
-    terminalId: null,
+    terminalId: overrides.terminalId ?? null,
     title: overrides.title ?? "生产服务器",
     status: overrides.status ?? "connected",
     cols: overrides.cols ?? 120,
@@ -91,7 +93,24 @@ interface FakeSftpPanel {
   setCollapsed: ReturnType<typeof vi.fn>;
   setPlacement: ReturnType<typeof vi.fn>;
   followCwd: ReturnType<typeof vi.fn>;
+  selectedPath: ReturnType<typeof vi.fn>;
+  currentPath: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
+}
+
+function fakeSftpPanel(): FakeSftpPanel {
+  return {
+    element: el("div", "fake-sftp-panel"),
+    open: vi.fn(),
+    rebind: vi.fn(),
+    close: vi.fn(),
+    setCollapsed: vi.fn(),
+    setPlacement: vi.fn(),
+    followCwd: vi.fn(),
+    selectedPath: vi.fn(() => null),
+    currentPath: vi.fn(() => null),
+    dispose: vi.fn(),
+  };
 }
 
 function mountWithSftp(
@@ -103,16 +122,7 @@ function mountWithSftp(
     {
       ...options,
       createSftpPanel: () => {
-        const panel: FakeSftpPanel = {
-          element: el("div", "fake-sftp-panel"),
-          open: vi.fn(),
-          rebind: vi.fn(),
-          close: vi.fn(),
-          setCollapsed: vi.fn(),
-          setPlacement: vi.fn(),
-          followCwd: vi.fn(),
-          dispose: vi.fn(),
-        };
+        const panel = fakeSftpPanel();
         panels.push(panel);
         return panel as unknown as SftpPanelLike;
       },
@@ -823,5 +833,251 @@ describe("workspace sftp layout", () => {
     );
     expect(panels[0].store.snapshot().path).toBe("/home/qs");
     expect(panels[0].element.querySelectorAll(".qs-sftp-row")).toHaveLength(1);
+  });
+});
+
+interface FakeSplitPane {
+  element: HTMLElement;
+  start: ReturnType<typeof vi.fn>;
+  setDirection: ReturnType<typeof vi.fn>;
+  setConnection: ReturnType<typeof vi.fn>;
+  close: ReturnType<typeof vi.fn>;
+  dispose: ReturnType<typeof vi.fn>;
+}
+
+function mountWithSplit(
+  options: WorkspaceViewOptions = {},
+  selectedPath: string | null = "/srv/app.log",
+  currentPath: string | null = "/srv/app",
+) {
+  const splitPanes: FakeSplitPane[] = [];
+  const callbacks: SplitPaneCallbacks[] = [];
+  const panels: FakeSftpPanel[] = [];
+  const mounted = mount(
+    {
+      ...options,
+      createSftpPanel: () => {
+        const panel = fakeSftpPanel();
+        panel.selectedPath.mockReturnValue(selectedPath);
+        panel.currentPath.mockReturnValue(currentPath);
+        panels.push(panel);
+        return panel as unknown as SftpPanelLike;
+      },
+      createSplitPane: (paneCallbacks) => {
+        const element = el("div", "fake-split-log");
+        const pane: FakeSplitPane = {
+          element,
+          start: vi.fn(async () => undefined),
+          setDirection: vi.fn(),
+          setConnection: vi.fn(),
+          close: vi.fn(),
+          dispose: vi.fn(() => element.remove()),
+        };
+        splitPanes.push(pane);
+        callbacks.push(paneCallbacks);
+        return pane as unknown as SplitLogPaneLike;
+      },
+    },
+    [session({ id: "s1" })],
+  );
+  return { ...mounted, splitPanes, callbacks, panels };
+}
+
+afterEach(() => {
+  document.body.replaceChildren();
+  localStorage.clear();
+});
+
+describe("workspace split log", () => {
+  it("opens a vertical split from the selected SFTP file without prompting", async () => {
+    const promptSplitPath = vi.fn(async () => null);
+    const { view, workspaceStore, splitPanes } = mountWithSplit({
+      promptSplitPath,
+    });
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
+
+    await view.openSplitForTab("t1", "vertical");
+
+    expect(promptSplitPath).not.toHaveBeenCalled();
+    expect(splitPanes).toHaveLength(1);
+    expect(splitPanes[0].start).toHaveBeenCalledWith("term-1", "/srv/app.log");
+    const slot = view.paneFor("t1")!;
+    expect(slot.classList.contains("is-split-vertical")).toBe(true);
+    expect(slot.contains(splitPanes[0].element)).toBe(true);
+    expect(slot.querySelector(".qs-split-resizer")).not.toBeNull();
+    const resizer = slot.querySelector<HTMLElement>(".qs-split-resizer")!;
+    expect(resizer.getAttribute("aria-orientation")).toBe("vertical");
+    expect(resizer.getAttribute("aria-valuenow")).toBe("50");
+    expect(view.isSplitOpen("t1")).toBe(true);
+  });
+
+  it("prompts with the current directory when nothing is selected", async () => {
+    const promptSplitPath = vi.fn(async () => "/var/log/nginx/error.log");
+    const { view, workspaceStore, splitPanes } = mountWithSplit(
+      { promptSplitPath },
+      null,
+      "/var/log",
+    );
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
+
+    await view.openSplitForTab("t1", "horizontal");
+
+    expect(promptSplitPath).toHaveBeenCalledWith("/var/log/");
+    expect(splitPanes[0].start).toHaveBeenCalledWith(
+      "term-1",
+      "/var/log/nginx/error.log",
+    );
+    expect(
+      view.paneFor("t1")!.classList.contains("is-split-horizontal"),
+    ).toBe(true);
+  });
+
+  it("falls back to /var/log/ and cancels without creating a pane", async () => {
+    const promptSplitPath = vi.fn(async () => null);
+    const { view, workspaceStore, splitPanes } = mountWithSplit(
+      { promptSplitPath },
+      null,
+      null,
+    );
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
+
+    await view.openSplitForTab("t1", "vertical");
+
+    expect(promptSplitPath).toHaveBeenCalledWith("/var/log/");
+    expect(splitPanes).toHaveLength(0);
+    expect(view.isSplitOpen("t1")).toBe(false);
+    expect(view.paneFor("t1")!.classList.contains("is-split-vertical")).toBe(false);
+  });
+
+  it("switches direction without restarting the tail", async () => {
+    const { view, workspaceStore, splitPanes } = mountWithSplit();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
+    await view.openSplitForTab("t1", "vertical");
+
+    await view.openSplitForTab("t1", "horizontal");
+
+    expect(splitPanes).toHaveLength(1);
+    expect(splitPanes[0].start).toHaveBeenCalledTimes(1);
+    expect(splitPanes[0].setDirection).toHaveBeenLastCalledWith("horizontal");
+    const slot = view.paneFor("t1")!;
+    expect(slot.classList.contains("is-split-horizontal")).toBe(true);
+    expect(slot.classList.contains("is-split-vertical")).toBe(false);
+  });
+
+  it("closes the split from its own close callback", async () => {
+    const { view, workspaceStore, splitPanes, callbacks } = mountWithSplit();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
+    await view.openSplitForTab("t1", "vertical");
+
+    callbacks[0].onClose();
+
+    expect(view.isSplitOpen("t1")).toBe(false);
+    expect(splitPanes[0].dispose).toHaveBeenCalledTimes(1);
+    expect(view.paneFor("t1")!.querySelector(".qs-split-resizer")).toBeNull();
+    expect(view.paneFor("t1")!.contains(splitPanes[0].element)).toBe(false);
+    expect(view.paneFor("t1")!.classList.contains("is-split-vertical")).toBe(false);
+  });
+
+  it("drags the divider, persists the ratio, and supports arrow keys", async () => {
+    const { view, workspaceStore } = mountWithSplit();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
+    await view.openSplitForTab("t1", "vertical");
+    const slot = view.paneFor("t1")!;
+    vi.spyOn(slot, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      right: 400,
+      width: 400,
+      top: 0,
+      bottom: 300,
+      height: 300,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    const resizer = slot.querySelector<HTMLElement>(".qs-split-resizer")!;
+
+    resizer.dispatchEvent(
+      new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }),
+    );
+    window.dispatchEvent(new MouseEvent("mousemove", { clientX: 100 }));
+    window.dispatchEvent(new MouseEvent("mouseup"));
+
+    expect(view.splitRatioPercent).toBe(75);
+    expect(slot.style.getPropertyValue("--qs-split-size")).toBe("75%");
+    expect(localStorage.getItem("qs.split.ratio")).toBe("75");
+    expect(resizer.getAttribute("aria-valuenow")).toBe("75");
+
+    resizer.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    expect(view.splitRatioPercent).toBe(73);
+  });
+
+  it("clamps the ratio to 20%-80% and persists it", async () => {
+    const { view, workspaceStore } = mountWithSplit();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
+    await view.openSplitForTab("t1", "vertical");
+
+    expect(view.setSplitRatio(1)).toBe(20);
+    expect(view.setSplitRatio(99)).toBe(80);
+    expect(localStorage.getItem("qs.split.ratio")).toBe("80");
+    expect(
+      view.paneFor("t1")!.style.getPropertyValue("--qs-split-size"),
+    ).toBe("80%");
+  });
+
+  it("forwards disconnect and reconnect to the pane", async () => {
+    const { view, workspaceStore, splitPanes } = mountWithSplit();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
+    await view.openSplitForTab("t1", "vertical");
+
+    workspaceStore.setStatus("t1", "disconnected");
+    expect(splitPanes[0].setConnection).toHaveBeenLastCalledWith(null, false);
+
+    workspaceStore.setTerminalId("t1", "term-2");
+    workspaceStore.setStatus("t1", "connected");
+    expect(splitPanes[0].setConnection).toHaveBeenLastCalledWith("term-2", true);
+  });
+
+  it("disposes the split when the tab is removed", async () => {
+    const { view, workspaceStore, splitPanes } = mountWithSplit();
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
+    await view.openSplitForTab("t1", "vertical");
+
+    workspaceStore.removeTab("t1");
+
+    expect(splitPanes[0].dispose).toHaveBeenCalledTimes(1);
+    expect(view.isSplitOpen("t1")).toBe(false);
+  });
+
+  it("reports a failed start and removes the split", async () => {
+    const onSplitError = vi.fn();
+    const pane = {
+      element: el("div", "fake-split-log"),
+      start: vi.fn(async () => {
+        throw new Error("tail: cannot open");
+      }),
+      setDirection: vi.fn(),
+      setConnection: vi.fn(),
+      close: vi.fn(),
+      dispose: vi.fn(),
+    };
+    const { view, workspaceStore } = mount({
+      onSplitError,
+      createSftpPanel: () => {
+        const panel = fakeSftpPanel();
+        panel.selectedPath.mockReturnValue("/srv/app.log");
+        return panel as unknown as SftpPanelLike;
+      },
+      createSplitPane: () => pane as unknown as SplitLogPaneLike,
+    });
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
+
+    await view.openSplitForTab("t1", "vertical");
+
+    expect(onSplitError).toHaveBeenCalledWith("tail: cannot open");
+    expect(view.isSplitOpen("t1")).toBe(false);
+    expect(pane.dispose).toHaveBeenCalledTimes(1);
+    expect(view.paneFor("t1")!.querySelector(".qs-split-resizer")).toBeNull();
   });
 });

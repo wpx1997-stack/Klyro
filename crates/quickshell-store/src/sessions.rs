@@ -8,9 +8,9 @@ use crate::models::{
 use crate::Store;
 
 const SESSION_COLUMNS: &str = "id, name, folder_id, host, port, user, auth_type, key_path, \
-     proxy_type, proxy_host, proxy_port, jump_host, keepalive, timeout, auto_reconnect, \
-     default_path, start_command, log_enabled, tags, note, color, favorite, last_connected_at, \
-     created_at, updated_at";
+     proxy_type, proxy_host, proxy_port, proxy_username, jump_host, keepalive, timeout, \
+     auto_reconnect, default_path, start_command, log_enabled, tags, note, color, favorite, \
+     last_connected_at, created_at, updated_at";
 
 impl Store {
     /// Lists all sessions ordered by name (case-insensitive), each with its
@@ -29,6 +29,7 @@ impl Store {
         };
         for session in &mut sessions {
             session.forwards = self.forwards_for_session(&session.id)?;
+            session.jump_sessions = self.jump_sessions_for_session(&session.id)?;
         }
         Ok(sessions)
     }
@@ -48,6 +49,7 @@ impl Store {
             None => return Err(StoreError::NotFound),
         };
         session.forwards = self.forwards_for_session(id)?;
+        session.jump_sessions = self.jump_sessions_for_session(id)?;
         Ok(session)
     }
 
@@ -58,9 +60,11 @@ impl Store {
         input: &SessionInput,
     ) -> Result<Session, StoreError> {
         input.validate()?;
+        validate_jump_chain(&self.conn, id, &input.jump_sessions)?;
         let now = now_rfc3339();
         let tx = self.conn.transaction()?;
         insert_session_row(&tx, id, input, &now, &now)?;
+        insert_jumps(&tx, id, &input.jump_sessions)?;
         insert_forwards(&tx, id, &input.forwards)?;
         tx.commit()?;
         self.get_session(id)
@@ -75,12 +79,18 @@ impl Store {
         input: &SessionInput,
     ) -> Result<Session, StoreError> {
         input.validate()?;
+        validate_jump_chain(&self.conn, id, &input.jump_sessions)?;
         let now = now_rfc3339();
         let tx = self.conn.transaction()?;
         let affected = update_session_row(&tx, id, input, &now)?;
         if affected == 0 {
             return Err(StoreError::NotFound);
         }
+        tx.execute(
+            "DELETE FROM session_jumps WHERE session_id = ?1",
+            params![id],
+        )?;
+        insert_jumps(&tx, id, &input.jump_sessions)?;
         tx.execute("DELETE FROM forwards WHERE session_id = ?1", params![id])?;
         insert_forwards(&tx, id, &input.forwards)?;
         tx.commit()?;
@@ -110,6 +120,19 @@ impl Store {
             return Err(StoreError::NotFound);
         }
         Ok(())
+    }
+
+    fn jump_sessions_for_session(&self, session_id: &str) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT jump_session_id FROM session_jumps WHERE session_id = ?1 \
+             ORDER BY sort_order",
+        )?;
+        let rows = stmt.query_map(params![session_id], |row| row.get(0))?;
+        let mut jumps = Vec::new();
+        for row in rows {
+            jumps.push(row?);
+        }
+        Ok(jumps)
     }
 
     fn forwards_for_session(&self, session_id: &str) -> Result<Vec<Forward>, StoreError> {
@@ -242,11 +265,11 @@ fn insert_session_row(
     let tags = serde_json::to_string(&input.tags)?;
     conn.execute(
         "INSERT INTO sessions (id, name, folder_id, host, port, user, auth_type, key_path, \
-         proxy_type, proxy_host, proxy_port, jump_host, keepalive, timeout, auto_reconnect, \
-         default_path, start_command, log_enabled, tags, note, color, favorite, \
+         proxy_type, proxy_host, proxy_port, proxy_username, jump_host, keepalive, timeout, \
+         auto_reconnect, default_path, start_command, log_enabled, tags, note, color, favorite, \
          last_connected_at, created_at, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-         ?18, ?19, ?20, ?21, ?22, NULL, ?23, ?24)",
+         ?18, ?19, ?20, ?21, ?22, ?23, NULL, ?24, ?25)",
         params![
             id,
             input.name.trim(),
@@ -259,6 +282,7 @@ fn insert_session_row(
             input.proxy_type.as_str(),
             &input.proxy_host,
             input.proxy_port,
+            &input.proxy_username,
             &input.jump_host,
             input.keepalive,
             input.timeout,
@@ -287,9 +311,9 @@ fn update_session_row(
     Ok(conn.execute(
         "UPDATE sessions SET name = ?1, folder_id = ?2, host = ?3, port = ?4, user = ?5, \
          auth_type = ?6, key_path = ?7, proxy_type = ?8, proxy_host = ?9, proxy_port = ?10, \
-         jump_host = ?11, keepalive = ?12, timeout = ?13, auto_reconnect = ?14, \
-         default_path = ?15, start_command = ?16, log_enabled = ?17, tags = ?18, note = ?19, \
-         color = ?20, favorite = ?21, updated_at = ?22 WHERE id = ?23",
+         proxy_username = ?11, jump_host = ?12, keepalive = ?13, timeout = ?14, \
+         auto_reconnect = ?15, default_path = ?16, start_command = ?17, log_enabled = ?18, \
+         tags = ?19, note = ?20, color = ?21, favorite = ?22, updated_at = ?23 WHERE id = ?24",
         params![
             input.name.trim(),
             &input.folder_id,
@@ -301,6 +325,7 @@ fn update_session_row(
             input.proxy_type.as_str(),
             &input.proxy_host,
             input.proxy_port,
+            &input.proxy_username,
             &input.jump_host,
             input.keepalive,
             input.timeout,
@@ -316,6 +341,53 @@ fn update_session_row(
             id,
         ],
     )?)
+}
+
+fn validate_jump_chain(
+    conn: &Connection,
+    session_id: &str,
+    jump_sessions: &[String],
+) -> Result<(), StoreError> {
+    if jump_sessions.len() > 10 {
+        return Err(StoreError::InvalidInput("跳板机最多 10 跳".into()));
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    for jump_id in jump_sessions {
+        if jump_id == session_id {
+            return Err(StoreError::InvalidInput("不能把当前会话设为跳板机".into()));
+        }
+        if !seen.insert(jump_id) {
+            return Err(StoreError::InvalidInput("跳板机不能重复".into()));
+        }
+        let exists = conn
+            .query_row(
+                "SELECT 1 FROM sessions WHERE id = ?1",
+                params![jump_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !exists {
+            return Err(StoreError::InvalidInput("跳板机会话不存在".into()));
+        }
+    }
+    Ok(())
+}
+
+fn insert_jumps(
+    conn: &Connection,
+    session_id: &str,
+    jump_sessions: &[String],
+) -> Result<(), StoreError> {
+    for (index, jump_id) in jump_sessions.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO session_jumps (session_id, jump_session_id, sort_order) \
+             VALUES (?1, ?2, ?3)",
+            params![session_id, jump_id, index as i64],
+        )?;
+    }
+    Ok(())
 }
 
 fn insert_forwards(
@@ -349,7 +421,7 @@ fn insert_forwards(
 }
 
 fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
-    let tags_json: String = row.get(18)?;
+    let tags_json: String = row.get(19)?;
     let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
     Ok(Session {
         id: row.get(0)?,
@@ -363,20 +435,22 @@ fn row_to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
         proxy_type: ProxyType::from_db(&row.get::<_, String>(8)?),
         proxy_host: row.get(9)?,
         proxy_port: row.get(10)?,
-        jump_host: row.get(11)?,
-        keepalive: row.get(12)?,
-        timeout: row.get(13)?,
-        auto_reconnect: row.get::<_, i64>(14)? != 0,
-        default_path: row.get(15)?,
-        start_command: row.get(16)?,
-        log_enabled: row.get::<_, i64>(17)? != 0,
+        proxy_username: row.get(11)?,
+        jump_host: row.get(12)?,
+        jump_sessions: Vec::new(),
+        keepalive: row.get(13)?,
+        timeout: row.get(14)?,
+        auto_reconnect: row.get::<_, i64>(15)? != 0,
+        default_path: row.get(16)?,
+        start_command: row.get(17)?,
+        log_enabled: row.get::<_, i64>(18)? != 0,
         tags,
-        note: row.get(19)?,
-        color: row.get(20)?,
-        favorite: row.get::<_, i64>(21)? != 0,
-        last_connected_at: row.get(22)?,
-        created_at: row.get(23)?,
-        updated_at: row.get(24)?,
+        note: row.get(20)?,
+        color: row.get(21)?,
+        favorite: row.get::<_, i64>(22)? != 0,
+        last_connected_at: row.get(23)?,
+        created_at: row.get(24)?,
+        updated_at: row.get(25)?,
         forwards: Vec::new(),
     })
 }
@@ -435,7 +509,9 @@ mod tests {
             proxy_type: ProxyType::None,
             proxy_host: None,
             proxy_port: None,
+            proxy_username: None,
             jump_host: None,
+            jump_sessions: Vec::new(),
             keepalive: 30,
             timeout: 10,
             auto_reconnect: true,
@@ -529,5 +605,58 @@ mod tests {
             assert!(!name.contains("passphrase"));
             assert!(!name.contains("secret"));
         }
+    }
+
+    #[test]
+    fn jump_chain_roundtrips_in_order() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut jump_a = sample_input("jump-a", None);
+        jump_a.jump_sessions = vec![];
+        let mut jump_b = sample_input("jump-b", None);
+        jump_b.jump_sessions = vec![];
+        store.create_session("j-a", &jump_a).unwrap();
+        store.create_session("j-b", &jump_b).unwrap();
+
+        let mut target = sample_input("target", None);
+        target.jump_sessions = vec!["j-b".into(), "j-a".into()];
+        target.proxy_username = Some("proxy-user".into());
+        let created = store.create_session("s-1", &target).unwrap();
+        assert_eq!(created.jump_sessions, vec!["j-b", "j-a"]);
+        assert_eq!(created.proxy_username.as_deref(), Some("proxy-user"));
+        assert_eq!(
+            store.get_session("s-1").unwrap().jump_sessions,
+            vec!["j-b", "j-a"]
+        );
+    }
+
+    #[test]
+    fn jump_chain_rejects_self_duplicate_missing_and_overflow() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut input = sample_input("target", None);
+        input.jump_sessions = vec!["s-1".into()];
+        assert!(store.create_session("s-1", &input).is_err());
+
+        input.jump_sessions = vec!["missing".into()];
+        assert!(store.create_session("s-1", &input).is_err());
+
+        input.jump_sessions = vec!["dup".into(), "dup".into()];
+        assert!(store.create_session("s-1", &input).is_err());
+
+        input.jump_sessions = (0..11).map(|i| format!("j-{i}")).collect();
+        assert!(store.create_session("s-1", &input).is_err());
+    }
+
+    #[test]
+    fn deleting_a_jump_session_removes_it_from_chains() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut jump = sample_input("jump", None);
+        jump.jump_sessions = vec![];
+        store.create_session("j-1", &jump).unwrap();
+        let mut target = sample_input("target", None);
+        target.jump_sessions = vec!["j-1".into()];
+        store.create_session("s-1", &target).unwrap();
+
+        store.delete_session("j-1").unwrap();
+        assert!(store.get_session("s-1").unwrap().jump_sessions.is_empty());
     }
 }

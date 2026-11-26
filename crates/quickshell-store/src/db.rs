@@ -10,6 +10,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/001_init.sql"),
     include_str!("../migrations/002_snippets.sql"),
     include_str!("../migrations/003_session_logs_opt_in.sql"),
+    include_str!("../migrations/004_network.sql"),
 ];
 
 /// A handle to the QuickShell SQLite database.
@@ -113,7 +114,7 @@ mod tests {
         let path = dir.path().join("quickshell.db");
         // Simulate a future application that has applied more migrations.
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.pragma_update(None, "user_version", 4).unwrap();
+        conn.pragma_update(None, "user_version", 5).unwrap();
         drop(conn);
 
         match Store::open(&path) {
@@ -130,10 +131,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("quickshell.db");
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), 4);
         drop(store);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), 4);
     }
 
     #[test]
@@ -185,7 +186,7 @@ mod tests {
 
         let store = Store::open(&path).unwrap();
 
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), 4);
         let folders = store.list_folders().unwrap();
         assert_eq!(folders.len(), 1);
         assert_eq!(folders[0].name, "生产");
@@ -221,9 +222,38 @@ mod tests {
 
         let store = Store::open(&path).unwrap();
 
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), 4);
         let sessions = store.list_sessions().unwrap();
         assert_eq!(sessions.len(), 1);
         assert!(!sessions[0].log_enabled);
+    }
+
+    #[test]
+    fn migration_3_to_4_preserves_sessions_and_defaults_proxy_username() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("quickshell.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(include_str!("../migrations/001_init.sql"))
+                .unwrap();
+            conn.execute_batch(include_str!("../migrations/002_snippets.sql"))
+                .unwrap();
+            conn.execute_batch(include_str!("../migrations/003_session_logs_opt_in.sql"))
+                .unwrap();
+            conn.execute(
+                "INSERT INTO sessions \
+                 (id, name, host, port, user, auth_type, created_at, updated_at) \
+                 VALUES ('s-1', 'web', 'example.com', 22, 'root', 'password', 't', 't')",
+                [],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 3).unwrap();
+        }
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 4);
+        let session = store.get_session("s-1").unwrap();
+        assert_eq!(session.proxy_username, None);
+        assert!(session.jump_sessions.is_empty());
     }
 }

@@ -469,6 +469,8 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
       proxyPasswordField.setHint("已保存，留空保持不变");
     } else if (storedProxyPassword && state.proxyPassword !== "") {
       proxyPasswordField.setHint("保存后将替换已保存的代理密码");
+    } else if (state.proxyPassword !== "") {
+      proxyPasswordField.setHint("保存后将写入本机凭据库");
     } else {
       proxyPasswordField.setHint("无认证或空密码时可留空；密码仅保存在本机凭据库");
     }
@@ -1304,6 +1306,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
       // Drop secrets from memory as soon as the editor is gone.
       state.password = "";
       state.passphrase = "";
+      state.proxyPassword = "";
     },
   });
 

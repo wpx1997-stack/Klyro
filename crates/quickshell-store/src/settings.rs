@@ -118,7 +118,9 @@ mod tests {
                 format!("Mod+Shift+{}", (b'A' + (index % 26) as u8) as char),
             );
         }
-        settings.shortcuts.insert("  palette  ".into(), " Mod+K ".into());
+        settings
+            .shortcuts
+            .insert("  palette  ".into(), " Mod+K ".into());
         settings.shortcuts.insert("".into(), "Mod+X".into());
 
         let saved = store.update_settings(&settings).unwrap();

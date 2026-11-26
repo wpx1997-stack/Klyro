@@ -317,8 +317,11 @@ impl ForwardManager {
                 }
                 stale_transport = host.transport.take();
                 stale_runnings = take_runnings(host);
-                for rule in host.rules.values_mut() {
-                    if rule.state == ForwardState::Running {
+                for (rule_id, rule) in host.rules.iter_mut() {
+                    if rule.definition.enabled && !host.manually_stopped.contains(rule_id) {
+                        rule.state = ForwardState::Starting;
+                        rule.message = None;
+                    } else if rule.state == ForwardState::Running {
                         rule.state = ForwardState::Stopped;
                     }
                 }
@@ -440,7 +443,11 @@ impl ForwardManager {
                     .map(|rule| ForwardRuntime {
                         forward_id: rule.definition.id.clone(),
                         state: rule.state,
-                        message: rule.message.clone().or_else(|| host.client_error.clone()),
+                        message: rule.message.clone().or_else(|| {
+                            (rule.state == ForwardState::Error)
+                                .then(|| host.client_error.clone())
+                                .flatten()
+                        }),
                     })
                     .collect(),
             })
@@ -561,7 +568,9 @@ impl ForwardManager {
                 host.client_error = Some("转发连接已断开".into());
                 let runnings = take_runnings(host);
                 for rule in host.rules.values_mut() {
-                    if !host.manually_stopped.contains(&rule.definition.id) {
+                    if rule.state != ForwardState::Stopped
+                        && !host.manually_stopped.contains(&rule.definition.id)
+                    {
                         rule.state = ForwardState::Error;
                         rule.message = Some("转发连接已断开".into());
                     }
@@ -902,10 +911,13 @@ async fn stop_running(running: RunningForward) {
         if let Ok(mut routes) = remote.routes.lock() {
             routes.remove(&remote.connected_port);
         }
-        let _ = remote
-            .transport
-            .cancel_tcpip_forward(&remote.bind, remote.connected_port)
-            .await;
+        let _ = tokio::time::timeout(
+            STOP_TIMEOUT,
+            remote
+                .transport
+                .cancel_tcpip_forward(&remote.bind, remote.connected_port),
+        )
+        .await;
     }
     let mut task = running.task;
     if tokio::time::timeout(STOP_TIMEOUT, &mut task).await.is_err() {
@@ -1055,6 +1067,10 @@ mod tests {
     impl FakeTransport {
         fn set_incoming(&self, incoming: tokio::sync::mpsc::UnboundedReceiver<IncomingTunnel>) {
             *self.incoming.lock().unwrap() = Some(incoming);
+        }
+
+        fn mark_closed(&self) {
+            self.closed.store(true, Ordering::SeqCst);
         }
 
         fn new() -> Arc<Self> {
@@ -1546,6 +1562,24 @@ mod tests {
         assert_eq!(&buffer, b"ping");
 
         manager.remove_session("live").await;
+    }
+
+    #[tokio::test]
+    async fn transport_loss_does_not_mark_disabled_rules_error() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let transport = FakeTransport::new();
+        insert_host(&manager, Arc::clone(&transport)).await;
+        let mut forward = rule("f-1", ForwardType::Local, i64::from(free_port()));
+        forward.enabled = false;
+        manager
+            .acquire("t-1".into(), plan("s-1"), vec![forward])
+            .await;
+        transport.mark_closed();
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert_eq!(
+            manager.runtime().await[0].forwards[0].state,
+            ForwardState::Stopped
+        );
     }
 
     #[tokio::test]

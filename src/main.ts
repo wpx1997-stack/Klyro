@@ -19,6 +19,8 @@ import { openEditor } from "./sftp/editor";
 import { SftpPanel } from "./sftp/panel";
 import { TransferPopover } from "./sftp/transfer-popover";
 import { TransferStore } from "./sftp/transfer-store";
+import { openTransfersPanel } from "./snippets/popover-switch";
+import { sendSnippet } from "./snippets/send-snippet";
 import { SnippetPopover } from "./snippets/snippet-popover";
 import { SnippetStore } from "./snippets/snippet-store";
 import { AppStore } from "./store/app-store";
@@ -173,22 +175,27 @@ async function boot(): Promise<void> {
       .catch((error) =>
         showToast("warning", "快捷命令加载失败", toIpcError(error).message),
       );
-    const sendSnippet = (snippet: Snippet, execute: boolean): void => {
-      const tabId = workspaceStore.snapshot().activeTabId;
-      const tab = workspaceStore.tabForId(tabId);
-      if (!tab || tab.status !== "connected" || !controller) {
-        showToast("warning", "当前会话未连接", "连接成功后才能发送快捷命令");
-        return;
-      }
-      controller.write(tabId, execute ? `${snippet.command}\r` : snippet.command);
-      controller.focus(tabId);
-      void snippetStore.markUsed(snippet.id);
+    const send = (snippet: Snippet, execute: boolean): void => {
+      sendSnippet({
+        snippet,
+        execute,
+        workspace: {
+          activeTabId: () => workspaceStore.snapshot().activeTabId,
+          tabForId: (tabId) => workspaceStore.tabForId(tabId),
+        },
+        controller: () => controller,
+        onUnavailable: () =>
+          showToast("warning", "当前会话未连接", "连接成功后才能发送快捷命令"),
+        onUsed: (id) => {
+          void snippetStore.markUsed(id);
+        },
+      });
     };
     const snippetPopover = new SnippetPopover({
       store: snippetStore,
       actions: {
-        insert: (snippet) => sendSnippet(snippet, false),
-        run: (snippet) => sendSnippet(snippet, true),
+        insert: (snippet) => send(snippet, false),
+        run: (snippet) => send(snippet, true),
       },
       onError: (message) => showToast("error", "快捷命令失败", message),
     });
@@ -217,7 +224,8 @@ async function boot(): Promise<void> {
               workspaceView.setSftpCollapsed(tabId, collapsed),
             setSftpPlacement: (placement) =>
               workspaceView.setSftpPlacement(placement),
-            openTransfers: () => transferPopover.open(),
+            openTransfers: () =>
+              openTransfersPanel(snippetPopover, transferPopover),
           },
         });
       },

@@ -147,7 +147,8 @@ export class SnippetPopover {
     this.searchInput.focus();
   }
 
-  private close(restoreFocus = true): void {
+  /** Closes the popover; callers can use it to make room for another panel. */
+  close(restoreFocus = true): void {
     if (!this.opened) {
       this.hadFocus = false;
       return;
@@ -270,10 +271,9 @@ export class SnippetPopover {
   }
 
   private card(snippet: Snippet): HTMLElement {
+    // The card itself is a pointer-friendly surface; every keyboard action is
+    // a real button, so nested controls never inherit the insert behavior.
     const card = el("article", "qs-snippet-card");
-    card.tabIndex = 0;
-    card.setAttribute("role", "button");
-    card.setAttribute("aria-label", `填入命令：${snippet.name}`);
 
     const main = el("div", "qs-snippet-card-main");
     const titleRow = el("div", "qs-snippet-card-top", [
@@ -287,31 +287,39 @@ export class SnippetPopover {
       main.append(el("p", "qs-snippet-desc", [snippet.description]));
     }
 
+    const insert = this.actionButton(
+      "qs-snippet-insert",
+      "i-terminal",
+      `填入 ${snippet.name}`,
+    );
     const play = this.actionButton(
       "qs-snippet-play",
       "i-play",
       `执行 ${snippet.name}`,
     );
-    const edit = this.actionButton("qs-snippet-edit", "i-edit", `编辑 ${snippet.name}`);
+    const edit = this.actionButton(
+      "qs-snippet-edit",
+      "i-pencil",
+      `编辑 ${snippet.name}`,
+    );
     const remove = this.actionButton(
       "qs-snippet-delete",
       "i-trash",
       `删除 ${snippet.name}`,
     );
-    play.addEventListener("click", (event) => {
-      event.stopPropagation();
-      this.activate("run", snippet);
-    });
-    edit.addEventListener("click", (event) => {
-      event.stopPropagation();
-      this.openForm(snippet);
-    });
-    remove.addEventListener("click", (event) => {
-      event.stopPropagation();
+    this.bindAction(insert, () => this.activate("insert", snippet));
+    this.bindAction(play, () => this.activate("run", snippet));
+    this.bindAction(edit, () => this.openForm(snippet));
+    this.bindAction(remove, () => {
       void this.removeSnippet(snippet);
     });
 
-    const actions = el("div", "qs-snippet-card-actions", [play, edit, remove]);
+    const actions = el("div", "qs-snippet-card-actions", [
+      insert,
+      play,
+      edit,
+      remove,
+    ]);
     card.append(main, actions);
     card.addEventListener("click", (event) => {
       const target = event.target;
@@ -319,12 +327,6 @@ export class SnippetPopover {
         return;
       }
       this.activate("insert", snippet);
-    });
-    card.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        this.activate("insert", snippet);
-      }
     });
     return card;
   }
@@ -504,5 +506,25 @@ export class SnippetPopover {
     button.title = label;
     button.setAttribute("aria-label", label);
     return button;
+  }
+
+  /**
+   * Wires a button for both pointer and keyboard activation. Handling Enter
+   * and Space explicitly keeps the behavior consistent across nested cards
+   * and test environments; `preventDefault` suppresses the native click.
+   */
+  private bindAction(button: HTMLButtonElement, run: () => void): void {
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      run();
+    });
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      run();
+    });
   }
 }

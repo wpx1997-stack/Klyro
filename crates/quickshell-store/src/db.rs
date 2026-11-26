@@ -103,6 +103,7 @@ pub(crate) fn now_rfc3339() -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::models::ThemeSetting;
     use crate::{Store, StoreError};
 
     #[test]
@@ -132,5 +133,67 @@ mod tests {
         drop(store);
         let store = Store::open(&path).unwrap();
         assert_eq!(store.schema_version().unwrap(), 2);
+    }
+
+    #[test]
+    fn upgrading_a_v1_database_preserves_existing_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("quickshell.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(include_str!("../migrations/001_init.sql"))
+                .unwrap();
+            conn.execute(
+                "INSERT INTO folders (id, name, sort_order, created_at, updated_at) \
+                 VALUES ('f-1', '生产', 0, 't', 't')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sessions \
+                 (id, name, folder_id, host, port, user, auth_type, created_at, updated_at) \
+                 VALUES ('s-1', 'web', 'f-1', 'example.com', 22, 'root', 'password', 't', 't')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO forwards (id, session_id, type, local_port) \
+                 VALUES ('fw-1', 's-1', 'local', 3306)",
+                [],
+            )
+            .unwrap();
+            let settings = serde_json::json!({
+                "theme": "light",
+                "accent": "blue",
+                "density": "compact",
+                "terminalFont": "monospace",
+                "terminalFontSize": 14,
+                "terminalLineHeight": 1.4,
+                "terminalCursor": "block",
+                "terminalCursorBlink": true,
+                "scrollback": 10000,
+                "confirmClose": true,
+            });
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('app', ?1)",
+                rusqlite::params![settings.to_string()],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+
+        let store = Store::open(&path).unwrap();
+
+        assert_eq!(store.schema_version().unwrap(), 2);
+        let folders = store.list_folders().unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].name, "生产");
+        let sessions = store.list_sessions().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].host, "example.com");
+        assert_eq!(sessions[0].folder_id.as_deref(), Some("f-1"));
+        assert_eq!(sessions[0].forwards.len(), 1);
+        assert_eq!(sessions[0].forwards[0].local_port, 3306);
+        assert_eq!(store.get_settings().unwrap().theme, ThemeSetting::Light);
     }
 }

@@ -138,6 +138,10 @@ describe("SnippetPopover", () => {
       .querySelector<HTMLButtonElement>(".qs-snippet-close")!
       .click();
     expect(popover.element.hidden).toBe(true);
+
+    popover.open();
+    popover.close();
+    expect(popover.element.hidden).toBe(true);
   });
 
   it("renders cards and filters by name, command, category and description", async () => {
@@ -330,6 +334,75 @@ describe("SnippetPopover", () => {
 
     expect(deleteSnippet).toHaveBeenCalledWith("a");
     expect(popover.element.textContent).not.toContain("查看磁盘");
+  });
+
+  it("inserts from the keyboard on the insert action", async () => {
+    const { popover, actions } = await mount();
+    popover.button.click();
+
+    cardByText(popover, "查看磁盘")
+      .querySelector<HTMLButtonElement>(".qs-snippet-insert")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+
+    expect(actions.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "a", command: "df -h" }),
+    );
+    expect(actions.run).not.toHaveBeenCalled();
+    expect(popover.element.hidden).toBe(true);
+  });
+
+  it("routes keyboard activation to the focused action button", async () => {
+    const { popover, actions, deleteSnippet } = await mount();
+    popover.button.click();
+
+    cardByText(popover, "查看磁盘")
+      .querySelector<HTMLButtonElement>(".qs-snippet-play")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    expect(actions.run).toHaveBeenCalledTimes(1);
+    expect(actions.insert).not.toHaveBeenCalled();
+
+    popover.button.click();
+    cardByText(popover, "查看磁盘")
+      .querySelector<HTMLButtonElement>(".qs-snippet-edit")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    expect(document.querySelector(".qs-dialog")?.textContent).toContain(
+      "编辑快捷命令",
+    );
+    expect(actions.insert).not.toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>(".qs-dialog-close")!.click();
+    await flush(2);
+
+    popover.button.click();
+    cardByText(popover, "查看磁盘")
+      .querySelector<HTMLButtonElement>(".qs-snippet-delete")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    await flush(2);
+    expect(document.querySelector(".qs-dialog")?.textContent).toContain(
+      "删除快捷命令",
+    );
+    expect(deleteSnippet).not.toHaveBeenCalled();
+    expect(actions.insert).not.toHaveBeenCalled();
+  });
+
+  it("uses icon ids that resolve to sprite symbols", async () => {
+    const { popover } = await mount();
+    popover.button.click();
+    const sprite = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
+    const ids = Array.from(popover.element.querySelectorAll("use"))
+      .map((use) => use.getAttribute("href")?.slice(1) ?? "")
+      .filter(Boolean);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) {
+      expect(sprite, `missing sprite symbol ${id}`).toContain(`id="${id}"`);
+    }
   });
 
   it("shows an empty state", async () => {

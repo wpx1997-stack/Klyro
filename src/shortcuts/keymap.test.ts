@@ -134,9 +134,9 @@ describe("resolveShortcuts", () => {
     expect(resolved.search).toBe("Mod+F");
   });
 
-  it("leaves an action unassigned only for hand-edited conflicts", () => {
+  it("ignores overrides that would displace an un-freed default", () => {
     const resolved = resolveShortcuts({ palette: "Mod+F" });
-    expect(resolved.palette).toBe("Mod+F");
-    expect(resolved.search).toBeUndefined();
+    expect(resolved.palette).toBe("Mod+K");
+    expect(resolved.search).toBe("Mod+F");
   });
 });

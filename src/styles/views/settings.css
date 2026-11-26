@@ -307,6 +307,62 @@
     white-space: nowrap;
   }
 
+  /* ---- Editable shortcut table ---- */
+  .qs-shortcut-key-cell {
+    width: 180px;
+  }
+  .qs-shortcut-key {
+    min-width: 110px;
+    height: 24px;
+    padding: 0 var(--qs-space-2);
+    border: 1px solid var(--qs-color-border-strong);
+    border-radius: var(--qs-radius-xs);
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text);
+    font-family: var(--qs-font-mono);
+    font-size: var(--qs-fs-md);
+    cursor: pointer;
+    transition: border-color var(--qs-t-fast), background var(--qs-t-fast);
+  }
+  .qs-shortcut-key:hover {
+    border-color: var(--qs-color-accent-border);
+    background: var(--qs-color-surface-3);
+  }
+  .qs-shortcut-key.is-capturing {
+    border-color: var(--qs-color-accent);
+    color: var(--qs-color-accent);
+    background: var(--qs-color-accent-softer);
+  }
+  .qs-shortcut-key:focus-visible {
+    outline: 2px solid var(--qs-color-accent);
+    outline-offset: 1px;
+  }
+  .qs-shortcut-error {
+    max-width: 240px;
+    margin-top: 3px;
+    color: var(--qs-color-danger);
+    font-size: var(--qs-fs-xs);
+    line-height: 1.4;
+  }
+  .qs-shortcut-error:empty {
+    display: none;
+  }
+  .qs-shortcut-reset-cell {
+    width: 52px;
+    text-align: right;
+  }
+  .qs-shortcut-footer {
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-3);
+    margin-top: var(--qs-space-2);
+  }
+  .qs-shortcut-hint {
+    flex: 1;
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+  }
+
   /* ---- About ---- */
   .qs-settings-about__brand {
     display: flex;

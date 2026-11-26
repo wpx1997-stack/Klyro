@@ -15,6 +15,7 @@ import type { AppSettings, CursorStyle } from "../ipc/types";
 import { el, icon, showToast } from "../lib/dom";
 import { DEFAULT_SETTINGS, SettingsDraft } from "../lib/settings-draft";
 import { resolveTabNavigation } from "../lib/tab-navigation";
+import { createShortcutEditor } from "./shortcuts-section";
 import {
   applyAppearance,
   watchSystemTheme,
@@ -440,6 +441,16 @@ export function openSettingsDialog(store: AppStore): void {
     draft.set({ confirmClose: confirmCloseCheck.input.checked });
   });
 
+  const pasteGuardCheck = checkRow(
+    "qs-settings-confirm-risky-paste",
+    draft.draft.confirmRiskyPaste,
+    "粘贴风险内容前确认",
+    "多行、控制字符或超大文本粘贴前询问",
+  );
+  pasteGuardCheck.input.addEventListener("change", () => {
+    draft.set({ confirmRiskyPaste: pasteGuardCheck.input.checked });
+  });
+
   const terminalGrid = el("div", "qs-settings-grid", [
     fontField.root,
     fontSizeField.root,
@@ -448,6 +459,7 @@ export function openSettingsDialog(store: AppStore): void {
     scrollbackField.root,
     blinkCheck.root,
     confirmCloseCheck.root,
+    pasteGuardCheck.root,
   ]);
 
   const terminalPanel = el("div", "qs-settings__panel", [
@@ -457,9 +469,17 @@ export function openSettingsDialog(store: AppStore): void {
   terminalPanel.id = "qs-settings-panel-terminal";
 
   // ---- Shortcuts panel ----
+  const shortcutEditor = createShortcutEditor({
+    getShortcuts: () => draft.draft.shortcuts,
+    setShortcuts: (shortcuts) => draft.set({ shortcuts }),
+  });
   const shortcutsPanel = el("div", "qs-settings__panel", [
-    settingsSection("当前快捷键", [shortcutTable()]),
-    settingsNote("i-info", "快捷键自定义将在 M4 提供；当前只读展示现有行为。"),
+    settingsSection("弹框通用按键", [shortcutTable()]),
+    settingsSection("应用快捷键", [shortcutEditor.element]),
+    settingsNote(
+      "i-info",
+      "点击快捷键后按下新的组合键；Esc 取消。Ctrl+C / Ctrl+D / Ctrl+Z 保留给终端，Ctrl+V 保留给文件区上传。",
+    ),
   ]);
   shortcutsPanel.id = "qs-settings-panel-shortcuts";
 
@@ -623,6 +643,7 @@ export function openSettingsDialog(store: AppStore): void {
     scrollbackInput.value = String(draft.draft.scrollback);
     blinkCheck.input.checked = draft.draft.terminalCursorBlink;
     confirmCloseCheck.input.checked = draft.draft.confirmClose;
+    pasteGuardCheck.input.checked = draft.draft.confirmRiskyPaste;
   }
 
   function setStatus(message?: string): void {

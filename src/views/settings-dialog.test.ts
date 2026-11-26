@@ -231,4 +231,48 @@ describe("settings dialog", () => {
     expect(sent.scrollback).toBe(1501);
     expect(Number.isInteger(sent.scrollback)).toBe(true);
   });
+
+  it("saves the risky-paste toggle", async () => {
+    const updateSettings = vi.fn(async (settings: AppSettings) => settings);
+    const { store } = await makeStore({ updateSettings });
+    openSettingsDialog(store);
+
+    tab("终端").click();
+    const toggle = dialog().querySelector<HTMLInputElement>(
+      "#qs-settings-confirm-risky-paste",
+    )!;
+    expect(toggle.checked).toBe(true);
+    toggle.click();
+    saveButton().click();
+    await settle();
+
+    expect(updateSettings.mock.calls[0][0].confirmRiskyPaste).toBe(false);
+  });
+
+  it("captures a shortcut into the draft and saves it", async () => {
+    const updateSettings = vi.fn(async (settings: AppSettings) => settings);
+    const { store } = await makeStore({ updateSettings });
+    openSettingsDialog(store);
+
+    tab("快捷键").click();
+    const key = dialog().querySelector<HTMLButtonElement>(
+      '[data-shortcut-action="palette"] .qs-shortcut-key',
+    )!;
+    key.click();
+    key.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "P",
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    saveButton().click();
+    await settle();
+
+    expect(updateSettings.mock.calls[0][0].shortcuts.palette).toBe(
+      "Mod+Shift+P",
+    );
+  });
 });

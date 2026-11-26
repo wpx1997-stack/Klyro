@@ -165,15 +165,15 @@ export function validateShortcut(
 }
 
 /**
- * Applies overrides before defaults. That lets a user move an action off its
- * default and then reuse the freed chord. Duplicate or invalid overrides fall
- * back to defaults; a hand-edited map can still leave one action unassigned.
+ * Applies overrides before defaults. An override may reuse the default chord of
+ * another action only when that action also has a valid override (freeing it).
+ * Invalid/conflicting overrides are ignored, so every action always resolves.
  */
 export function resolveShortcuts(
   overrides: Record<string, string> | null | undefined,
 ): ResolvedShortcuts {
-  const resolved: ResolvedShortcuts = {};
-  const used = new Set<string>();
+  const candidates = new Map<ShortcutActionId, string>();
+  const claimed = new Set<string>();
 
   if (overrides) {
     for (const action of SHORTCUT_ACTIONS) {
@@ -183,25 +183,40 @@ export function resolveShortcuts(
         chord === "" ||
         !isChordShape(chord) ||
         isReservedChord(chord) ||
-        used.has(chord)
+        claimed.has(chord)
       ) {
         continue;
       }
+      candidates.set(action.id, chord);
+      claimed.add(chord);
+    }
+  }
+
+  const lockedDefaults = new Set<string>();
+  for (const action of SHORTCUT_ACTIONS) {
+    if (!candidates.has(action.id)) {
+      lockedDefaults.add(DEFAULT_SHORTCUTS[action.id]);
+    }
+  }
+
+  const resolved: ResolvedShortcuts = {};
+  const used = new Set<string>();
+  for (const action of SHORTCUT_ACTIONS) {
+    const chord = candidates.get(action.id);
+    if (chord && !lockedDefaults.has(chord) && !used.has(chord)) {
       resolved[action.id] = chord;
       used.add(chord);
     }
   }
-
   for (const action of SHORTCUT_ACTIONS) {
     if (resolved[action.id] !== undefined) {
       continue;
     }
     const fallback = DEFAULT_SHORTCUTS[action.id];
-    if (used.has(fallback)) {
-      continue;
+    if (!used.has(fallback)) {
+      resolved[action.id] = fallback;
+      used.add(fallback);
     }
-    resolved[action.id] = fallback;
-    used.add(fallback);
   }
 
   return resolved;

@@ -413,6 +413,7 @@ export class SnippetPopover {
         "i-copy",
         `复制 ${command.name}`,
       );
+      this.bindAction(copy, () => this.openForm(null, command));
       actions.append(copy);
     } else {
       const edit = this.actionButton(
@@ -448,27 +449,27 @@ export class SnippetPopover {
     this.options.actions[kind](command);
   }
 
-  private openForm(existing: QuickCommand | null): void {
+  private openForm(existing: QuickCommand | null, seed?: QuickCommand): void {
     const nameInput = el("input", "qs-input qs-snippet-form-name");
     nameInput.id = "snippet-name";
-    nameInput.value = existing?.name ?? "";
+    nameInput.value = existing?.name ?? (seed ? `${seed.name}（副本）` : "");
     nameInput.placeholder = "例如：Nginx 实时日志";
 
     const categoryInput = el("input", "qs-input qs-snippet-form-category");
     categoryInput.id = "snippet-category";
-    categoryInput.value = existing?.category ?? "其他";
+    categoryInput.value = existing?.category ?? seed?.category ?? "其他";
     categoryInput.placeholder = "其他";
 
     const commandInput = el("textarea", "qs-textarea qs-snippet-form-command");
     commandInput.id = "snippet-command";
     commandInput.rows = 3;
-    commandInput.value = existing?.command ?? "";
+    commandInput.value = existing?.command ?? seed?.command ?? "";
     commandInput.placeholder = "例如：tail -f /var/log/nginx/access.log";
     commandInput.spellcheck = false;
 
     const descriptionInput = el("input", "qs-input qs-snippet-form-description");
     descriptionInput.id = "snippet-description";
-    descriptionInput.value = existing?.description ?? "";
+    descriptionInput.value = existing?.description ?? seed?.description ?? "";
     descriptionInput.placeholder = "可选，说明这条命令的用途";
 
     const error = el("div", "qs-snippet-form-error");
@@ -515,7 +516,11 @@ export class SnippetPopover {
 
     let dialog: DialogHandle;
     dialog = openDialog({
-      title: existing ? "编辑快捷命令" : "新建快捷命令",
+      title: existing
+        ? "编辑快捷命令"
+        : seed
+          ? "复制为我的快捷命令"
+          : "新建快捷命令",
       iconId: "i-zap",
       body: form,
       footer,
@@ -564,6 +569,10 @@ export class SnippetPopover {
           await this.options.store.update(existing.id, fields);
         } else {
           await this.options.store.create(fields);
+          this.tab = "mine";
+          this.searches.mine = "";
+          this.categories.mine = ALL_CATEGORIES;
+          this.render();
         }
         dialog.close();
       } catch (caught) {

@@ -1135,8 +1135,10 @@ mod tests {
     }
 
     fn plan(session_id: &str) -> Arc<ConnectionPlan> {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.keep().join("known_hosts");
+        let path = std::env::temp_dir().join(format!(
+            "qs-forward-test-{}.known_hosts",
+            uuid::Uuid::new_v4()
+        ));
         Arc::new(ConnectionPlan {
             session_id: session_id.into(),
             session_name: "test".into(),
@@ -1483,7 +1485,8 @@ mod tests {
             },
             timeout_seconds: 10,
             known_hosts: KnownHosts {
-                path: std::env::temp_dir().join("qs-m5-live-known-hosts"),
+                path: std::env::temp_dir()
+                    .join(format!("qs-m5-live-known-hosts-{}", uuid::Uuid::new_v4())),
                 trust_new: true,
                 trusted: vec![],
             },

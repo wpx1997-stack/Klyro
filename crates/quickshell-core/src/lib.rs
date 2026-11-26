@@ -6,6 +6,7 @@ mod proxy;
 pub mod sftp;
 pub mod sftp_text;
 pub mod sftp_transfer;
+pub mod socks5;
 pub mod ssh;
 mod terminal;
 
@@ -18,7 +19,8 @@ pub use sftp::{
 };
 pub use sftp_text::{decode_text, encode_text, TextEncoding, TextFile, MAX_TEXT_BYTES};
 pub use sftp_transfer::{ProgressFn, TransferCancel, TRANSFER_CHUNK_SIZE};
-pub use ssh::{CommandOutput, CommandReader, ExecOutput, SshClient};
+pub use socks5::{accept_request, Socks5Target};
+pub use ssh::{AsyncStream, CommandOutput, CommandReader, ExecOutput, IncomingTunnel, SshClient};
 pub use terminal::{
     normalize_terminal_size, TerminalOutput, TerminalReader, TerminalSession, TerminalWriter,
 };

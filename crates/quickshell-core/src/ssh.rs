@@ -10,11 +10,32 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc;
 
 /// A boxed bidirectional stream accepted by `russh::client::connect_stream`.
-pub(crate) trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
+pub trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncStream for T {}
 type BoxStream = Box<dyn AsyncStream>;
+
+/// A channel the server opened for a configured remote forwarding rule. The
+/// manager routes it by the port the client asked the server to listen on.
+pub struct IncomingTunnel {
+    pub connected_port: u16,
+    pub stream: Box<dyn AsyncStream>,
+}
+
+impl std::fmt::Debug for IncomingTunnel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IncomingTunnel")
+            .field("connected_port", &self.connected_port)
+            .finish_non_exhaustive()
+    }
+}
+
+struct IncomingForward {
+    channel: russh::Channel<russh::client::Msg>,
+    connected_port: u16,
+}
 
 const AUTH_REJECTED: &str = "服务器拒绝了认证请求，请检查用户名、密码或密钥";
 
@@ -59,6 +80,7 @@ pub struct SshClient {
     /// The jump connection carrying this client's transport. It must stay
     /// alive for as long as `handle` is used.
     _upstream: Option<Box<SshClient>>,
+    incoming: std::sync::Mutex<Option<mpsc::UnboundedReceiver<IncomingTunnel>>>,
 }
 
 impl std::fmt::Debug for SshClient {
@@ -179,6 +201,7 @@ struct ClientHandler {
     host: String,
     port: u16,
     known_hosts: KnownHosts,
+    forwarded_tx: Option<mpsc::UnboundedSender<IncomingForward>>,
 }
 
 impl russh::client::Handler for ClientHandler {
@@ -197,6 +220,30 @@ impl russh::client::Handler for ClientHandler {
                 "服务器使用 SSH 证书，当前版本不支持证书认证".into(),
             )),
         }
+    }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<russh::client::Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: russh::client::ChannelOpenHandle,
+        _session: &mut russh::client::Session,
+    ) -> Result<(), Self::Error> {
+        let Some(tx) = &self.forwarded_tx else {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        };
+        reply.accept().await;
+        let _ = tx.send(IncomingForward {
+            channel,
+            connected_port: connected_port as u16,
+        });
+        Ok(())
     }
 }
 
@@ -236,6 +283,46 @@ impl SshClient {
             previous = Some(next);
         }
         connect_hop(&chain.target, previous, known_hosts).await
+    }
+
+    /// Whether the underlying SSH connection has ended.
+    pub fn is_closed(&self) -> bool {
+        self.handle.is_closed()
+    }
+
+    /// Opens a TCP channel to `host:port` on the remote side.
+    pub async fn direct_tcpip(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<Box<dyn AsyncStream>, CoreError> {
+        let channel = self
+            .handle
+            .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0)
+            .await?;
+        Ok(Box::new(channel.into_stream()))
+    }
+
+    /// Asks the server to listen on `bind:port` and returns the actual port.
+    pub async fn tcpip_forward(&self, bind: &str, port: u16) -> Result<u32, CoreError> {
+        Ok(self.handle.tcpip_forward(bind, u32::from(port)).await?)
+    }
+
+    /// Cancels a remote forwarding request previously made by this client.
+    pub async fn cancel_tcpip_forward(&self, bind: &str, port: u16) -> Result<(), CoreError> {
+        Ok(self
+            .handle
+            .cancel_tcpip_forward(bind, u32::from(port))
+            .await?)
+    }
+
+    /// Takes the server-opened channels for remote forwarding. Can be called
+    /// once per connection; later calls return `None`.
+    pub fn take_incoming_tunnels(&self) -> Option<mpsc::UnboundedReceiver<IncomingTunnel>> {
+        self.incoming
+            .lock()
+            .ok()
+            .and_then(|mut incoming| incoming.take())
     }
 
     pub(crate) async fn open_session(
@@ -320,10 +407,25 @@ async fn connect_hop(
         None => raw_stream(stream),
     };
 
+    let (forwarded_tx, mut forwarded_rx) = mpsc::unbounded_channel::<IncomingForward>();
+    let (tunnel_tx, tunnel_rx) = mpsc::unbounded_channel::<IncomingTunnel>();
+    tokio::spawn(async move {
+        while let Some(forward) = forwarded_rx.recv().await {
+            let tunnel = IncomingTunnel {
+                connected_port: forward.connected_port,
+                stream: Box::new(forward.channel.into_stream()),
+            };
+            if tunnel_tx.send(tunnel).is_err() {
+                break;
+            }
+        }
+    });
+
     let handler = ClientHandler {
         host: config.host.clone(),
         port: config.port,
         known_hosts,
+        forwarded_tx: Some(forwarded_tx),
     };
     let mut handle =
         russh::client::connect_stream(Arc::new(client_config(config.keepalive)), stream, handler)
@@ -352,6 +454,7 @@ async fn connect_hop(
     Ok(SshClient {
         handle,
         _upstream: previous.map(Box::new),
+        incoming: std::sync::Mutex::new(Some(tunnel_rx)),
     })
 }
 

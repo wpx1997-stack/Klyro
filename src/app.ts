@@ -14,10 +14,16 @@ import { openSettingsDialog } from "./views/settings-dialog";
 import { HOME_TAB_ID, type WorkspaceStore } from "./workspace/store";
 import type { WorkspaceView } from "./workspace/workspace";
 
+export interface ShellOptions {
+  topbarActions?: HTMLElement[];
+  /** Opens the command palette; falls back to the M4 placeholder toast. */
+  onOpenPalette?: () => void;
+}
+
 /** Builds the topbar: brand, search trigger, extra actions and settings. */
 function buildTopbar(
   store: AppStore,
-  extraActions: HTMLElement[] = [],
+  options: ShellOptions = {},
 ): HTMLElement {
   const brand = el("div", "qs-brand", [
     el("div", "qs-brand-mark", ["Q"]),
@@ -26,13 +32,17 @@ function buildTopbar(
 
   const commandTrigger = el("button", "qs-command-trigger", [
     icon("i-search"),
-    el("span", "qs-command-label", ["搜索会话…"]),
+    el("span", "qs-command-label", ["搜索会话、命令…"]),
     el("span", "qs-kbd", ["Ctrl K"]),
   ]);
   commandTrigger.type = "button";
-  commandTrigger.addEventListener("click", () =>
-    showToast("info", "命令面板", "将在 M4 接入"),
-  );
+  commandTrigger.addEventListener("click", () => {
+    if (options.onOpenPalette) {
+      options.onOpenPalette();
+      return;
+    }
+    showToast("info", "命令面板", "将在 M4 接入");
+  });
 
   const settingsButton = el("button", "qs-icon-btn", [icon("i-settings")]);
   settingsButton.type = "button";
@@ -40,7 +50,7 @@ function buildTopbar(
   settingsButton.addEventListener("click", () => openSettingsDialog(store));
 
   const actions = el("div", "qs-topbar-actions", [
-    ...extraActions,
+    ...(options.topbarActions ?? []),
     settingsButton,
   ]);
 
@@ -54,7 +64,7 @@ export function renderShell(
   workspaceView: WorkspaceView,
   appStore: AppStore,
   workspaceStore: WorkspaceStore,
-  topbarActions: HTMLElement[] = [],
+  options: ShellOptions = {},
 ): void {
   // Keep the session-manager DOM mounted at all times; switching tabs only
   // hides it so search/filter state and focus survive.
@@ -65,7 +75,7 @@ export function renderShell(
   syncHome();
 
   root.replaceChildren(
-    buildTopbar(appStore, topbarActions),
+    buildTopbar(appStore, options),
     workspaceView.element,
     home,
   );

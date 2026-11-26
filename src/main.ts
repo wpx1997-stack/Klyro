@@ -1,6 +1,8 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { renderBootError, renderShell } from "./app";
+import { buildAppCommands } from "./commands/app-commands";
+import { CommandPalette } from "./commands/command-palette";
 import { api } from "./ipc/commands";
 import { toIpcError } from "./ipc/errors";
 import { showToast } from "./lib/dom";
@@ -22,7 +24,10 @@ import { TerminalController } from "./terminal/terminal-session";
 import { createTerminalView } from "./terminal/xterm-view";
 import { WorkspaceStore } from "./workspace/store";
 import { createWorkspaceView } from "./workspace/workspace";
+import { openQuickConnect } from "./views/quick-connect";
+import { openSessionEditor } from "./views/session-editor";
 import { renderSessionManager } from "./views/session-manager";
+import { openSettingsDialog } from "./views/settings-dialog";
 
 const DEFAULT_APPEARANCE: AppearanceSettings = {
   theme: "dark",
@@ -160,6 +165,38 @@ async function boot(): Promise<void> {
       onError: (message) => showToast("error", "传输失败", message),
     });
 
+    const commandPalette = new CommandPalette({
+      getCommands: () => {
+        const app = store.snapshot();
+        const ws = workspaceStore.snapshot();
+        return buildAppCommands({
+          sessions: app.sessions,
+          tabs: ws.tabs,
+          activeTabId: ws.activeTabId,
+          isSftpCollapsed: (tabId) => workspaceView.isSftpCollapsed(tabId),
+          placement: workspaceView.sftpPlacement,
+          tabForSession: (sessionId) =>
+            ws.tabs.find((tab) => tab.sessionId === sessionId)?.id ?? null,
+          actions: {
+            focusTab: (tabId) => workspaceView.showTab(tabId),
+            openSession: (session) => void controller?.openSession(session),
+            showHome: () => workspaceView.showHome(),
+            createSession: () => openSessionEditor({ mode: "create" }),
+            quickConnect: () => openQuickConnect(),
+            openSettings: () => openSettingsDialog(store),
+            reconnect: (tabId) => void controller?.reconnect(tabId),
+            closeTab: (tabId) => void controller?.closeTab(tabId),
+            setSftpCollapsed: (tabId, collapsed) =>
+              workspaceView.setSftpCollapsed(tabId, collapsed),
+            setSftpPlacement: (placement) =>
+              workspaceView.setSftpPlacement(placement),
+            openTransfers: () => transferPopover.open(),
+          },
+        });
+      },
+      onError: (message) => showToast("error", "命令执行失败", message),
+    });
+
     // Native file drops are resolved against the active tab's file tree only.
     // Tauri positions are physical webview pixels; convert to CSS pixels before
     // `elementFromPoint`.
@@ -242,9 +279,10 @@ async function boot(): Promise<void> {
       subscribe: (listener) => workspaceStore.subscribe(listener),
     });
 
-    renderShell(root, home, workspaceView, store, workspaceStore, [
-      transferPopover.button,
-    ]);
+    renderShell(root, home, workspaceView, store, workspaceStore, {
+      topbarActions: [transferPopover.button],
+      onOpenPalette: () => commandPalette.open(),
+    });
     root.append(transferPopover.element);
 
     // M2 keeps terminal state in memory; ask before discarding live sessions.

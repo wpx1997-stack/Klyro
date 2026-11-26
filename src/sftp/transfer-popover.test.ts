@@ -113,6 +113,13 @@ describe("TransferPopover", () => {
     expect(document.activeElement).toBe(popover.button);
   });
 
+  it("opens through the public command-palette entry point", () => {
+    const { popover, t1 } = mount();
+    t1.applyEvent(queued("task-1"));
+    popover.open();
+    expect(popover.element.hidden).toBe(false);
+  });
+
   it("closes on Escape, outside pointerdown and the panel close button", () => {
     const { popover, t1 } = mount();
     t1.applyEvent(queued("task-1"));

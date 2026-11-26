@@ -69,7 +69,7 @@ export class TransferPopover {
   private store: TransferStore | null = null;
   private unsubscribeStore: (() => void) | null = null;
   private readonly unsubscribeTabs: () => void;
-  private open = false;
+  private opened = false;
   private hadFocus = false;
   private failureKey = "";
 
@@ -113,8 +113,13 @@ export class TransferPopover {
     this.button.remove();
   }
 
+  /** Opens the popover; used by the command palette. */
+  open(): void {
+    this.show();
+  }
+
   private toggle(): void {
-    if (this.open) {
+    if (this.opened) {
       this.close();
     } else {
       this.show();
@@ -122,10 +127,10 @@ export class TransferPopover {
   }
 
   private show(): void {
-    if (!this.store || this.open) {
+    if (!this.store || this.opened) {
       return;
     }
-    this.open = true;
+    this.opened = true;
     this.hadFocus = true;
     this.element.hidden = false;
     this.button.setAttribute("aria-expanded", "true");
@@ -135,12 +140,12 @@ export class TransferPopover {
   }
 
   private close(restoreFocus = true): void {
-    if (!this.open) {
+    if (!this.opened) {
       this.hadFocus = false;
       return;
     }
     const restore = restoreFocus && this.hadFocus && !this.button.disabled;
-    this.open = false;
+    this.opened = false;
     this.hadFocus = false;
     this.element.hidden = true;
     this.button.setAttribute("aria-expanded", "false");
@@ -203,7 +208,7 @@ export class TransferPopover {
       onError: this.options.onError,
     });
     this.element.replaceChildren(this.panel.element);
-    if (this.open) {
+    if (this.opened) {
       this.element.focus();
     }
     this.updateBadge();
@@ -236,6 +241,6 @@ export class TransferPopover {
     const label = parts.length > 0 ? `传输（${parts.join("，")}）` : "传输";
     this.button.title = label;
     this.button.setAttribute("aria-label", label);
-    this.button.setAttribute("aria-expanded", String(this.open));
+    this.button.setAttribute("aria-expanded", String(this.opened));
   }
 }

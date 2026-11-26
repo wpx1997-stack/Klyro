@@ -32,3 +32,4 @@
 @import "./views/sftp.css" layer(views);
 @import "./views/palette.css" layer(views);
 @import "./views/snippets.css" layer(views);
+@import "./views/session-log.css" layer(views);

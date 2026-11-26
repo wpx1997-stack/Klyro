@@ -1,0 +1,192 @@
+/*
+ * Session log dialog.
+ *
+ * Fixed-size modal body with a file list and a monospace preview. Only
+ * semantic theme variables are used here.
+ */
+
+@layer views {
+  .qs-topbar-session-log {
+    position: relative;
+  }
+
+  .qs-session-log {
+    display: flex;
+    flex-direction: column;
+    gap: var(--qs-space-3);
+  }
+
+  .qs-session-log-status {
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-2);
+    min-height: 28px;
+  }
+  .qs-session-log-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--qs-color-text-faint);
+    flex: none;
+  }
+  .qs-session-log-dot.is-recording {
+    background: var(--qs-color-success);
+  }
+  .qs-session-log-dot.is-paused {
+    background: var(--qs-color-warning);
+  }
+  .qs-session-log-dot.is-failed {
+    background: var(--qs-color-danger);
+  }
+  .qs-session-log-state {
+    font-size: var(--qs-fs-base);
+    color: var(--qs-color-text);
+  }
+  .qs-session-log-message {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-md);
+  }
+  .qs-session-log-toggle {
+    margin-left: auto;
+  }
+
+  .qs-session-log-warning {
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-2);
+    padding: var(--qs-space-2) var(--qs-space-3);
+    border: 1px solid var(--qs-color-border);
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text-muted);
+    font-size: var(--qs-fs-md);
+  }
+  .qs-session-log-warning .qs-icon {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: var(--qs-color-text-faint);
+  }
+
+  .qs-session-log-body {
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: var(--qs-space-3);
+    min-height: 340px;
+    max-height: 52vh;
+  }
+
+  .qs-session-log-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px;
+    border: 1px solid var(--qs-color-border);
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-surface-2);
+  }
+  .qs-session-log-file {
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-2);
+    width: 100%;
+    min-height: 30px;
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: var(--qs-radius-xs);
+    background: transparent;
+    color: var(--qs-color-text-muted);
+    font-size: var(--qs-fs-md);
+    text-align: left;
+    cursor: pointer;
+  }
+  .qs-session-log-file:hover {
+    background: var(--qs-color-surface-hover);
+    color: var(--qs-color-text);
+  }
+  .qs-session-log-file.is-active {
+    background: var(--qs-color-accent-soft);
+    border-color: var(--qs-color-accent-border);
+    color: var(--qs-color-text);
+  }
+  .qs-session-log-time {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qs-session-log-size {
+    flex: none;
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .qs-session-log-active,
+  .qs-session-log-truncated {
+    flex: none;
+    padding: 1px 5px;
+    border: 1px solid var(--qs-color-border);
+    border-radius: 999px;
+    font-size: var(--qs-fs-xs);
+  }
+  .qs-session-log-active {
+    color: var(--qs-color-success);
+    border-color: var(--qs-color-success);
+  }
+  .qs-session-log-truncated {
+    color: var(--qs-color-warning);
+    border-color: var(--qs-color-warning);
+  }
+  .qs-session-log-empty {
+    padding: var(--qs-space-6) var(--qs-space-3);
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-md);
+    text-align: center;
+  }
+
+  .qs-session-log-preview-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--qs-color-border);
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-surface);
+  }
+  .qs-session-log-notice {
+    flex: none;
+    padding: 5px var(--qs-space-3);
+    border-bottom: 1px solid var(--qs-color-border);
+    background: var(--qs-color-warning-soft);
+    color: var(--qs-color-text-muted);
+    font-size: var(--qs-fs-md);
+  }
+  .qs-session-log-preview {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: var(--qs-space-3);
+    overflow: auto;
+    color: var(--qs-color-text);
+    font-family: var(--qs-font-mono);
+    font-size: var(--qs-fs-md);
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .qs-session-log-foot {
+    gap: var(--qs-space-2);
+  }
+  .qs-session-log-foot .qs-session-log-close {
+    margin-left: auto;
+  }
+}

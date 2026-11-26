@@ -16,6 +16,9 @@ import type {
   RemoteEntry,
   Session,
   SessionForm,
+  SessionLogContent,
+  SessionLogFile,
+  SessionLogStatus,
   SftpTextFile,
   Snippet,
   SnippetForm,
@@ -112,6 +115,25 @@ export interface AppApi {
   updateSnippet(id: string, form: SnippetForm): Promise<Snippet>;
   deleteSnippet(id: string): Promise<void>;
   markSnippetUsed(id: string): Promise<Snippet>;
+  listSessionLogs(sessionId: string): Promise<SessionLogFile[]>;
+  readSessionLog(
+    sessionId: string,
+    name: string,
+  ): Promise<SessionLogContent>;
+  exportSessionLog(
+    sessionId: string,
+    name: string,
+    target: string,
+  ): Promise<void>;
+  deleteSessionLog(sessionId: string, name: string): Promise<void>;
+  startSessionLog(
+    terminalId: string,
+    sessionId: string,
+  ): Promise<SessionLogStatus>;
+  pauseSessionLog(terminalId: string): Promise<SessionLogStatus>;
+  sessionLogStatus(terminalId: string): Promise<SessionLogStatus>;
+  stopAllSessionLogs(): Promise<void>;
+  openSessionLogsFolder(sessionId: string): Promise<void>;
   /** File/folder paths copied in Explorer; empty for text/image clipboards. */
   readClipboardFiles(): Promise<string[]>;
   testConnection(request: TestConnectionRequest): Promise<TestConnectionResult>;
@@ -149,6 +171,23 @@ export const api: AppApi & SftpApi = {
   updateSnippet: (id, form) => call<Snippet>("update_snippet", { id, form }),
   deleteSnippet: (id) => call<void>("delete_snippet", { id }),
   markSnippetUsed: (id) => call<Snippet>("mark_snippet_used", { id }),
+  listSessionLogs: (sessionId) =>
+    call<SessionLogFile[]>("list_session_logs", { sessionId }),
+  readSessionLog: (sessionId, name) =>
+    call<SessionLogContent>("read_session_log", { sessionId, name }),
+  exportSessionLog: (sessionId, name, target) =>
+    call<void>("export_session_log", { sessionId, name, target }),
+  deleteSessionLog: (sessionId, name) =>
+    call<void>("delete_session_log", { sessionId, name }),
+  startSessionLog: (terminalId, sessionId) =>
+    call<SessionLogStatus>("start_session_log", { terminalId, sessionId }),
+  pauseSessionLog: (terminalId) =>
+    call<SessionLogStatus>("pause_session_log", { terminalId }),
+  sessionLogStatus: (terminalId) =>
+    call<SessionLogStatus>("session_log_status", { terminalId }),
+  stopAllSessionLogs: () => call<void>("stop_all_session_logs"),
+  openSessionLogsFolder: (sessionId) =>
+    call<void>("open_session_logs_folder", { sessionId }),
   readClipboardFiles: () => call<string[]>("read_clipboard_files"),
   testConnection: (request) => call<TestConnectionResult>("test_connection", { request }),
   connectSession: (request, onData, onEvent) => {

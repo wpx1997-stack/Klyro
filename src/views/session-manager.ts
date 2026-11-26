@@ -25,7 +25,6 @@ import { el, icon, showToast } from "../lib/dom";
 import { favoriteSessions, folderCounts, recentSessions, visibleSessions } from "../lib/selectors";
 import { applyAppearance } from "../lib/theme";
 import type { AppState, AppStore, ViewMode } from "../store/app-store";
-import { openQuickConnect } from "./quick-connect";
 import { bindSessionEditorStore, openSessionEditor } from "./session-editor";
 
 const FILTER_ALL = "all";
@@ -365,7 +364,6 @@ function renderContent(
     return [
       createEmptyState({
         onNewSession: (trigger) => openCreate(state, trigger),
-        onQuickConnect: () => openQuickConnect(),
       }),
     ];
   }
@@ -424,7 +422,6 @@ function renderContent(
           title: "这个分组还没有会话",
           desc: "把会话拖到左侧分组，或直接在这里新建一个会话。",
           onNewSession: (trigger) => openCreate(state, trigger),
-          onQuickConnect: () => openQuickConnect(),
         }),
       ];
     }

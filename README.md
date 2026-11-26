@@ -7,7 +7,7 @@
 - M0 已完成（2026-11-23）：Rust/MSVC 工具链、Tauri 2 桌面壳、`quickshell-core`
   （密码/公钥认证、known_hosts、命令执行、SFTP 目录读取）和 `ssh-probe` CLI。
 - M1 已完成（2026-11-24）：SQLite 会话/分组/设置存储、Windows Credential Manager
-  凭据、会话管理首屏与分组树、会话编辑器、快速连接、真实连接测试与主机指纹确认、
+  凭据、会话管理首屏与分组树、会话编辑器、真实连接测试与主机指纹确认、
   转发规则配置保存（实际转发执行在 M5）、主题/密度/强调色设置，以及空状态、错误态和 toast。
 - M2 已完成（2026-11-24）：真实 SSH PTY 终端、xterm.js 6（WebGL / Fit / Search /
   Unicode11）、多标签工作区、状态栏、断线横幅与手动/有限自动重连、未知主机确认与

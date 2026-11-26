@@ -10,12 +10,11 @@ export interface EmptyStateOptions {
   desc?: string;
   showActions?: boolean;
   onNewSession?: (trigger: HTMLElement) => void;
-  onQuickConnect?: () => void;
 }
 
 export function createEmptyState(options: EmptyStateOptions = {}): HTMLElement {
   const title = options.title ?? "还没有会话";
-  const desc = options.desc ?? "创建第一个 SSH 会话，或使用快速连接建立临时连接。";
+  const desc = options.desc ?? "创建第一个 SSH 会话开始连接。";
   const showActions = options.showActions ?? true;
 
   const nodes: Array<Node | string> = [
@@ -35,17 +34,7 @@ export function createEmptyState(options: EmptyStateOptions = {}): HTMLElement {
       }
     });
 
-    const quickButton = el("button", "qs-btn qs-btn-secondary", [icon("i-zap"), "快速连接"]);
-    quickButton.type = "button";
-    quickButton.addEventListener("click", () => {
-      if (options.onQuickConnect) {
-        options.onQuickConnect();
-      } else {
-        showToast("info", "快速连接", "将在下一步接入");
-      }
-    });
-
-    nodes.push(el("div", "qs-empty-actions", [newButton, quickButton]));
+    nodes.push(el("div", "qs-empty-actions", [newButton]));
   }
 
   return el("div", "qs-empty-state", nodes);

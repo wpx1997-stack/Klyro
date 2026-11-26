@@ -36,7 +36,6 @@
 - Tauri commands：分组 / 会话 CRUD 与复制、设置读写、真实连接测试
 - 会话管理首屏：分组树、搜索、收藏 / 最近 / 全部筛选、网格 / 列表、拖拽移动
 - 会话编辑器：基础 / 网络 / 转发 / 终端四个标签，含密码与公钥认证
-- 快速连接：`user@host:port` 解析、真实测试、带入编辑器保存
 - 未知主机指纹确认弹框；信任后写入 known_hosts，主机密钥变更硬失败
 - 设置弹框：深色 / 浅色 / 跟随系统、5 种强调色、两档密度、终端参数、只读快捷键表、关于页
 - 空状态、错误态、toast、表单校验；样式统一走语义 token
@@ -140,7 +139,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 **计划：** `docs/superpowers/plans/2026-11-25-m3-sftp.md`
 
-**验收：** 前端 458 项测试通过（另有 1 项 opt-in 性能基准默认跳过）、`tsc --noEmit`、
+**验收：** 前端 446 项测试通过（另有 1 项 opt-in 性能基准默认跳过）、`tsc --noEmit`、
 样式检查与生产构建通过；`cargo test --workspace` 通过；WSL OpenSSH live 测试
 （core 17 项、Tauri 6 项，需 `QS_TEST_SSH_KEY_PATH`）通过；5000 项目录可在 jsdom
 中完整渲染并过滤，数据见 `docs/PERF_NOTES.md`。桌面原生拖拽/选择器、5000 项实机首屏、

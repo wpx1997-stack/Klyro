@@ -63,7 +63,6 @@ function actions(): AppCommandActions {
     openSession: vi.fn(),
     showHome: vi.fn(),
     createSession: vi.fn(),
-    quickConnect: vi.fn(),
     openSettings: vi.fn(),
     reconnect: vi.fn(),
     closeTab: vi.fn(),
@@ -106,7 +105,6 @@ describe("buildAppCommands", () => {
       "操作",
       "操作",
       "操作",
-      "操作",
       "当前标签页",
       "当前标签页",
       "当前标签页",
@@ -120,12 +118,12 @@ describe("buildAppCommands", () => {
     const titles = commands.map((command) => command.title);
     expect(titles).toContain("返回会话管理");
     expect(titles).toContain("新建会话");
-    expect(titles).toContain("快速连接");
     expect(titles).toContain("打开设置");
     expect(titles).toContain("重新连接");
     expect(titles).toContain("隐藏文件树");
     expect(titles).toContain("文件区移到下方");
     expect(titles).toContain("打开传输面板");
+    expect(titles).not.toContain("快速连接");
   });
 
   it("focuses an already-open session instead of opening a second connection", () => {

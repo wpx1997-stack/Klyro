@@ -13,7 +13,6 @@ export interface AppCommandActions {
   openSession(session: Session): void;
   showHome(): void;
   createSession(): void;
-  quickConnect(): void;
   openSettings(): void;
   reconnect(tabId: string): void;
   closeTab(tabId: string): void;
@@ -59,15 +58,6 @@ export function buildAppCommands(input: AppCommandInput): PaletteCommand[] {
       keywords: "new session 新建 会话 连接",
       iconId: "i-plus",
       run: () => actions.createSession(),
-    },
-    {
-      id: "quick-connect",
-      group: "操作",
-      title: "快速连接",
-      subtitle: "输入 user@host:port 直接连接",
-      keywords: "quick 快速 连接 临时",
-      iconId: "i-plug",
-      run: () => actions.quickConnect(),
     },
     {
       id: "settings",

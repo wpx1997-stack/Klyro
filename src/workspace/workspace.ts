@@ -868,7 +868,7 @@ function createEmptyState(): HTMLElement {
     el("div", "qs-workspace-empty-icon", [icon("i-terminal")]),
     el("div", "qs-workspace-empty-title", [EMPTY_TITLE]),
     el("div", "qs-workspace-empty-desc", [
-      "从会话管理选择一个会话，或使用快速连接建立临时连接。",
+      "从会话管理选择一个会话建立连接。",
     ]),
   ]);
 }

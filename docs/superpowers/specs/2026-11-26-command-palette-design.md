@@ -19,6 +19,7 @@
 非目标（本次不做）：
 
 - 终端搜索（已有 Ctrl+F）、主题切换、分屏、日志、快捷命令。
+- 快速连接：该功能已按要求整体移除，不再提供入口或命令。
 - 模糊拼音搜索、最近使用排序、命令参数输入、多级子命令。
 - 右键菜单/工具栏的全面命令化。
 
@@ -64,7 +65,6 @@
 
 - 返回会话管理 — `workspaceView.showHome()`，图标 `i-layers`。
 - 新建会话 — `openSessionEditor({ mode: "create" })`，图标 `i-plus`。
-- 快速连接 — `openQuickConnect()`，图标 `i-plug`。
 - 打开设置 — `openSettingsDialog(store)`，图标 `i-settings`。
 
 ### 3.2 当前标签页（仅当活动标签页是终端时）

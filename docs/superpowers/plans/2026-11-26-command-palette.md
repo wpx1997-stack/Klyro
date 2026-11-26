@@ -1,5 +1,7 @@
 # 命令面板 Implementation Plan
 
+> **更新（2026-11-26）：** 快速连接功能已按要求整体移除；本计划中涉及“快速连接”的命令、回调与测试不再适用。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用 `Ctrl+K` / 顶部入口打开居中命令面板，搜索会话、标签页和动作，键盘可完整操作。

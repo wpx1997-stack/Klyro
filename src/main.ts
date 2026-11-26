@@ -24,7 +24,6 @@ import { TerminalController } from "./terminal/terminal-session";
 import { createTerminalView } from "./terminal/xterm-view";
 import { WorkspaceStore } from "./workspace/store";
 import { createWorkspaceView } from "./workspace/workspace";
-import { openQuickConnect } from "./views/quick-connect";
 import { openSessionEditor } from "./views/session-editor";
 import { renderSessionManager } from "./views/session-manager";
 import { openSettingsDialog } from "./views/settings-dialog";
@@ -182,7 +181,6 @@ async function boot(): Promise<void> {
             openSession: (session) => void controller?.openSession(session),
             showHome: () => workspaceView.showHome(),
             createSession: () => openSessionEditor({ mode: "create" }),
-            quickConnect: () => openQuickConnect(),
             openSettings: () => openSettingsDialog(store),
             reconnect: (tabId) => void controller?.reconnect(tabId),
             closeTab: (tabId) => void controller?.closeTab(tabId),

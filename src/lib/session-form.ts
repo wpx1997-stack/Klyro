@@ -93,6 +93,7 @@ export type SessionFormField =
   | "keyPath"
   | "proxyHost"
   | "proxyPort"
+  | "proxyUsername"
   | "jumpHost"
   | "jumpSessions"
   | "keepalive"
@@ -291,6 +292,9 @@ export function validateNetwork(state: SessionFormState): FormErrors {
       errors.proxyPort = "请输入代理端口";
     } else if (parsePort(state.proxyPort) === null) {
       errors.proxyPort = PROXY_PORT_ERROR;
+    }
+    if (!state.proxyUsername.trim() && state.proxyPassword !== "") {
+      errors.proxyUsername = "使用代理密码时请填写用户名";
     }
   }
 

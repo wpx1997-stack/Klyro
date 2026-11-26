@@ -83,6 +83,7 @@ const TAB_ERROR_FIELDS: ReadonlyArray<{
     fields: [
       "proxyHost",
       "proxyPort",
+      "proxyUsername",
       "jumpSessions",
       "keepalive",
       "timeout",
@@ -559,6 +560,7 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     state.proxyType = proxyTypeSelect.value as ProxyType;
     fieldErrors.get("proxyHost")?.setError(undefined);
     fieldErrors.get("proxyPort")?.setError(undefined);
+    fieldErrors.get("proxyUsername")?.setError(undefined);
     syncProxyFields();
   });
 
@@ -603,8 +605,10 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     hint: "HTTP 使用 Basic；SOCKS5 使用 RFC 1929。",
     full: true,
   });
+  fieldErrors.set("proxyUsername", proxyUsernameField);
   proxyUsernameInput.addEventListener("input", () => {
     state.proxyUsername = proxyUsernameInput.value;
+    proxyUsernameField.setError(undefined);
     syncProxyPasswordHint();
   });
 
@@ -887,7 +891,8 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     label: "转发规则",
     control: forwardScroll,
     controlId: "s-forwards",
-    hint: "连接成功后自动启动启用项；修改后重新连接或手动启动生效。",
+    hint:
+      "连接成功后自动启动启用项；修改后重新连接或手动启动生效。远程转发的“远端主机/端口”指本机目标。",
   });
   fieldErrors.set("forwards", forwardField);
 

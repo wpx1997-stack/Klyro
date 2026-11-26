@@ -506,6 +506,20 @@ describe("connection test request", () => {
     expect("passphrase" in errors).toBe(false);
   });
 
+  it("requires a proxy username when a proxy password is typed", () => {
+    const form: SessionFormState = {
+      ...validForm(),
+      proxyType: "http",
+      proxyHost: "proxy.local",
+      proxyPort: "3128",
+      proxyUsername: "",
+      proxyPassword: "secret",
+    };
+    expect(validateSessionForm(form, "create").proxyUsername).toBe(
+      "使用代理密码时请填写用户名",
+    );
+  });
+
   it("flags an invalid timeout and proxy fields before testing", () => {
     const form: SessionFormState = {
       ...validForm(),

@@ -249,9 +249,10 @@ impl russh::client::Handler for ClientHandler {
 
 /// Builds a russh client config with the session keepalive interval.
 pub(crate) fn client_config(keepalive: Option<Duration>) -> russh::client::Config {
-    let mut config = russh::client::Config::default();
-    config.keepalive_interval = keepalive;
-    config
+    russh::client::Config {
+        keepalive_interval: keepalive,
+        ..Default::default()
+    }
 }
 
 impl SshClient {

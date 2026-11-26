@@ -42,6 +42,32 @@ function fakeAddon() {
   };
 }
 
+function fakeAddonWithResults() {
+  let listener: ((event: { resultIndex: number; resultCount: number }) => void) | null =
+    null;
+  const dispose = vi.fn();
+  const findNext = vi.fn(() => true);
+  const findPrevious = vi.fn(() => true);
+  const addon: SearchAddonLike = {
+    findNext,
+    findPrevious,
+    clearDecorations: vi.fn(),
+    onDidChangeResults(callback) {
+      listener = callback;
+      return { dispose };
+    },
+  };
+  return {
+    addon,
+    findNext,
+    findPrevious,
+    dispose,
+    emit(event: { resultIndex: number; resultCount: number }) {
+      listener?.(event);
+    },
+  };
+}
+
 afterEach(() => {
   document.body.replaceChildren();
 });
@@ -184,6 +210,60 @@ describe("createTerminalSearch", () => {
     );
     expect(search.element.hidden).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows N/M, no-result, cap and hides the count when empty", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const fake = fakeAddonWithResults();
+    const search = createTerminalSearch({ host, addon: fake.addon });
+    const count = search.element.querySelector<HTMLElement>(
+      ".qs-terminal-search-count",
+    )!;
+
+    search.open();
+    search.input.value = "foo";
+    search.input.dispatchEvent(new Event("input"));
+    expect(fake.findNext).toHaveBeenCalledWith(
+      "foo",
+      expect.objectContaining({ decorations: expect.any(Object) }),
+    );
+    expect(count.hidden).toBe(true);
+
+    fake.emit({ resultIndex: 0, resultCount: 3 });
+    expect(count.hidden).toBe(false);
+    expect(count.textContent).toBe("1/3");
+    fake.emit({ resultIndex: 2, resultCount: 3 });
+    expect(count.textContent).toBe("3/3");
+    fake.emit({ resultIndex: 0, resultCount: 0 });
+    expect(count.textContent).toBe("无结果");
+    fake.emit({ resultIndex: 0, resultCount: 1000 });
+    expect(count.textContent).toBe("1/1000+");
+
+    search.input.value = "";
+    search.input.dispatchEvent(new Event("input"));
+    expect(count.hidden).toBe(true);
+  });
+
+  it("disposes the result subscription and hides the count on close", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const fake = fakeAddonWithResults();
+    const search = createTerminalSearch({ host, addon: fake.addon });
+    const count = search.element.querySelector<HTMLElement>(
+      ".qs-terminal-search-count",
+    )!;
+    search.open();
+    search.input.value = "x";
+    search.input.dispatchEvent(new Event("input"));
+    fake.emit({ resultIndex: 0, resultCount: 1 });
+    expect(count.hidden).toBe(false);
+
+    search.closeButton.click();
+    expect(count.hidden).toBe(true);
+
+    search.dispose();
+    expect(fake.dispose).toHaveBeenCalledTimes(1);
   });
 
   it("clears search decorations and selection when closing", () => {

@@ -12,17 +12,36 @@
 
 import { el, icon } from "../lib/dom";
 
+/** Decoration colors used to highlight search matches (xterm addon options). */
+export interface SearchDecorationOptions {
+  matchBackground?: string;
+  matchBorder?: string;
+  matchOverviewRuler?: string;
+  activeMatchBackground?: string;
+  activeMatchBorder?: string;
+  activeMatchColorOverviewRuler?: string;
+}
+
+export interface SearchOptions {
+  decorations?: SearchDecorationOptions;
+}
+
 /** The subset of xterm's `SearchAddon` the overlay needs. */
 export interface SearchAddonLike {
-  findNext(term: string): boolean;
-  findPrevious(term: string): boolean;
+  findNext(term: string, options?: SearchOptions): boolean;
+  findPrevious(term: string, options?: SearchOptions): boolean;
   clearDecorations?(): void;
+  onDidChangeResults?(
+    listener: (event: { resultIndex: number; resultCount: number }) => void,
+  ): { dispose(): void };
 }
 
 export interface TerminalSearchOptions {
   /** The `.qs-terminal-host`; the overlay is positioned inside it. */
   host: HTMLElement;
   addon: SearchAddonLike;
+  /** Resolves current-theme decoration colors for match highlighting. */
+  decorations?: () => SearchDecorationOptions;
   /** Called after the overlay closes (used to restore xterm focus). */
   onClose?: () => void;
   /** Clears xterm's selection so a later copy cannot copy the last match. */
@@ -81,6 +100,9 @@ export function createTerminalSearch(
   input.setAttribute("aria-label", "搜索终端");
   input.spellcheck = false;
 
+  const count = el("span", "qs-terminal-search-count");
+  count.hidden = true;
+
   const previousButton = searchButton("i-chevron-up", "上一个匹配");
   const nextButton = searchButton("i-chevron-down", "下一个匹配");
   const closeButton = searchButton("i-x", "关闭搜索");
@@ -88,6 +110,7 @@ export function createTerminalSearch(
 
   const element = el("div", "qs-terminal-search", [
     input,
+    count,
     previousButton,
     nextButton,
     closeButton,
@@ -96,16 +119,49 @@ export function createTerminalSearch(
   element.setAttribute("role", "search");
   element.setAttribute("aria-label", "终端搜索");
 
+  let lastResult = { resultIndex: -1, resultCount: 0 };
+
+  const resultSubscription = options.addon.onDidChangeResults?.((event) => {
+    lastResult = event;
+    renderCount();
+  });
+
+  function renderCount(): void {
+    if (input.value === "") {
+      count.hidden = true;
+      return;
+    }
+    if (lastResult.resultCount === 0) {
+      count.textContent = "无结果";
+      count.hidden = false;
+      return;
+    }
+    const capped = lastResult.resultCount >= 1000;
+    const total = capped ? "1000+" : String(lastResult.resultCount);
+    count.textContent =
+      lastResult.resultIndex >= 0
+        ? `${lastResult.resultIndex + 1}/${total}`
+        : capped
+          ? total
+          : `共 ${lastResult.resultCount} 个`;
+    count.hidden = false;
+  }
+
   function run(direction: "next" | "previous"): void {
     const term = input.value;
     if (term === "") {
+      count.hidden = true;
       options.addon.clearDecorations?.();
       return;
     }
+    count.hidden = true;
+    const searchOptions: SearchOptions = {
+      decorations: options.decorations?.() ?? {},
+    };
     if (direction === "previous") {
-      options.addon.findPrevious(term);
+      options.addon.findPrevious(term, searchOptions);
     } else {
-      options.addon.findNext(term);
+      options.addon.findNext(term, searchOptions);
     }
   }
 
@@ -118,6 +174,8 @@ export function createTerminalSearch(
   function close(): void {
     const wasOpen = !element.hidden;
     element.hidden = true;
+    count.hidden = true;
+    lastResult = { resultIndex: -1, resultCount: 0 };
     options.addon.clearDecorations?.();
     options.clearSelection?.();
     if (wasOpen) {
@@ -158,6 +216,7 @@ export function createTerminalSearch(
       return target instanceof Node && element.contains(target);
     },
     dispose(): void {
+      resultSubscription?.dispose();
       element.remove();
     },
   };

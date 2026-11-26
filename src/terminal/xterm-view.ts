@@ -15,10 +15,28 @@ import {
   isCopyShortcut,
   isPasteShortcut,
   isSearchShortcut,
+  type SearchDecorationOptions,
 } from "./search";
 import { buildTerminalTheme } from "./terminal-theme";
 import { terminalOptions } from "./xterm-options";
 import { preserveClearScreen } from "./scrollback-clear";
+
+function searchDecorationOptions(): SearchDecorationOptions {
+  const style = getComputedStyle(document.documentElement);
+  const token = (name: string): string | undefined =>
+    style.getPropertyValue(name).trim() || undefined;
+  const accent = token("--qs-color-accent");
+  const soft = token("--qs-color-accent-soft");
+  const border = token("--qs-color-accent-border");
+  return {
+    matchBackground: soft,
+    matchBorder: border,
+    matchOverviewRuler: accent,
+    activeMatchBackground: soft,
+    activeMatchBorder: accent,
+    activeMatchColorOverviewRuler: accent,
+  };
+}
 
 export interface TerminalView {
   readonly terminal: Terminal;
@@ -86,6 +104,7 @@ export function createTerminalView(
   const search = createTerminalSearch({
     host: container,
     addon: searchAddon,
+    decorations: searchDecorationOptions,
     onClose: () => terminal.focus(),
     clearSelection: () => terminal.clearSelection(),
   });

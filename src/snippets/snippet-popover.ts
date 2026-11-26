@@ -12,11 +12,12 @@ import { createField } from "../components/field";
 import { toIpcError } from "../ipc/errors";
 import type { Snippet, SnippetForm } from "../ipc/types";
 import { el, icon } from "../lib/dom";
+import { fromUserSnippet, type QuickCommand } from "./quick-command";
 import type { SnippetStore } from "./snippet-store";
 
 export interface SnippetActions {
-  insert(snippet: Snippet): void;
-  run(snippet: Snippet): void;
+  insert(command: QuickCommand): void;
+  run(command: QuickCommand): void;
 }
 
 export interface SnippetPopoverOptions {
@@ -333,7 +334,7 @@ export class SnippetPopover {
 
   private activate(kind: "insert" | "run", snippet: Snippet): void {
     this.close();
-    this.options.actions[kind](snippet);
+    this.options.actions[kind](fromUserSnippet(snippet));
   }
 
   private openForm(existing: Snippet | null): void {

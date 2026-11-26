@@ -3,10 +3,10 @@
  *
  * Kept separate from `main.ts` so the acceptance-critical behavior is unit
  * tested: only connected tabs receive bytes, insert never sends Enter while
- * run appends `\r`, and a used snippet is recorded after a successful write.
+ * run appends `\r`, and only user snippets record usage.
  */
 
-import type { Snippet } from "../ipc/types";
+import type { QuickCommand } from "./quick-command";
 
 export interface SnippetSendTab {
   status: string;
@@ -23,7 +23,7 @@ export interface SnippetSendController {
 }
 
 export interface SnippetSendOptions {
-  snippet: Snippet;
+  command: QuickCommand;
   /** `true` appends Enter and runs the command; `false` only fills the line. */
   execute: boolean;
   workspace: SnippetSendWorkspace;
@@ -44,9 +44,11 @@ export function sendSnippet(options: SnippetSendOptions): boolean {
   }
   controller.write(
     tabId,
-    options.execute ? `${options.snippet.command}\r` : options.snippet.command,
+    options.execute ? `${options.command.command}\r` : options.command.command,
   );
   controller.focus(tabId);
-  options.onUsed(options.snippet.id);
+  if (options.command.source === "user") {
+    options.onUsed(options.command.id);
+  }
   return true;
 }

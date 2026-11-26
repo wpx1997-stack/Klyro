@@ -5,7 +5,6 @@ import { buildAppCommands } from "./commands/app-commands";
 import { CommandPalette } from "./commands/command-palette";
 import { api } from "./ipc/commands";
 import { toIpcError } from "./ipc/errors";
-import type { Snippet } from "./ipc/types";
 import { showToast } from "./lib/dom";
 import {
   applyAppearance,
@@ -20,6 +19,7 @@ import { SftpPanel } from "./sftp/panel";
 import { TransferPopover } from "./sftp/transfer-popover";
 import { TransferStore } from "./sftp/transfer-store";
 import { openTransfersPanel } from "./snippets/popover-switch";
+import type { QuickCommand } from "./snippets/quick-command";
 import { sendSnippet } from "./snippets/send-snippet";
 import { SnippetPopover } from "./snippets/snippet-popover";
 import { SnippetStore } from "./snippets/snippet-store";
@@ -175,9 +175,9 @@ async function boot(): Promise<void> {
       .catch((error) =>
         showToast("warning", "快捷命令加载失败", toIpcError(error).message),
       );
-    const send = (snippet: Snippet, execute: boolean): void => {
+    const send = (command: QuickCommand, execute: boolean): void => {
       sendSnippet({
-        snippet,
+        command,
         execute,
         workspace: {
           activeTabId: () => workspaceStore.snapshot().activeTabId,

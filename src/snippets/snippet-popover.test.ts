@@ -216,7 +216,7 @@ describe("SnippetPopover", () => {
     cardByText(popover, "查看磁盘").click();
 
     expect(actions.insert).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "a", command: "df -h" }),
+      expect.objectContaining({ id: "a", command: "df -h", source: "user" }),
     );
     expect(actions.run).not.toHaveBeenCalled();
     expect(popover.element.hidden).toBe(true);
@@ -231,7 +231,7 @@ describe("SnippetPopover", () => {
       .click();
 
     expect(actions.run).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "a", command: "df -h" }),
+      expect.objectContaining({ id: "a", command: "df -h", source: "user" }),
     );
     expect(actions.insert).not.toHaveBeenCalled();
     expect(popover.element.hidden).toBe(true);
@@ -347,7 +347,7 @@ describe("SnippetPopover", () => {
       );
 
     expect(actions.insert).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "a", command: "df -h" }),
+      expect.objectContaining({ id: "a", command: "df -h", source: "user" }),
     );
     expect(actions.run).not.toHaveBeenCalled();
     expect(popover.element.hidden).toBe(true);

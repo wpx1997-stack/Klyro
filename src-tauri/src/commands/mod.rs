@@ -8,6 +8,7 @@ pub mod settings;
 pub mod sftp;
 pub mod snippets;
 pub mod terminal;
+pub mod window;
 
 use std::sync::Arc;
 

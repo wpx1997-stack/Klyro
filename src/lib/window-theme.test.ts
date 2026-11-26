@@ -3,6 +3,7 @@ import { nativeThemeFor, syncWindowTheme, type WindowThemeTarget } from "./windo
 
 afterEach(() => {
   delete document.documentElement.dataset.theme;
+  document.documentElement.style.removeProperty("--qs-color-bg-elevated");
 });
 
 describe("native window theme", () => {
@@ -37,5 +38,36 @@ describe("native window theme", () => {
     };
 
     await expect(syncWindowTheme(target, document.documentElement)).resolves.toBeUndefined();
+  });
+
+  it("sends the resolved header color to the native chrome", async () => {
+    document.documentElement.dataset.theme = "light";
+    document.documentElement.style.setProperty(
+      "--qs-color-bg-elevated",
+      "#eef1f6",
+    );
+    const target: WindowThemeTarget = { setTheme: vi.fn(async () => {}) };
+    const chrome = { setChromeColor: vi.fn(async () => {}) };
+
+    await syncWindowTheme(target, document.documentElement, chrome);
+
+    expect(chrome.setChromeColor).toHaveBeenCalledWith("#eef1f6");
+  });
+
+  it("keeps the app usable when the chrome color call fails", async () => {
+    document.documentElement.style.setProperty(
+      "--qs-color-bg-elevated",
+      "#eef1f6",
+    );
+    const target: WindowThemeTarget = { setTheme: vi.fn(async () => {}) };
+    const chrome = {
+      setChromeColor: vi.fn(async () => {
+        throw new Error("not supported");
+      }),
+    };
+
+    await expect(
+      syncWindowTheme(target, document.documentElement, chrome),
+    ).resolves.toBeUndefined();
   });
 });

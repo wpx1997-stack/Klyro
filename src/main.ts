@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { renderBootError, renderShell } from "./app";
@@ -53,10 +54,16 @@ async function boot(): Promise<void> {
     // Apply the persisted appearance before rendering so the shell never
     // flashes with the wrong theme; fall back to dark defaults on first run.
     const appWindow = getCurrentWindow();
+    const syncWindowChrome = (): void => {
+      void syncWindowTheme(appWindow, document.documentElement, {
+        setChromeColor: (color) =>
+          invoke<void>("set_window_chrome_color", { color }),
+      });
+    };
     applyAppearance(snapshot.settings ?? DEFAULT_APPEARANCE);
-    // The native title bar/border follows the OS by default; align it with the
-    // resolved app theme so a light frame never surrounds a dark workspace.
-    void syncWindowTheme(appWindow);
+    // The native title bar/border follows the OS by default; align both its
+    // theme and its background with the resolved app header.
+    syncWindowChrome();
 
     // Follow OS color-scheme changes while the persisted setting is `system`.
     // The settings dialog installs its own draft watcher during preview.
@@ -288,7 +295,7 @@ async function boot(): Promise<void> {
     // appearance application (including previews and system-theme changes).
     // The native window chrome must follow the same resolved theme.
     onAppearanceChanged(() => {
-      void syncWindowTheme(appWindow);
+      syncWindowChrome();
       controller?.applyTheme();
     });
 

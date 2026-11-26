@@ -63,6 +63,7 @@ pub fn run() {
             commands::snippets::update_snippet,
             commands::snippets::delete_snippet,
             commands::snippets::mark_snippet_used,
+            commands::window::set_window_chrome_color,
             commands::connection::test_connection,
             commands::terminal::connect_session,
             commands::terminal::terminal_write,

@@ -15,6 +15,24 @@ export interface WindowThemeTarget {
   setTheme(theme?: Theme | null): Promise<void>;
 }
 
+/** Native chrome color sink; injectable for tests. */
+export interface WindowChromeColorTarget {
+  setChromeColor(color: string): Promise<void>;
+}
+
+/**
+ * Reads the header surface color from the resolved theme. The native Windows
+ * title bar is painted outside the webview, so it cannot inherit CSS directly.
+ */
+export function resolvedChromeColor(
+  root: HTMLElement = document.documentElement,
+): string {
+  const computed = getComputedStyle(root)
+    .getPropertyValue("--qs-color-bg-elevated")
+    .trim();
+  return computed || root.style.getPropertyValue("--qs-color-bg-elevated").trim();
+}
+
 /** Resolves the already-resolved `data-theme` to a native window theme. */
 export function nativeThemeFor(root: HTMLElement = document.documentElement): Theme {
   return root.dataset.theme === "light" ? "light" : "dark";
@@ -29,10 +47,22 @@ export function nativeThemeFor(root: HTMLElement = document.documentElement): Th
 export async function syncWindowTheme(
   target: WindowThemeTarget,
   root: HTMLElement = document.documentElement,
+  chrome?: WindowChromeColorTarget,
 ): Promise<void> {
   try {
     await target.setTheme(nativeThemeFor(root));
   } catch {
     // Non-fatal: the web content theme is still correct.
+  }
+  if (!chrome) {
+    return;
+  }
+  try {
+    const color = resolvedChromeColor(root);
+    if (color) {
+      await chrome.setChromeColor(color);
+    }
+  } catch {
+    // Non-fatal: unsupported Windows builds keep the OS title-bar color.
   }
 }

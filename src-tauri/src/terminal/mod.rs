@@ -4,6 +4,7 @@
 pub mod batch;
 pub mod log_sanitize;
 pub mod log_writer;
+pub mod logs;
 pub mod manager;
 
 use serde::Serialize;

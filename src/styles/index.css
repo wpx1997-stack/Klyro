@@ -33,3 +33,4 @@
 @import "./views/palette.css" layer(views);
 @import "./views/snippets.css" layer(views);
 @import "./views/session-log.css" layer(views);
+@import "./views/split-log.css" layer(views);

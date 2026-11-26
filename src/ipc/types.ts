@@ -187,6 +187,15 @@ export type TerminalEvent =
   | { type: "error"; payload: { message: string } }
   | { type: "sessionLogWarning"; payload: { message: string } };
 
+/**
+ * Events streamed by `start_log_tail` through a Channel. The backend sends
+ * batched lines while the remote `tail` runs, then exactly one `closed`.
+ */
+export type TailEvent =
+  | { type: "lines"; payload: { lines: string[] } }
+  | { type: "error"; payload: { message: string } }
+  | { type: "closed"; payload: { reason?: string | null } };
+
 /** Request passed to `connect_session`; never carries secrets. */
 export interface ConnectSessionRequest {
   sessionId: string;

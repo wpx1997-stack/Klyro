@@ -23,6 +23,7 @@ import type {
   Snippet,
   SnippetForm,
   SftpWriteTextRequest,
+  TailEvent,
   TerminalEvent,
   TestConnectionRequest,
   TestConnectionResult,
@@ -134,6 +135,19 @@ export interface AppApi {
   sessionLogStatus(terminalId: string): Promise<SessionLogStatus>;
   stopAllSessionLogs(): Promise<void>;
   openSessionLogsFolder(sessionId: string): Promise<void>;
+  /**
+   * Starts a remote `tail -F` on the terminal's existing SSH connection.
+   * Lines are batched; `closed` arrives once when the stream ends.
+   */
+  startLogTail(
+    terminalId: string,
+    path: string,
+    onEvent: (event: TailEvent) => void,
+  ): Promise<string>;
+  /** Stops one tail; unknown ids are ignored by the backend. */
+  stopLogTail(tailId: string): Promise<void>;
+  /** Stops every tail, used when the window closes. */
+  stopAllLogTails(): Promise<void>;
   /** File/folder paths copied in Explorer; empty for text/image clipboards. */
   readClipboardFiles(): Promise<string[]>;
   testConnection(request: TestConnectionRequest): Promise<TestConnectionResult>;
@@ -188,6 +202,17 @@ export const api: AppApi & SftpApi = {
   stopAllSessionLogs: () => call<void>("stop_all_session_logs"),
   openSessionLogsFolder: (sessionId) =>
     call<void>("open_session_logs_folder", { sessionId }),
+  startLogTail: (terminalId, path, onEvent) => {
+    const eventChannel = new Channel<TailEvent>();
+    eventChannel.onmessage = onEvent;
+    return call<string>("start_log_tail", {
+      terminalId,
+      path,
+      onEvent: eventChannel,
+    });
+  },
+  stopLogTail: (tailId) => call<void>("stop_log_tail", { tailId }),
+  stopAllLogTails: () => call<void>("stop_all_log_tails"),
   readClipboardFiles: () => call<string[]>("read_clipboard_files"),
   testConnection: (request) => call<TestConnectionResult>("test_connection", { request }),
   connectSession: (request, onData, onEvent) => {

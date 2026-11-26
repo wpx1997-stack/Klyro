@@ -1,0 +1,149 @@
+/*
+ * QuickShell — split log view.
+ *
+ * A read-only remote log tail shown next to the terminal. The workspace owns
+ * the split grid; this stylesheet covers the panel itself (header, log body,
+ * footer). Only semantic tokens are used.
+ */
+
+@layer views {
+  .qs-split-log {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--qs-color-bg);
+    color: var(--qs-color-text-muted);
+  }
+
+  .qs-split-log-header {
+    flex: none;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-2);
+    padding: 0 var(--qs-space-2);
+    background: var(--qs-color-bg-elevated);
+    border-bottom: 1px solid var(--qs-color-border);
+  }
+
+  .qs-split-log-status {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--qs-fs-xs);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--qs-color-text-faint);
+    white-space: nowrap;
+  }
+  .qs-split-log-status::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .qs-split-log-status.is-live {
+    color: var(--qs-color-success);
+  }
+  .qs-split-log-status.is-paused {
+    color: var(--qs-color-warning);
+  }
+  .qs-split-log-status.is-error {
+    color: var(--qs-color-danger);
+  }
+  .qs-split-log-status.is-closed,
+  .qs-split-log-status.is-disconnected {
+    color: var(--qs-color-text-faint);
+  }
+
+  .qs-split-log-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--qs-font-mono);
+    font-size: var(--qs-fs-md);
+    color: var(--qs-color-text);
+  }
+  .qs-split-log-spacer {
+    flex: 1;
+  }
+
+  .qs-split-log-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--qs-space-1) var(--qs-space-2);
+    font-family: var(--qs-font-mono);
+    font-size: var(--qs-fs-md);
+    line-height: 1.55;
+    color: var(--qs-color-text-muted);
+    outline: none;
+    overscroll-behavior: contain;
+  }
+  .qs-split-log-body:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--qs-color-accent);
+  }
+  .qs-split-log-line {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    min-height: 1.55em;
+  }
+  .qs-split-log-empty {
+    padding: var(--qs-space-3);
+    text-align: center;
+    color: var(--qs-color-text-faint);
+    font-family: var(--qs-font-ui);
+  }
+  .qs-split-log-empty[hidden] {
+    display: none;
+  }
+
+  .qs-split-log-footer {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-1);
+    padding: var(--qs-space-1) var(--qs-space-2);
+    border-top: 1px solid var(--qs-color-border);
+    background: var(--qs-color-bg-elevated);
+    font-size: var(--qs-fs-sm);
+    color: var(--qs-color-text-faint);
+  }
+  .qs-split-log-footer[hidden] {
+    display: none;
+  }
+  .qs-split-log-footer .qs-split-log-footer-icon {
+    width: 12px;
+    height: 12px;
+    flex: none;
+  }
+  .qs-split-log-footer .qs-split-log-footer-icon.is-hidden {
+    display: none;
+  }
+  .qs-split-log.is-error .qs-split-log-footer .qs-split-log-footer-icon {
+    color: var(--qs-color-danger);
+  }
+  .qs-split-log-message {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .qs-split-log-retry {
+    flex: none;
+    height: 22px;
+    padding: 0 var(--qs-space-2);
+    font-size: var(--qs-fs-sm);
+  }
+  .qs-split-log-retry .qs-icon {
+    width: 11px;
+    height: 11px;
+  }
+  .qs-split-log-retry[hidden] {
+    display: none;
+  }
+}

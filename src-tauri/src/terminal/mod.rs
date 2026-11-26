@@ -2,6 +2,7 @@
 //! batching, and close classification.
 
 pub mod batch;
+pub mod log_sanitize;
 pub mod manager;
 
 use serde::Serialize;

@@ -109,6 +109,15 @@ pub async fn resolve_test_plan(
     request: TestConnectionRequest,
     known_hosts: KnownHosts,
 ) -> Result<ConnectionPlan, CommandError> {
+    if request.jump_sessions.len() > 10 {
+        return Err(CommandError::new("invalid_input", "跳板机最多 10 跳"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for jump_id in &request.jump_sessions {
+        if !seen.insert(jump_id) {
+            return Err(CommandError::new("invalid_input", "跳板机不能重复"));
+        }
+    }
     tokio::task::spawn_blocking(move || {
         let jumps = {
             let store = store
@@ -728,6 +737,45 @@ mod tests {
                 .expose_secret(),
             "typed-proxy"
         );
+    }
+
+    #[tokio::test]
+    async fn test_plan_rejects_too_many_or_duplicate_jumps() {
+        let mut store = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+        for index in 0..11 {
+            let id = format!("j-{index}");
+            store
+                .create_session(&id, &saved_input("jump.invalid", vec![]))
+                .unwrap();
+            vault
+                .set(
+                    &password_account(&id),
+                    &SecretString::from("password".to_owned()),
+                )
+                .unwrap();
+        }
+        let store = Arc::new(Mutex::new(store));
+        let vault: Arc<dyn CredentialStore> = Arc::new(vault);
+
+        let mut request = sample_request();
+        request.jump_sessions = vec!["j-1".into(), "j-1".into()];
+        let error = super::resolve_test_plan(
+            Arc::clone(&store),
+            Arc::clone(&vault),
+            request,
+            known_hosts(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, "invalid_input");
+
+        let mut request = sample_request();
+        request.jump_sessions = (0..11).map(|index| format!("j-{index}")).collect();
+        let error = super::resolve_test_plan(store, vault, request, known_hosts())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "invalid_input");
     }
 
     #[tokio::test]

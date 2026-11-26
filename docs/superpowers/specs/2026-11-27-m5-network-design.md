@@ -222,6 +222,8 @@ CoreError::Proxy(String)
 
 `CommandError::from_core` 递归解包 `Jump`，保留 `unknown_host_key` / `host_key_mismatch` 的结构化 details；代理错误映射为 `proxy` 代码。
 
+连接测试必须测试编辑器当前表单里的网络配置，而不是已保存配置：请求携带代理主机/端口/用户名、可选的新代理密码、跳板会话 id 列表和目标认证信息；代理密码留空时回退到该会话已保存的代理密码。跳板会话本身仍从数据库读取，未保存的跳板会话不能用于测试。
+
 ### 8.3 代理握手
 
 HTTP CONNECT：
@@ -260,7 +262,7 @@ pub struct TrustedHostKey {
 
 `ConnectSessionRequest` / `TestConnectionRequest` 用 `trustedHosts: TrustedHostKey[]` 取代 `trustNewHost`。前端：
 
-- 每次遇到 `unknown_host_key` 就弹一次确认，把该条加入累积列表后重试；最多 10 次。
+- 每次遇到 `unknown_host_key` 就弹一次确认，把该条加入累积列表后重试；最多 `MAX_JUMPS + 1`（11）次，覆盖 10 跳加目标。
 - 关闭确认或超过次数则抛出原错误。
 - `host_key_mismatch` 永不进入确认流程。
 
@@ -274,8 +276,10 @@ pub struct TrustedHostKey {
   - 连接成功后自动启动所有 `enabled` 规则；失败则把规则状态置为 `error`，终端本身不受影响。
 - 终端 reader 结束（用户关闭、远端退出、网络断开）时 `release(terminalId)`：
   - 移除终端；集合为空时停止所有规则、取消远端监听、关闭转发 SSH 连接并删除会话条目。
-- 自动重连：旧终端 release、新终端 acquire；状态先清理再恢复。
+- 自动重连：旧终端 release、新终端 acquire；状态先清理再恢复。用户关闭终端时，`disconnect_terminal` 先释放转发租约再排队关闭 PTY；网络断开时 reader 先移除终端并释放租约，再发送 `closed` 事件，保证前端重连时不会与旧租约重叠。
 - 多标签：第二个标签只增加引用，不重复启动规则；关闭非最后一个标签不停止转发。
+- 会话配置变更：若主机、认证秘密、代理、跳板链、keepalive 或转发规则发生变化，命令层调用 `ForwardManager::reset(sessionId)`：停止并清理所有运行规则、关闭旧转发主机，但保留活动终端租约；规则显示为已停止，下一次手动启动或重新连接使用新配置。仅改名称/备注/颜色等不影响转发。
+- 转发主机失联后，网络弹层的“启动”按钮会用新的连接计划重建转发主机并启动该规则；用户不必关闭终端。
 
 ### 9.2 管理器状态
 

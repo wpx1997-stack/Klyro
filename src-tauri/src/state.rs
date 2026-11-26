@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use quickshell_store::Store;
 
 use crate::sftp::SftpManager;
+use crate::terminal::SessionLogManager;
 use crate::terminal::TerminalManager;
 use crate::vault::CredentialStore;
 
@@ -14,6 +15,7 @@ pub struct AppPaths {
     pub db: PathBuf,
     pub known_hosts: PathBuf,
     pub app_data: PathBuf,
+    pub logs: PathBuf,
 }
 
 /// State shared by every command.
@@ -25,6 +27,8 @@ pub struct AppState {
     /// connects.
     pub known_hosts_lock: tokio::sync::Mutex<()>,
     pub terminals: TerminalManager,
+    /// Per-terminal session log recording state.
+    pub session_logs: SessionLogManager,
     /// Reusable SFTP browsing session per live terminal.
     pub sftp: SftpManager,
 }
@@ -39,6 +43,7 @@ impl AppState {
             paths,
             known_hosts_lock: tokio::sync::Mutex::new(()),
             terminals,
+            session_logs: SessionLogManager::default(),
             sftp,
         }
     }

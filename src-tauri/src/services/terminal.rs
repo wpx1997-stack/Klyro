@@ -21,8 +21,9 @@ use crate::error::CommandError;
 use crate::services::connection::resolve_session_auth_off_thread;
 use crate::state::AppPaths;
 use crate::terminal::{
-    BatchBuffer, FLUSH_INTERVAL_MS, ManagedTerminal, TerminalCloseCause, TerminalCommand,
-    TerminalControl, TerminalEvent, TerminalManager, classify_close,
+    BatchBuffer, FLUSH_INTERVAL_MS, ManagedTerminal, SessionLogContext, SessionLogManager,
+    TerminalCloseCause, TerminalCommand, TerminalControl, TerminalEvent, TerminalManager,
+    classify_close,
 };
 use crate::vault::CredentialStore;
 
@@ -34,6 +35,10 @@ pub fn clamp_size(cols: u32, rows: u32) -> (u32, u32) {
 /// Rejects session configurations M2 cannot open a terminal for.
 ///
 /// Runs before any secret is read or the network is touched.
+fn should_record(log_override: Option<bool>, session_log_enabled: bool) -> bool {
+    log_override.unwrap_or(session_log_enabled)
+}
+
 fn ensure_supported(session: &Session) -> Result<(), CommandError> {
     if session.proxy_type != ProxyType::None {
         return Err(CommandError::new("unsupported", "打开终端暂不支持代理"));
@@ -64,11 +69,13 @@ pub async fn connect(
     paths: AppPaths,
     known_hosts_lock: &tokio::sync::Mutex<()>,
     terminals: TerminalManager,
+    session_logs: SessionLogManager,
     request: ConnectSessionRequest,
     on_data: Channel<InvokeResponseBody>,
     on_event: Channel<TerminalEvent>,
 ) -> Result<ConnectSessionResult, CommandError> {
     let (cols, rows) = clamp_size(request.cols, request.rows);
+    let logs_root = paths.logs.clone();
     let session = load_session(Arc::clone(&store), request.session_id.clone()).await?;
     ensure_supported(&session)?;
 
@@ -114,12 +121,20 @@ pub async fn connect(
         )
         .await?;
 
+    if should_record(request.log_override, session.log_enabled) {
+        let context = SessionLogContext::from_session(&session);
+        if let Err(message) = session_logs.start(&terminal_id, &context, &logs_root).await {
+            let _ = on_event.send(TerminalEvent::SessionLogWarning { message });
+        }
+    }
+
     let (reader, writer) = terminal.split();
     tokio::spawn(run_reader(
         reader,
         on_data,
         on_event.clone(),
         terminals.clone(),
+        session_logs,
         terminal_id.clone(),
         Arc::clone(&user_closed),
     ));
@@ -176,6 +191,7 @@ async fn run_reader(
     on_data: Channel<InvokeResponseBody>,
     on_event: Channel<TerminalEvent>,
     terminals: TerminalManager,
+    session_logs: SessionLogManager,
     terminal_id: String,
     user_closed: Arc<AtomicBool>,
 ) {
@@ -189,6 +205,7 @@ async fn run_reader(
         tokio::select! {
             output = reader.next_output() => match output {
                 Ok(Some(TerminalOutput::Data(bytes))) => {
+                    session_logs.write(&terminal_id, &bytes);
                     if let Some(flushed) = batch.push(&bytes)
                         && !send_raw(&on_data, flushed)
                     {
@@ -221,6 +238,10 @@ async fn run_reader(
     if data_channel_alive && batch.should_flush() {
         let _ = send_raw(&on_data, batch.take());
     }
+
+    // Finalize the log before announcing the close so the file is immediately
+    // readable/exportable from the dialog.
+    session_logs.finish(&terminal_id).await;
 
     let cause = classify_close(user_closed.load(Ordering::SeqCst), exit_status);
     let reason = match cause {
@@ -276,7 +297,7 @@ mod tests {
     use secrecy::SecretString;
     use tauri::ipc::{Channel, InvokeResponseBody};
 
-    use super::{clamp_size, connect, ensure_supported};
+    use super::{clamp_size, connect, ensure_supported, should_record};
     use crate::dto::ConnectSessionRequest;
     use crate::error::CommandError;
     use crate::state::AppPaths;
@@ -320,6 +341,14 @@ mod tests {
         assert_eq!(clamp_size(120, 40), (120, 40));
         assert_eq!(clamp_size(999, 999), (500, 500));
         assert_eq!(clamp_size(1, 501), (2, 500));
+    }
+
+    #[test]
+    fn log_override_wins_over_session_default() {
+        assert!(should_record(None, true));
+        assert!(!should_record(None, false));
+        assert!(should_record(Some(true), false));
+        assert!(!should_record(Some(false), true));
     }
 
     #[test]
@@ -421,6 +450,7 @@ mod tests {
             db: dir.path().join("quickshell.db"),
             known_hosts: dir.path().join("known_hosts"),
             app_data: dir.path().to_path_buf(),
+            logs: dir.path().join("logs"),
         };
 
         let data = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -450,11 +480,13 @@ mod tests {
             paths,
             &tokio::sync::Mutex::new(()),
             terminals.clone(),
+            crate::terminal::SessionLogManager::default(),
             ConnectSessionRequest {
                 session_id: session.id.clone(),
                 cols: 0,
                 rows: 999,
                 trust_new_host: true,
+                log_override: None,
             },
             on_data,
             on_event,

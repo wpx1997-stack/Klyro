@@ -101,10 +101,9 @@ impl SessionLogWriter {
             }
 
             let dropped = dropped_task.load(Ordering::Relaxed);
-            if !truncated && dropped > 0 {
-                if file.write_all(DROPPED_MARKER.as_bytes()).await.is_err() {
-                    failed = true;
-                }
+            if !truncated && dropped > 0 && file.write_all(DROPPED_MARKER.as_bytes()).await.is_err()
+            {
+                failed = true;
             }
             if file.flush().await.is_err() {
                 failed = true;
@@ -192,7 +191,7 @@ mod tests {
             .await
             .unwrap();
 
-        writer.write(&vec![b'x'; 64]);
+        writer.write(&[b'x'; 64]);
         let result = writer.finish().await;
 
         assert!(result.truncated);

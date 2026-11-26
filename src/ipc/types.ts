@@ -184,7 +184,8 @@ export type TerminalEvent =
         reason?: string | null;
       };
     }
-  | { type: "error"; payload: { message: string } };
+  | { type: "error"; payload: { message: string } }
+  | { type: "sessionLogWarning"; payload: { message: string } };
 
 /** Request passed to `connect_session`; never carries secrets. */
 export interface ConnectSessionRequest {
@@ -192,6 +193,29 @@ export interface ConnectSessionRequest {
   cols: number;
   rows: number;
   trustNewHost: boolean;
+  /** Manual logging intent for this tab; omitted uses the session setting. */
+  logOverride?: boolean;
+}
+
+export type SessionLogState = "idle" | "recording" | "paused" | "failed";
+
+export interface SessionLogFile {
+  name: string;
+  size: number;
+  modifiedAt: string;
+  active: boolean;
+  truncated: boolean;
+}
+
+export interface SessionLogStatus {
+  state: SessionLogState;
+  fileName: string | null;
+  message: string | null;
+}
+
+export interface SessionLogContent {
+  content: string;
+  truncated: boolean;
 }
 
 /** Result of a successful `connect_session` (camelCase serde output). */

@@ -345,6 +345,9 @@ pub struct ConnectSessionRequest {
     pub cols: u32,
     pub rows: u32,
     pub trust_new_host: bool,
+    /// Manual logging intent for this tab; `None` uses the session setting.
+    #[serde(default)]
+    pub log_override: Option<bool>,
 }
 
 /// A live terminal returned to the frontend after the PTY is open.
@@ -511,13 +514,20 @@ mod tests {
 
     #[test]
     fn connect_session_dtos_use_camel_case_fields() {
-        let request: ConnectSessionRequest =
-            serde_json::from_str(r#"{"sessionId":"s-1","cols":120,"rows":40,"trustNewHost":true}"#)
-                .unwrap();
+        let request: ConnectSessionRequest = serde_json::from_str(
+            r#"{"sessionId":"s-1","cols":120,"rows":40,"trustNewHost":true,"logOverride":true}"#,
+        )
+        .unwrap();
         assert_eq!(request.session_id, "s-1");
         assert_eq!(request.cols, 120);
         assert_eq!(request.rows, 40);
         assert!(request.trust_new_host);
+        assert_eq!(request.log_override, Some(true));
+
+        let request: ConnectSessionRequest =
+            serde_json::from_str(r#"{"sessionId":"s-1","cols":120,"rows":40,"trustNewHost":true}"#)
+                .unwrap();
+        assert_eq!(request.log_override, None);
 
         let result = ConnectSessionResult {
             terminal_id: "t-1".into(),

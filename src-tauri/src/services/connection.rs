@@ -277,6 +277,7 @@ mod tests {
             db: dir.path().join("quickshell.db"),
             known_hosts: dir.path().join("known_hosts"),
             app_data: dir.path().to_path_buf(),
+            logs: dir.path().join("logs"),
         }
     }
 

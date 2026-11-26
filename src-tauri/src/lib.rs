@@ -63,6 +63,15 @@ pub fn run() {
             commands::snippets::update_snippet,
             commands::snippets::delete_snippet,
             commands::snippets::mark_snippet_used,
+            commands::session_logs::list_session_logs,
+            commands::session_logs::read_session_log,
+            commands::session_logs::export_session_log,
+            commands::session_logs::delete_session_log,
+            commands::session_logs::start_session_log,
+            commands::session_logs::pause_session_log,
+            commands::session_logs::session_log_status,
+            commands::session_logs::stop_all_session_logs,
+            commands::session_logs::open_session_logs_folder,
             commands::window::set_window_chrome_color,
             commands::connection::test_connection,
             commands::terminal::connect_session,
@@ -100,9 +109,13 @@ fn resolve_paths(app: &tauri::App) -> Result<AppPaths, String> {
         .map_err(|e| format!("无法确定应用数据目录：{e}"))?;
     std::fs::create_dir_all(&app_data)
         .map_err(|e| format!("无法创建应用数据目录 {}：{e}", app_data.display()))?;
+    let logs = app_data.join("logs");
+    std::fs::create_dir_all(&logs)
+        .map_err(|e| format!("无法创建日志目录 {}：{e}", logs.display()))?;
     Ok(AppPaths {
         db: app_data.join("quickshell.db"),
         known_hosts: app_data.join("known_hosts"),
+        logs,
         app_data,
     })
 }

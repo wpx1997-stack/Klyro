@@ -3,6 +3,7 @@
 pub mod clipboard;
 pub mod connection;
 pub mod folders;
+pub mod session_logs;
 pub mod sessions;
 pub mod settings;
 pub mod sftp;

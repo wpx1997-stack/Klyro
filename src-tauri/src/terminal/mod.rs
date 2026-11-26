@@ -10,6 +10,11 @@ pub mod manager;
 use serde::Serialize;
 
 pub use batch::{BatchBuffer, FLUSH_INTERVAL_MS, FLUSH_THRESHOLD_BYTES};
+pub use log_sanitize::sanitize_log_bytes;
+pub use logs::{
+    MAX_LOG_FILES, SessionLogContent, SessionLogContext, SessionLogFile, SessionLogManager,
+    SessionLogState, SessionLogStatus,
+};
 pub use manager::{ManagedTerminal, TerminalControl, TerminalManager};
 
 /// Why a terminal stopped producing output.
@@ -45,6 +50,9 @@ pub enum TerminalEvent {
         reason: Option<String>,
     },
     Error {
+        message: String,
+    },
+    SessionLogWarning {
         message: String,
     },
 }
@@ -114,5 +122,12 @@ mod tests {
         .unwrap();
         assert_eq!(error["type"], "error");
         assert_eq!(error["payload"]["message"], "终端错误");
+
+        let warning = serde_json::to_value(TerminalEvent::SessionLogWarning {
+            message: "日志目录不可写".into(),
+        })
+        .unwrap();
+        assert_eq!(warning["type"], "sessionLogWarning");
+        assert_eq!(warning["payload"]["message"], "日志目录不可写");
     }
 }

@@ -431,7 +431,7 @@ Cover:
 - `formatChord("Mod+Shift+C")` → `Ctrl+Shift+C` and `⌘+Shift+C` on mac.
 - Reserved chords `Mod+C/D/Z/V` are rejected, with `Mod+V` reporting the file-area reason.
 - Duplicate override is rejected with the conflicting action label.
-- `resolveShortcuts` returns all defaults for `{}`/undefined/unknown IDs; applies valid overrides; ignores invalid/reserved overrides; applies overrides before defaults so a freed default can be reassigned; a still-conflicting action resolves to `undefined` (hand-edited config only).
+- `resolveShortcuts` returns all defaults for `{}`/undefined/unknown IDs; applies valid overrides; ignores invalid/reserved overrides; applies overrides before defaults so a freed default can be reassigned; an override cannot displace a default that is not freed by that action's own override.
 - `nextTerminalTabId` cycles forward/back, wraps, starts at first/last from home, returns null with no tabs.
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -452,7 +452,7 @@ Expected: FAIL — modules missing.
   ```
 - `chordFromEvent`: reject `isComposing`, Alt, missing Mod; normalize key; allow `Tab`, arrows, Home/End, PageUp/PageDown, F1–F12, and printable single characters; reject Escape/Enter/Space/Backspace/Delete.
 - `validateShortcut`: returns the reserved message, `"已被「<label>」使用"`, or `"快捷键需要 Ctrl/Cmd + 一个非修饰键"`; `null` when valid. Validate by resolving the candidate overrides and checking the action keeps the candidate chord.
-- `resolveShortcuts`: apply valid, non-reserved, unique overrides first in definition order; then fill defaults for actions still unassigned, skipping used chords; leave `undefined` only when a hand-edited conflict exhausts both.
+- `resolveShortcuts`: collect valid overrides (format/reserved/duplicate checked), lock defaults of actions without overrides, apply remaining overrides, then fill every unassigned action with its default. All actions always resolve.
 - `nextTerminalTabId`: pure modulo cycle; empty → null.
 
 - [ ] **Step 4: Run tests and typecheck**
@@ -657,9 +657,9 @@ git commit -m "feat(shortcuts): dispatch workspace shortcuts"
 
 Cover:
 - Renders one row per action with formatted defaults.
-- A hand-edited conflicting config that resolves to `undefined` shows “未设置” and the row reset button.
 - Clicking a key button and dispatching `Mod+Shift+P` calls `setShortcuts` with `{ palette: "Mod+Shift+P" }`.
 - Conflict and reserved chords show an inline error and do not call `setShortcuts`; `Mod+V` prompts the file-area reason.
+- An override that would displace a default not freed by its own override is ignored (defaults remain).
 - Esc cancels capture without changing overrides.
 - Per-row reset removes only that override.
 - “全部恢复默认” calls `confirmDialog`; cancel keeps overrides, confirm sets `{}`.

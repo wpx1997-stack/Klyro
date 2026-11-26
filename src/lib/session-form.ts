@@ -129,7 +129,7 @@ const DEFAULTS: SessionFormState = {
   autoReconnect: true,
   defaultPath: "",
   startCommand: "",
-  logEnabled: true,
+  logEnabled: false,
   forwards: [],
 };
 

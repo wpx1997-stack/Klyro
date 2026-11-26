@@ -60,6 +60,12 @@ function makeSession(overrides: Partial<Session> = {}): Session {
   };
 }
 
+describe("createFormDefaults", () => {
+  it("defaults session logging off for new sessions", () => {
+    expect(createFormDefaults().logEnabled).toBe(false);
+  });
+});
+
 describe("validateSessionForm", () => {
   it("requires name, host, user, and valid port", () => {
     const errors = validateSessionForm(emptyForm(), "create");

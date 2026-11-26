@@ -88,6 +88,7 @@
 
   .qs-network-rule {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--qs-space-2);
     padding: 7px 6px;

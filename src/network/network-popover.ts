@@ -114,6 +114,7 @@ export class NetworkPopover {
   private pollId: number | null = null;
   private generation = 0;
   private refreshing = false;
+  private lastSnapshot = "";
   private readonly busy = new Set<string>();
 
   constructor(options: NetworkPopoverOptions) {
@@ -141,6 +142,9 @@ export class NetworkPopover {
     });
 
     this.unsubscribeTabs = options.tabs.subscribe(() => {
+      if (this.opened) {
+        this.render();
+      }
       void this.refresh();
     });
     void this.refresh();
@@ -244,9 +248,12 @@ export class NetworkPopover {
       if (generation !== this.generation) {
         return;
       }
+      const snapshot = JSON.stringify(sessions);
+      const changed = snapshot !== this.lastSnapshot;
       this.sessions = sessions;
+      this.lastSnapshot = snapshot;
       this.updateBadge();
-      if (this.opened) {
+      if (this.opened && changed) {
         this.render();
       }
     } catch {
@@ -277,6 +284,10 @@ export class NetworkPopover {
   }
 
   private render(): void {
+    const focusedRule =
+      this.element.querySelector<HTMLElement>(
+        ".qs-network-rule-action[data-rule-key]:focus",
+      )?.dataset.ruleKey ?? null;
     const head = el("header", "qs-network-head", [
       el("div", "qs-network-title", [icon("i-network"), "网络与转发"]),
     ]);
@@ -298,6 +309,12 @@ export class NetworkPopover {
       }
     }
     this.element.replaceChildren(head, body);
+    if (focusedRule) {
+      const next = [...this.element.querySelectorAll<HTMLElement>(
+        ".qs-network-rule-action[data-rule-key]",
+      )].find((button) => button.dataset.ruleKey === focusedRule);
+      next?.focus();
+    }
   }
 
   private renderSession(session: NetworkSession): HTMLElement {
@@ -347,6 +364,7 @@ export class NetworkPopover {
 
     const action = el("button", "qs-icon-btn qs-network-rule-action", []);
     action.type = "button";
+    action.dataset.ruleKey = key;
     action.disabled = busy || forward.state === "stopping";
     if (canStop(forward)) {
       action.title = "停止转发";

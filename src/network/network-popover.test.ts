@@ -165,6 +165,19 @@ describe("NetworkPopover", () => {
     expect(second.api.startForward).toHaveBeenCalledWith("s-1", "f-1");
   });
 
+  it("does not rebuild identical rows or steal focus on polling ticks", async () => {
+    const { api, popover } = setup([session()]);
+    await waitFor(() => api.listNetworkStatus.mock.calls.length >= 1);
+    popover.open();
+    const button = popover.element.querySelector<HTMLButtonElement>(
+      ".qs-network-rule-action",
+    );
+    button?.focus();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(button?.isConnected).toBe(true);
+    expect(document.activeElement).toBe(button);
+  });
+
   it("closes on Escape and outside pointerdown", async () => {
     const { api, popover } = setup([session()]);
     await waitFor(() => api.listNetworkStatus.mock.calls.length >= 1);

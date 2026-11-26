@@ -240,6 +240,11 @@ async function boot(): Promise<void> {
       onError: (message) => showToast("error", "快捷命令失败", message),
     });
 
+    const openTransfers = (): void => {
+      networkPopover.close(false);
+      openTransfersPanel(snippetPopover, transferPopover);
+    };
+
     const sessionLogDialog = new SessionLogDialog({
       api,
       tabs: {
@@ -291,8 +296,7 @@ async function boot(): Promise<void> {
               workspaceView.setSftpCollapsed(tabId, collapsed),
             setSftpPlacement: (placement) =>
               workspaceView.setSftpPlacement(placement),
-            openTransfers: () =>
-              openTransfersPanel(snippetPopover, transferPopover),
+            openTransfers,
             openSessionLog: () => sessionLogDialog.open(),
             openSplit: (direction) => {
               const tabId = workspaceStore.snapshot().activeTabId;
@@ -391,7 +395,7 @@ async function boot(): Promise<void> {
             );
           }
         },
-        transfers: () => openTransfersPanel(snippetPopover, transferPopover),
+        transfers: openTransfers,
         sessionLog: () => sessionLogDialog.open(),
         splitRight: () => {
           const tabId = activeTerminalTab();

@@ -84,7 +84,7 @@ pub async fn list_network_status(
             .collect();
         out.push(NetworkSessionDto {
             session_id: session_runtime.session_id,
-            session_name: session_runtime.session_name,
+            session_name: session.name.clone(),
             connected: session_runtime.connected,
             forwards,
         });

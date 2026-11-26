@@ -226,7 +226,7 @@ Expected: FAIL — count missing/options unsupported.
   - `resultCount >= 1000` → `${resultIndex >= 0 ? resultIndex + 1 : ""}/1000+` (or `1000+` when no index).
   - `resultIndex >= 0` → `${resultIndex + 1}/${resultCount}`.
   - else `共 ${resultCount} 个`.
-- On close hide and clear decorations; on open with a term show last count; `dispose()` unsubscribes and removes.
+- On close hide, clear decorations and reset the last result; on open with an existing term re-run the search so the count/highlights are fresh; `dispose()` unsubscribes and removes.
 - CSS: `.qs-terminal-search-count` 48px min width, centered, `var(--qs-fs-xs)`, faint; keep the search bar width.
 
 - [ ] **Step 4: Run tests and typecheck**

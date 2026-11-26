@@ -52,8 +52,8 @@ impl AuthType {
     }
 }
 
-/// Proxy configuration saved with a session. M1 only stores these fields; the
-/// actual proxy connection lands in a later milestone.
+/// Proxy configuration saved with a session. Passwords live in the OS
+/// credential store, never in these fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProxyType {
@@ -80,7 +80,7 @@ impl ProxyType {
     }
 }
 
-/// A saved port-forwarding rule. M1 stores rules but does not start them.
+/// A saved port-forwarding rule. Runtime state is owned by the app layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ForwardType {

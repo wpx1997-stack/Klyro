@@ -188,7 +188,9 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 - 多跳未知主机密钥按用户确认的精确 SHA256 指纹逐台信任。
 - 旧 `jumpHost` 保留只读提示，不自动转换。
 
-**验收：** 已通过 WSL2 sshd live 测试：跳板链（含两跳）、HTTP/SOCKS5 代理认证、连接测试、本地/远程/SOCKS5 转发与重连恢复。全量门禁：前端 625 通过 + 1 跳过；Rust 164 + 75 + 28 通过（另有 8 + 21 项 live/opt-in 测试跳过）；`tsc`、样式检查、生产构建、`cargo fmt`、`cargo clippy -D warnings` 通过。
+**验收：** 已通过 WSL2 sshd live 测试：跳板链（含两跳）、HTTP/SOCKS5 代理认证、连接测试、本地/远程/SOCKS5 转发与重连恢复。全量门禁：前端 630 通过 + 1 跳过；Rust 173 + 75 + 28 通过（另有 8 + 21 项 live/opt-in 测试跳过）；`tsc`、样式检查、生产构建、`cargo fmt`、`cargo clippy -D warnings` 通过。
+
+**计划：** `docs/superpowers/plans/2026-11-27-m5-network.md`
 
 ---
 

@@ -203,7 +203,7 @@ pub enum CoreError {
 | --- | --- |
 | `list_folders` / `create_folder` / `rename_folder` / `delete_folder` | 分组 |
 | `list_sessions` / `create_session` / `update_session` / `delete_session` | 会话 |
-| `connect_session` / `disconnect_session` | SSH 生命周期 |
+| `connect_session` / `disconnect_terminal` | SSH 生命周期 |
 | `terminal_write` / `terminal_resize` | 终端输入与尺寸 |
 | `sftp_list` / `sftp_read` / `sftp_write` / `sftp_mkdir` / `sftp_remove` / `sftp_rename` / `sftp_chmod` | 文件 |
 | `test_connection` | 用当前表单的代理/跳板链测试，不建立持久会话 |

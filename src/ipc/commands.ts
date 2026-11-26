@@ -17,6 +17,8 @@ import type {
   Session,
   SessionForm,
   SftpTextFile,
+  Snippet,
+  SnippetForm,
   SftpWriteTextRequest,
   TerminalEvent,
   TestConnectionRequest,
@@ -105,6 +107,11 @@ export interface AppApi {
   duplicateSession(id: string): Promise<Session>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
   getAppInfo(): Promise<AppInfo>;
+  listSnippets(): Promise<Snippet[]>;
+  createSnippet(form: SnippetForm): Promise<Snippet>;
+  updateSnippet(id: string, form: SnippetForm): Promise<Snippet>;
+  deleteSnippet(id: string): Promise<void>;
+  markSnippetUsed(id: string): Promise<Snippet>;
   /** File/folder paths copied in Explorer; empty for text/image clipboards. */
   readClipboardFiles(): Promise<string[]>;
   testConnection(request: TestConnectionRequest): Promise<TestConnectionResult>;
@@ -137,6 +144,11 @@ export const api: AppApi & SftpApi = {
   duplicateSession: (id) => call<Session>("duplicate_session", { id }),
   updateSettings: (settings) => call<AppSettings>("update_settings", { settings }),
   getAppInfo: () => call<AppInfo>("get_app_info"),
+  listSnippets: () => call<Snippet[]>("list_snippets"),
+  createSnippet: (form) => call<Snippet>("create_snippet", { form }),
+  updateSnippet: (id, form) => call<Snippet>("update_snippet", { id, form }),
+  deleteSnippet: (id) => call<void>("delete_snippet", { id }),
+  markSnippetUsed: (id) => call<Snippet>("mark_snippet_used", { id }),
   readClipboardFiles: () => call<string[]>("read_clipboard_files"),
   testConnection: (request) => call<TestConnectionResult>("test_connection", { request }),
   connectSession: (request, onData, onEvent) => {

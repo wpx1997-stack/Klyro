@@ -26,6 +26,26 @@ export interface Folder {
   updatedAt: string;
 }
 
+/** A saved single-line command snippet. */
+export interface Snippet {
+  id: string;
+  name: string;
+  command: string;
+  category: string;
+  description: string;
+  lastUsedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A snippet submitted for create/update. */
+export interface SnippetForm {
+  name: string;
+  command: string;
+  category: string;
+  description: string;
+}
+
 export interface Forward {
   id: string;
   type: ForwardType;

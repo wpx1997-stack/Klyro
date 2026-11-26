@@ -76,15 +76,12 @@ pub async fn connect(
         known_hosts,
     )
     .await?;
-    let timeout_seconds = plan.timeout_seconds;
+    let timeout = Duration::from_secs(plan.timeout_seconds);
+    let started = std::time::Instant::now();
     let plan = Arc::new(plan);
     let client = connect_plan(&plan, known_hosts_lock).await?;
-    let terminal = match tokio::time::timeout(
-        Duration::from_secs(timeout_seconds),
-        client.open_terminal(cols, rows),
-    )
-    .await
-    {
+    let remaining = timeout.saturating_sub(started.elapsed());
+    let terminal = match tokio::time::timeout(remaining, client.open_terminal(cols, rows)).await {
         Ok(Ok(terminal)) => terminal,
         Ok(Err(error)) => return Err(CommandError::from_core(error)),
         Err(_) => return Err(CommandError::new("timeout", "连接超时")),

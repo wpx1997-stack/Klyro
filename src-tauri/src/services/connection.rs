@@ -324,7 +324,10 @@ fn test_proxy_config(
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {
-    value.filter(|value| !value.trim().is_empty())
+    value.and_then(|value| {
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    })
 }
 
 /// Resolves the [`AuthMethod`] for a saved session, reading its secret from the

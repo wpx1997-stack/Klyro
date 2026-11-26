@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 use crate::dto::{ConnectSessionRequest, ConnectSessionResult};
 use crate::error::CommandError;
 use crate::services::connection::{connect_plan, resolve_saved_plan};
+use crate::services::forwards::ForwardManager;
 use crate::state::AppPaths;
 use crate::tail::LogTailManager;
 use crate::terminal::{
@@ -54,6 +55,7 @@ pub async fn connect(
     terminals: TerminalManager,
     session_logs: SessionLogManager,
     tail: LogTailManager,
+    forwards: ForwardManager,
     request: ConnectSessionRequest,
     on_data: Channel<InvokeResponseBody>,
     on_event: Channel<TerminalEvent>,
@@ -75,6 +77,7 @@ pub async fn connect(
     )
     .await?;
     let timeout_seconds = plan.timeout_seconds;
+    let plan = Arc::new(plan);
     let client = connect_plan(&plan, known_hosts_lock).await?;
     let terminal = match tokio::time::timeout(
         Duration::from_secs(timeout_seconds),
@@ -100,6 +103,14 @@ pub async fn connect(
         )
         .await?;
 
+    forwards
+        .acquire(
+            terminal_id.clone(),
+            Arc::clone(&plan),
+            session.forwards.clone(),
+        )
+        .await;
+
     if should_record(request.log_override, session.log_enabled) {
         let context = SessionLogContext::from_session(&session);
         if let Err(message) = session_logs.start(&terminal_id, &context, &logs_root).await {
@@ -115,6 +126,7 @@ pub async fn connect(
         terminals.clone(),
         session_logs,
         tail.clone(),
+        forwards.clone(),
         terminal_id.clone(),
         Arc::clone(&user_closed),
     ));
@@ -128,6 +140,7 @@ pub async fn connect(
         // ends the reader task; there is nothing to return.
         tail.stop_terminal(&terminal_id);
         terminals.remove(&terminal_id).await;
+        forwards.release(&terminal_id).await;
         return Err(CommandError::internal("无法发送终端事件"));
     }
 
@@ -175,6 +188,7 @@ async fn run_reader(
     terminals: TerminalManager,
     session_logs: SessionLogManager,
     tail: LogTailManager,
+    forwards: ForwardManager,
     terminal_id: String,
     user_closed: Arc<AtomicBool>,
 ) {
@@ -231,15 +245,18 @@ async fn run_reader(
         TerminalCloseCause::Network => Some("连接已断开".to_owned()),
         _ => None,
     };
+    tail.stop_terminal(&terminal_id);
+    // Dropping the entry releases the SshClient and ends the PTY channel.
+    terminals.remove(&terminal_id).await;
+    // Release before announcing the close so an auto-reconnect cannot overlap
+    // the old lease and keep a stale forwarding host alive.
+    forwards.release(&terminal_id).await;
+
     let _ = on_event.send(TerminalEvent::Closed {
         cause,
         exit_status,
         reason,
     });
-
-    tail.stop_terminal(&terminal_id);
-    // Dropping the entry releases the SshClient and ends the PTY channel.
-    terminals.remove(&terminal_id).await;
 }
 
 /// Applies input, resize, and close commands until the writer dies or closes.
@@ -422,6 +439,7 @@ mod tests {
             terminals.clone(),
             crate::terminal::SessionLogManager::default(),
             crate::tail::LogTailManager::default(),
+            crate::services::forwards::ForwardManager::new(Arc::new(tokio::sync::Mutex::new(()))),
             ConnectSessionRequest {
                 session_id: session.id.clone(),
                 cols: 0,

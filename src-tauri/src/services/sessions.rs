@@ -28,6 +28,13 @@ use crate::vault::{
 ///
 /// Implemented by [`Store`] in production and by test doubles that can inject
 /// database failures to verify compensation behaviour.
+/// Result of an update: the saved DTO plus whether forwarding must be reset.
+#[derive(Debug, Clone)]
+pub struct SessionUpdateOutcome {
+    pub session: SessionDto,
+    pub network_changed: bool,
+}
+
 pub trait SessionRepository {
     fn list_sessions(&self) -> Result<Vec<Session>, StoreError>;
     fn get_session(&self, id: &str) -> Result<Session, StoreError>;
@@ -175,7 +182,7 @@ pub fn update(
     vault: &dyn CredentialStore,
     id: &str,
     form: SessionFormDto,
-) -> Result<SessionDto, CommandError> {
+) -> Result<SessionUpdateOutcome, CommandError> {
     let mut form = form;
     let password = form.password.take().map(SecretString::from);
     let passphrase = form.passphrase.take().map(SecretString::from);
@@ -183,10 +190,17 @@ pub fn update(
     let clear_password = form.clear_password;
     let clear_passphrase = form.clear_passphrase;
     let clear_proxy_password = form.clear_proxy_password;
+    let connection_secrets_changed = password.is_some()
+        || passphrase.is_some()
+        || proxy_password.is_some()
+        || clear_password
+        || clear_passphrase
+        || clear_proxy_password;
 
     // Validate before touching the database or the credential store.
     let input = form.into_input()?;
     let existing = store.get_session(id)?;
+    let network_changed = connection_secrets_changed || network_config_changed(&existing, &input);
     let changes = plan_secret_changes(
         SecretMode::Update,
         id,
@@ -231,7 +245,10 @@ pub fn update(
         Ok(updated) => {
             let state = credential_state(vault, &updated);
             let proxy_state = proxy_credential_state(vault, &updated);
-            Ok(to_session_dto(updated, state, proxy_state))
+            Ok(SessionUpdateOutcome {
+                session: to_session_dto(updated, state, proxy_state),
+                network_changed,
+            })
         }
         Err(error) => {
             let primary = CommandError::from(error);
@@ -393,6 +410,31 @@ fn session_has_proxy_auth(session: &Session) -> bool {
             .proxy_username
             .as_deref()
             .is_some_and(|username| !username.trim().is_empty())
+}
+
+/// Whether a save changes anything the forwarding host or a future terminal
+/// would use. Cosmetic edits must not disturb live forwards.
+fn network_config_changed(old: &Session, new: &SessionInput) -> bool {
+    old.host != new.host
+        || old.port != new.port
+        || old.user != new.user
+        || old.auth_type != new.auth_type
+        || old.key_path != new.key_path
+        || old.proxy_type != new.proxy_type
+        || old.proxy_host != new.proxy_host
+        || old.proxy_port != new.proxy_port
+        || old.proxy_username != new.proxy_username
+        || old.jump_sessions != new.jump_sessions
+        || old.keepalive != new.keepalive
+        || old.forwards.len() != new.forwards.len()
+        || old.forwards.iter().zip(&new.forwards).any(|(old, new)| {
+            old.r#type != new.r#type
+                || old.bind != new.bind
+                || old.local_port != new.local_port
+                || old.remote_host != new.remote_host
+                || old.remote_port != new.remote_port
+                || old.enabled != new.enabled
+        })
 }
 
 /// Builds a [`SessionInput`] for a duplicate: non-secret config and forwarding
@@ -788,11 +830,46 @@ mod tests {
         form.favorite = true;
         form.note = Some("只改备注".into());
         let failing = FailingVault::fail_on_get();
-        let updated = update(&mut store, &failing, &created.id, form).unwrap();
+        let updated = update(&mut store, &failing, &created.id, form)
+            .unwrap()
+            .session;
         assert_eq!(updated.folder_id.as_deref(), Some("f-prod"));
         assert!(updated.favorite);
         assert_eq!(updated.note.as_deref(), Some("只改备注"));
         assert_eq!(updated.credential_state, CredentialState::Unavailable);
+    }
+
+    #[test]
+    fn update_reports_only_connection_relevant_changes() {
+        let mut store = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+        let created = create(&mut store, &vault, sample_form()).unwrap();
+
+        let mut form = sample_form();
+        form.password = None;
+        form.note = Some("只改备注".into());
+        let outcome = update(&mut store, &vault, &created.id, form).unwrap();
+        assert!(!outcome.network_changed);
+
+        let mut form = sample_form();
+        form.password = None;
+        form.forwards = vec![crate::dto::ForwardFormDto {
+            r#type: quickshell_store::ForwardType::Local,
+            bind: "127.0.0.1".into(),
+            local_port: 3306,
+            remote_host: Some("db.internal".into()),
+            remote_port: Some(3306),
+            enabled: true,
+        }];
+        let outcome = update(&mut store, &vault, &created.id, form).unwrap();
+        assert!(outcome.network_changed);
+
+        let mut form = sample_form();
+        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_host = Some("proxy.local".into());
+        form.proxy_port = Some(3128);
+        let outcome = update(&mut store, &vault, &created.id, form).unwrap();
+        assert!(outcome.network_changed);
     }
 
     #[test]
@@ -811,7 +888,9 @@ mod tests {
         let created = create(&mut store, &vault, sample_form()).unwrap();
         let mut form = sample_form();
         form.password = None;
-        let updated = update(&mut store, &vault, &created.id, form).unwrap();
+        let updated = update(&mut store, &vault, &created.id, form)
+            .unwrap()
+            .session;
         assert_eq!(updated.credential_state, CredentialState::Present);
         assert_eq!(
             vault

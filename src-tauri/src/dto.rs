@@ -110,6 +110,31 @@ impl From<Forward> for ForwardDto {
     }
 }
 
+/// One forwarding rule's runtime status in the network popover.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardRuntimeDto {
+    pub id: String,
+    pub r#type: ForwardType,
+    pub bind: String,
+    pub local_port: i64,
+    pub remote_host: Option<String>,
+    pub remote_port: Option<i64>,
+    pub enabled: bool,
+    pub state: crate::services::forwards::ForwardState,
+    pub message: Option<String>,
+}
+
+/// A live session and all of its forwarding rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkSessionDto {
+    pub session_id: String,
+    pub session_name: String,
+    pub connected: bool,
+    pub forwards: Vec<ForwardRuntimeDto>,
+}
+
 /// A session plus its forwarding rules and credential state, returned to the
 /// frontend. Never contains secret material.
 #[derive(Debug, Clone, Serialize)]
@@ -584,6 +609,31 @@ mod tests {
         assert_eq!(request.proxy_username.as_deref(), Some("pu"));
         assert_eq!(request.jump_sessions, vec!["j-1", "j-2"]);
         assert_eq!(request.trusted_hosts.len(), 1);
+    }
+
+    #[test]
+    fn network_status_uses_camel_case_and_lowercase_state() {
+        let dto = super::NetworkSessionDto {
+            session_id: "s-1".into(),
+            session_name: "web".into(),
+            connected: true,
+            forwards: vec![super::ForwardRuntimeDto {
+                id: "f-1".into(),
+                r#type: ForwardType::Remote,
+                bind: "127.0.0.1".into(),
+                local_port: 8080,
+                remote_host: Some("localhost".into()),
+                remote_port: Some(80),
+                enabled: true,
+                state: crate::services::forwards::ForwardState::Running,
+                message: None,
+            }],
+        };
+        let json = serde_json::to_string(&dto).unwrap();
+        assert!(json.contains("\"sessionId\":\"s-1\""));
+        assert!(json.contains("\"localPort\":8080"));
+        assert!(json.contains("\"state\":\"running\""));
+        assert!(!json.contains("session_id"));
     }
 
     #[test]

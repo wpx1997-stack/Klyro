@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use quickshell_store::Store;
 
+use crate::services::forwards::ForwardManager;
 use crate::sftp::SftpManager;
 use crate::tail::LogTailManager;
 use crate::terminal::SessionLogManager;
@@ -26,7 +27,7 @@ pub struct AppState {
     pub paths: AppPaths,
     /// Serializes known_hosts reads/writes for connection tests and terminal
     /// connects.
-    pub known_hosts_lock: tokio::sync::Mutex<()>,
+    pub known_hosts_lock: Arc<tokio::sync::Mutex<()>>,
     pub terminals: TerminalManager,
     /// Per-terminal session log recording state.
     pub session_logs: SessionLogManager,
@@ -34,21 +35,26 @@ pub struct AppState {
     pub tail: LogTailManager,
     /// Reusable SFTP browsing session per live terminal.
     pub sftp: SftpManager,
+    /// Per-session forwarding hosts and their rules.
+    pub forwards: ForwardManager,
 }
 
 impl AppState {
     pub fn new(store: Store, vault: Arc<dyn CredentialStore>, paths: AppPaths) -> Self {
         let terminals = TerminalManager::default();
         let sftp = SftpManager::new(terminals.clone());
+        let known_hosts_lock = Arc::new(tokio::sync::Mutex::new(()));
+        let forwards = ForwardManager::new(Arc::clone(&known_hosts_lock));
         AppState {
             store: Arc::new(Mutex::new(store)),
             vault,
             paths,
-            known_hosts_lock: tokio::sync::Mutex::new(()),
+            known_hosts_lock,
             terminals,
             session_logs: SessionLogManager::default(),
             tail: LogTailManager::default(),
             sftp,
+            forwards,
         }
     }
 }

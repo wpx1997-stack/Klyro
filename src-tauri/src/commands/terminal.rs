@@ -34,6 +34,7 @@ pub async fn connect_session(
         app.terminals.clone(),
         app.session_logs.clone(),
         app.tail.clone(),
+        app.forwards.clone(),
         request,
         on_data,
         on_event,
@@ -76,6 +77,7 @@ pub async fn disconnect_terminal(
     terminal_id: String,
 ) -> Result<(), CommandError> {
     state.tail.stop_terminal(&terminal_id);
+    state.forwards.release(&terminal_id).await;
     state.terminals.disconnect(&terminal_id).await;
     Ok(())
 }

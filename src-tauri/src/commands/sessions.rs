@@ -30,18 +30,26 @@ pub async fn update_session(
     id: String,
     form: SessionFormDto,
 ) -> Result<SessionDto, CommandError> {
-    with_store_and_vault(state.inner(), move |store, vault| {
-        sessions::update(store, vault, &id, form)
+    let update_id = id.clone();
+    let outcome = with_store_and_vault(state.inner(), move |store, vault| {
+        sessions::update(store, vault, &update_id, form)
     })
-    .await
+    .await?;
+    if outcome.network_changed {
+        state.forwards.reset(&id).await;
+    }
+    Ok(outcome.session)
 }
 
 #[tauri::command]
 pub async fn delete_session(state: State<'_, AppState>, id: String) -> Result<(), CommandError> {
+    let delete_id = id.clone();
     with_store_and_vault(state.inner(), move |store, vault| {
-        sessions::delete(store, vault, &id)
+        sessions::delete(store, vault, &delete_id)
     })
-    .await
+    .await?;
+    state.forwards.remove_session(&id).await;
+    Ok(())
 }
 
 #[tauri::command]

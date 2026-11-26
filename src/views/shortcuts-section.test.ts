@@ -68,6 +68,16 @@ describe("createShortcutEditor", () => {
     expect(resetButton("palette").disabled).toBe(false);
   });
 
+  it("does not keep an override that equals the default", () => {
+    const ctx = setup();
+    keyButton("palette").click();
+    press(keyButton("palette"), "k");
+
+    expect(ctx.setShortcuts).toHaveBeenLastCalledWith({});
+    expect(keyButton("palette").textContent).toBe("Ctrl+K");
+    expect(resetButton("palette").disabled).toBe(true);
+  });
+
   it("rejects conflicts and reserved keys with inline errors", () => {
     const ctx = setup();
     keyButton("palette").click();

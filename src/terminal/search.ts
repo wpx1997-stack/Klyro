@@ -1,13 +1,9 @@
 /**
- * Terminal keyboard shortcuts and the in-terminal search overlay.
+ * Terminal search overlay.
  *
- * The shortcut predicates are pure so they can be unit-tested without xterm or
- * a DOM. `createTerminalSearch` owns only the overlay chrome; searching is
- * delegated to xterm's `SearchAddon` (design §8.2 / §9.1).
- *
- * Plain Ctrl+C is deliberately not a shortcut: it must keep reaching the PTY as
- * SIGINT. Copy/paste require Ctrl+Shift+C / Ctrl+Shift+V. Meta is accepted as a
- * substitute for Ctrl for future macOS builds.
+ * Searching is delegated to xterm's `SearchAddon`; this module owns the overlay
+ * chrome, the match count, and result subscription lifecycle. Keyboard chords
+ * are resolved by `src/shortcuts` and handled by the terminal view.
  */
 
 import { el, icon } from "../lib/dom";
@@ -96,7 +92,7 @@ export function createTerminalSearch(
   });
 
   function renderCount(): void {
-    if (input.value === "") {
+    if (element.hidden || input.value === "") {
       count.hidden = true;
       return;
     }
@@ -135,9 +131,13 @@ export function createTerminalSearch(
   }
 
   function open(): void {
+    const wasHidden = element.hidden;
     element.hidden = false;
     input.focus();
     input.select();
+    if (wasHidden && input.value !== "") {
+      run("next");
+    }
   }
 
   function close(): void {

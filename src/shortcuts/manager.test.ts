@@ -96,13 +96,18 @@ describe("ShortcutManager", () => {
     const handlers = actions();
     const instance = manager(handlers);
     const layer = document.createElement("div");
-    layer.className = "qs-dialog-layer";
+    layer.className = "qs-palette-layer";
     document.body.append(layer);
 
     press("k");
     expect(handlers.palette).not.toHaveBeenCalled();
-
     layer.remove();
+
+    const dialog = document.createElement("div");
+    dialog.className = "qs-dialog-layer";
+    document.body.append(dialog);
+    press("k");
+    expect(handlers.palette).not.toHaveBeenCalled();
     const menu = document.createElement("div");
     menu.className = "qs-menu";
     document.body.append(menu);

@@ -61,7 +61,8 @@
 ## 5. 搜索计数
 
 - `SearchAddonLike` 增加可选 `onDidChangeResults(listener)` 和带 `decorations` 的搜索选项；真实 xterm addon 只有传入 decorations 时才会统计并触发 `onDidChangeResults`。
-- 搜索时给所有匹配加轻量高亮（accent-soft 背景 + accent-border 描边，当前匹配沿用 xterm 选区），颜色从当前主题的语义 token 读取；关闭搜索时清除。
+- 搜索时给所有匹配加高亮：用 accent 与当前终端背景混合出的**不透明 `#RRGGBB`** 作为匹配背景（xterm decoration 只接受该格式），accent 本身作为描边和概览标尺颜色；当前匹配使用更强的混合背景。颜色从当前主题的语义 token 解析；关闭搜索时清除。
+- 计数或高亮颜色解析失败时隐藏高亮但仍显示计数，不能让 xterm 渲染抛错。
 - 搜索条在输入框与上一个/下一个按钮之间增加计数文本 `.qs-terminal-search-count`：
   - 输入为空：隐藏。
   - `resultCount === 0`：显示“无结果”。
@@ -147,14 +148,15 @@ interface PasteRisk {
 
 ### 7.2 键位解析
 
-- 只接受 `Mod`（Ctrl 或 Meta）+ 可选 `Shift` + 单个非修饰键。
+- 只接受 `Mod`（Windows/Linux 仅 Ctrl，macOS 仅 Cmd）+ 可选 `Shift` + 单个非修饰键；另一个平台修饰键不识别。
 - 不接受 Alt、裸键、单独修饰键或多段组合。
 - `chordFromEvent(event)` 输出规范字符串，例如 `Mod+Shift+C`；Shift 产生的符号做反向归一化（`|`→`\`、`_`→`-`、`?`→`/` 等）。
 - `formatChord` 在 Windows 显示 `Ctrl+...`，macOS 显示 `⌘...`。
 - `resolveShortcuts(overrides)`：
   - 先收集合法、非保留、互不重复的覆盖项（按动作定义顺序先到先得）。
   - 没有覆盖项的动作，其默认键视为锁定；覆盖项不能占用仍被锁定的默认键。
-  - 应用剩余覆盖项，再为未分配动作补默认键；每个动作始终有键位。
+  - 若有覆盖项因锁定默认被丢弃，相关动作重新变为“无覆盖”，其默认键也加入锁定；重复此过程直到稳定。
+  - 最后为未分配动作补默认键；每个动作始终有键位。
   - UI 捕获时用同一解析函数校验冲突，因此正常操作不会产生冲突配置；手改配置中的冲突覆盖会被忽略。
   - 未知动作 ID 忽略；非法覆盖回退默认。
 - 默认键本身不会冲突。

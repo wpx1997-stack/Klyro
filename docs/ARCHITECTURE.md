@@ -273,12 +273,12 @@ known_hosts 沿用 OpenSSH 格式文件（不存 SQLite）
 
 ### 8.1 自定义快捷键与粘贴保护
 
-- `AppSettings.shortcuts` 只保存用户覆盖项（动作 ID → `Mod` 和弦），运行时与默认值合并；旧配置缺字段时逐项补默认。
+- `AppSettings.shortcuts` 只保存用户覆盖项（动作 ID → `Mod` 和弦），运行时与默认值合并；旧配置缺少这两个新字段时补默认值，其他字段解析行为不变。
 - 终端内快捷键（搜索/复制/粘贴）由 `xterm-view` 捕获处理；应用/工作区动作由 document 级 `ShortcutManager` 分发。两者共用 `src/shortcuts` 的解析与校验。
 - `Mod+C/D/Z` 保留给终端，`Mod+V` 保留给 SFTP 文件区粘贴上传；冲突和保留键在设置界面行内拒绝。
 - 设置改动只进入对话框草稿，保存后才持久化并立即应用到已打开终端；支持逐项和全部恢复默认。
 - 粘贴先由纯函数 `analyzePaste` 判断多行/控制字符/超大文本；风险确认不修改内容，覆盖自定义快捷键和 WebView 原生 paste 事件。
-- 终端搜索使用 SearchAddon decorations 触发结果事件，计数上限显示 `1000+`，高亮颜色来自主题语义 token。
+- 终端搜索使用 SearchAddon decorations 触发结果事件；高亮背景由 accent 与终端背景混合成不透明 `#RRGGBB`（xterm decoration 不接受半透明/color-mix），计数上限显示 `1000+`。
 
 - 窗口：v1 使用系统原生标题栏；自定义标题栏和 macOS traffic lights 放到后续。
 - 安装包：Windows NSIS/MSI 先行；macOS `.app` / `.dmg` 后续，签名和公证单独规划。

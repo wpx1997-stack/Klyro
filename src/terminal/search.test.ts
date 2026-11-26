@@ -209,6 +209,30 @@ describe("createTerminalSearch", () => {
     expect(fake.dispose).toHaveBeenCalledTimes(1);
   });
 
+  it("ignores result events after closing and re-runs on reopen", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const fake = fakeAddonWithResults();
+    const search = createTerminalSearch({ host, addon: fake.addon });
+    const count = search.element.querySelector<HTMLElement>(
+      ".qs-terminal-search-count",
+    )!;
+
+    search.open();
+    search.input.value = "x";
+    search.input.dispatchEvent(new Event("input"));
+    fake.emit({ resultIndex: 0, resultCount: 1 });
+    expect(count.hidden).toBe(false);
+
+    search.closeButton.click();
+    fake.emit({ resultIndex: -1, resultCount: 0 });
+    expect(count.hidden).toBe(true);
+
+    const calls = fake.findNext.mock.calls.length;
+    search.open();
+    expect(fake.findNext.mock.calls.length).toBe(calls + 1);
+  });
+
   it("clears search decorations and selection when closing", () => {
     const host = document.createElement("div");
     document.body.append(host);

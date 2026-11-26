@@ -113,9 +113,3 @@ export const RESERVED_CHORDS: Readonly<Record<string, string>> = {
   "Mod+Z": "该快捷键保留给终端",
   "Mod+V": "该快捷键保留给文件区粘贴上传",
 };
-
-export function actionLabel(id: ShortcutActionId): string {
-  return (
-    SHORTCUT_ACTIONS.find((action) => action.id === id)?.label ?? id
-  );
-}

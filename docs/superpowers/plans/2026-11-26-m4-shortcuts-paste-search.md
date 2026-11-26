@@ -24,9 +24,9 @@
 
 - 快捷键捕获/分发绝不能拦截 `Ctrl+C`、`Ctrl+D`、`Ctrl+Z`，也不能让终端输入被全局动作吞掉。
 - 弹框、命令面板、菜单、终端搜索框打开时不能误触工作区快捷键。
-- 自定义键保存后立即作用于已打开终端；取消设置必须回到原键位。
-- 粘贴确认取消时不能发送任何字节；确认后内容必须与原剪贴板完全一致。
-- 搜索计数更新不能改变 PTY 尺寸或触发额外搜索请求。
+- 自定义键保存后立即作用于已打开终端；取消设置必须回到原键位；保存失败时设置表也要回滚。
+- 粘贴确认取消时不能发送任何字节；确认后内容必须与原剪贴板完全一致；连续粘贴只能有一次确认/一次发送。
+- 搜索计数与高亮更新不能改变 PTY 尺寸；高亮背景必须是 xterm 接受的 opaque `#rrggbb`，不能抛渲染错误。
 - 旧设置缺少 `shortcuts`/`confirmRiskyPaste` 时不能重置其他设置。
 
 ---
@@ -217,7 +217,7 @@ Expected: FAIL — count missing/options unsupported.
 
 - [ ] **Step 3: Implement count and highlights**
 
-- Add decorations to every `findNext`/`findPrevious` call so the addon tracks results. Read colors from semantic tokens once per search: `matchBackground`/`activeMatchBackground` from `--qs-color-accent-soft`, borders from `--qs-color-accent-border`/`--qs-color-accent`, overview ruler from `--qs-color-accent`.
+- Add decorations to every `findNext`/`findPrevious` call so the addon tracks results. Read `--qs-color-accent` and `--qs-term-bg` via a probe element's computed `color`; blend the accent with the terminal background and emit **opaque `#RRGGBB`** match/active backgrounds plus accent hex borders and ruler colors (`src/terminal/search-colors.ts`). xterm rejects translucent/color-mix decoration backgrounds while rendering. If a token cannot be resolved, pass `{}` so counting still works without highlights.
 - Create `const count = el("span", "qs-terminal-search-count"); count.hidden = true;` between input and previous button.
 - Subscribe when `onDidChangeResults` exists; store disposer.
 - Update text:
@@ -450,9 +450,9 @@ Expected: FAIL — modules missing.
     "Mod+V": "该快捷键保留给文件区粘贴上传",
   }
   ```
-- `chordFromEvent`: reject `isComposing`, Alt, missing Mod; normalize key; allow `Tab`, arrows, Home/End, PageUp/PageDown, F1–F12, and printable single characters; reject Escape/Enter/Space/Backspace/Delete.
+- `chordFromEvent`: reject `isComposing`, Alt, and the wrong platform modifier (Ctrl on Windows/Linux, Meta on macOS); normalize key; allow `Tab`, arrows, Home/End, PageUp/PageDown, F1–F12, and printable single characters; reject Escape/Enter/Space/Backspace/Delete.
 - `validateShortcut`: returns the reserved message, `"已被「<label>」使用"`, or `"快捷键需要 Ctrl/Cmd + 一个非修饰键"`; `null` when valid. Validate by resolving the candidate overrides and checking the action keeps the candidate chord.
-- `resolveShortcuts`: collect valid overrides (format/reserved/duplicate checked), lock defaults of actions without overrides, apply remaining overrides, then fill every unassigned action with its default. All actions always resolve.
+- `resolveShortcuts`: collect valid overrides (format/reserved/duplicate checked), cascade-drop overrides that would occupy a locked default (a dropped action locks its own default), then fill every unassigned action with its default. All actions always resolve.
 - `nextTerminalTabId`: pure modulo cycle; empty → null.
 
 - [ ] **Step 4: Run tests and typecheck**

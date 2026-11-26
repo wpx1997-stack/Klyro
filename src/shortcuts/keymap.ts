@@ -95,8 +95,17 @@ function normalizeKey(key: string): string | null {
 }
 
 /** Canonical `Mod+[Shift+]Key` chord, or null when the event is not usable. */
-export function chordFromEvent(event: KeyboardEvent): string | null {
-  if (event.isComposing || event.altKey || (!event.ctrlKey && !event.metaKey)) {
+export function chordFromEvent(
+  event: KeyboardEvent,
+  mac = isMacPlatform(),
+): string | null {
+  if (event.isComposing || event.altKey) {
+    return null;
+  }
+  const modifier = mac
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+  if (!modifier) {
     return null;
   }
   const key = normalizeKey(event.key);
@@ -193,9 +202,20 @@ export function resolveShortcuts(
   }
 
   const lockedDefaults = new Set<string>();
-  for (const action of SHORTCUT_ACTIONS) {
-    if (!candidates.has(action.id)) {
-      lockedDefaults.add(DEFAULT_SHORTCUTS[action.id]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    lockedDefaults.clear();
+    for (const action of SHORTCUT_ACTIONS) {
+      if (!candidates.has(action.id)) {
+        lockedDefaults.add(DEFAULT_SHORTCUTS[action.id]);
+      }
+    }
+    for (const [id, chord] of candidates) {
+      if (lockedDefaults.has(chord)) {
+        candidates.delete(id);
+        changed = true;
+      }
     }
   }
 
@@ -203,7 +223,7 @@ export function resolveShortcuts(
   const used = new Set<string>();
   for (const action of SHORTCUT_ACTIONS) {
     const chord = candidates.get(action.id);
-    if (chord && !lockedDefaults.has(chord) && !used.has(chord)) {
+    if (chord && !used.has(chord)) {
       resolved[action.id] = chord;
       used.add(chord);
     }

@@ -145,6 +145,18 @@
     height: 24px;
   }
 
+  /*
+   * Runtime probes for xterm decoration colors. xterm only accepts opaque
+   * #rrggbb backgrounds, so the terminal view reads the resolved color of a
+   * class instead of assigning a color from TypeScript.
+   */
+  .qs-token-color-accent {
+    color: var(--qs-color-accent);
+  }
+  .qs-token-color-term-bg {
+    color: var(--qs-term-bg);
+  }
+
   /* Reduced motion */
   @media (prefers-reduced-motion: reduce) {
     *,

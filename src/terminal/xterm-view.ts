@@ -12,30 +12,33 @@ import {
   pasteTerminalText,
 } from "./clipboard";
 import { confirmPasteRisk } from "./paste-dialog";
+import { PasteGate } from "./paste-gate";
 import {
   createTerminalSearch,
   type SearchDecorationOptions,
 } from "./search";
 import { chordFromEvent, resolveShortcuts } from "../shortcuts/keymap";
+import { parseCssRgb, searchDecorations, type Rgb } from "./search-colors";
 import { buildTerminalTheme } from "./terminal-theme";
 import { terminalOptions } from "./xterm-options";
 import { preserveClearScreen } from "./scrollback-clear";
 
+/** Resolves a semantic color probe class to concrete RGB channels. */
+function tokenColor(className: string): Rgb | null {
+  const probe = document.createElement("span");
+  probe.className = className;
+  probe.hidden = true;
+  document.body.append(probe);
+  const value = getComputedStyle(probe).color;
+  probe.remove();
+  return parseCssRgb(value);
+}
+
 function searchDecorationOptions(): SearchDecorationOptions {
-  const style = getComputedStyle(document.documentElement);
-  const token = (name: string): string | undefined =>
-    style.getPropertyValue(name).trim() || undefined;
-  const accent = token("--qs-color-accent");
-  const soft = token("--qs-color-accent-soft");
-  const border = token("--qs-color-accent-border");
-  return {
-    matchBackground: soft,
-    matchBorder: border,
-    matchOverviewRuler: accent,
-    activeMatchBackground: soft,
-    activeMatchBorder: accent,
-    activeMatchColorOverviewRuler: accent,
-  };
+  return searchDecorations(
+    tokenColor("qs-token-color-accent"),
+    tokenColor("qs-token-color-term-bg"),
+  );
 }
 
 export interface TerminalView {
@@ -89,6 +92,7 @@ export function createTerminalView(
     guardPaste: currentSettings.confirmRiskyPaste,
     confirmPaste: confirmPasteRisk,
   };
+  const pasteGate = new PasteGate();
   const terminal = new Terminal({
     ...terminalOptions(settings),
     theme: buildTerminalTheme(),
@@ -116,15 +120,15 @@ export function createTerminalView(
   });
 
   const onKeyDown = (event: KeyboardEvent): void => {
+    // The overlay's input/buttons keep their own typing and paste behavior.
+    if (search.containsTarget(event.target)) {
+      return;
+    }
     const chord = chordFromEvent(event);
     if (chord !== null && chord === shortcuts.search) {
       event.preventDefault();
       event.stopPropagation();
       search.open();
-      return;
-    }
-    // Let the overlay's input handle its own typing/paste shortcuts.
-    if (search.containsTarget(event.target)) {
       return;
     }
     if (chord !== null && chord === shortcuts.copy) {
@@ -136,7 +140,9 @@ export function createTerminalView(
     if (chord !== null && chord === shortcuts.paste) {
       event.preventDefault();
       event.stopPropagation();
-      void pasteTerminalClipboard(terminal, clipboardGuard);
+      pasteGate.run(() =>
+        pasteTerminalClipboard(terminal, clipboardGuard),
+      );
     }
   };
   // Capture phase: xterm listens on its hidden textarea and would otherwise
@@ -160,7 +166,7 @@ export function createTerminalView(
     }
     event.preventDefault();
     event.stopPropagation();
-    void pasteTerminalText(terminal, text, clipboardGuard);
+    pasteGate.run(() => pasteTerminalText(terminal, text, clipboardGuard));
   };
   container.addEventListener("paste", onPaste, true);
 

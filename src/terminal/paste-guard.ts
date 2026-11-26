@@ -24,13 +24,16 @@ function splitLines(text: string): string[] {
   return text.split(/\r\n|\r|\n/);
 }
 
-function hasInnerLineBreak(text: string): boolean {
-  const withoutTrailing = text.endsWith("\r\n")
+function withoutTrailingLineBreak(text: string): string {
+  return text.endsWith("\r\n")
     ? text.slice(0, -2)
     : text.endsWith("\n") || text.endsWith("\r")
       ? text.slice(0, -1)
       : text;
-  return /[\r\n]/.test(withoutTrailing);
+}
+
+function hasInnerLineBreak(text: string): boolean {
+  return /[\r\n]/.test(withoutTrailingLineBreak(text));
 }
 
 function hasControlCharacters(text: string): boolean {
@@ -56,6 +59,7 @@ function buildPreview(lines: string[]): string {
 /** Returns `null` for safe text; otherwise the reasons and a display preview. */
 export function analyzePaste(text: string): PasteRisk | null {
   const lines = splitLines(text);
+  const effectiveLines = splitLines(withoutTrailingLineBreak(text)).length;
   const reasons: PasteRiskReason[] = [];
 
   if (hasInnerLineBreak(text)) {
@@ -64,7 +68,7 @@ export function analyzePaste(text: string): PasteRisk | null {
   if (hasControlCharacters(text)) {
     reasons.push("control");
   }
-  if (text.length > MAX_PROMPT_CHARS || lines.length > MAX_PROMPT_LINES) {
+  if (text.length > MAX_PROMPT_CHARS || effectiveLines > MAX_PROMPT_LINES) {
     reasons.push("large");
   }
   if (reasons.length === 0) {
@@ -72,7 +76,7 @@ export function analyzePaste(text: string): PasteRisk | null {
   }
 
   return {
-    lines: lines.length,
+    lines: effectiveLines,
     chars: text.length,
     reasons,
     preview: buildPreview(lines),

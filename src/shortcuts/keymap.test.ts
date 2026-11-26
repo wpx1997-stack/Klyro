@@ -23,14 +23,25 @@ function key(keyValue: string, init: Partial<KeyboardEvent> = {}): KeyboardEvent
 }
 
 describe("chordFromEvent", () => {
-  it("normalizes Ctrl, Meta and Shift into Mod chords", () => {
+  it("normalizes the platform modifier and Shift into Mod chords", () => {
     expect(chordFromEvent(key("k", { ctrlKey: true }))).toBe("Mod+K");
-    expect(chordFromEvent(key("K", { metaKey: true, shiftKey: true }))).toBe(
+    expect(chordFromEvent(key("K", { ctrlKey: true, shiftKey: true }))).toBe(
       "Mod+Shift+K",
     );
     expect(chordFromEvent(key("Tab", { ctrlKey: true, shiftKey: true }))).toBe(
       "Mod+Shift+Tab",
     );
+  });
+
+  it("uses Meta on macOS and never accepts both modifiers", () => {
+    expect(
+      chordFromEvent(key("K", { metaKey: true, shiftKey: true }), true),
+    ).toBe("Mod+Shift+K");
+    expect(chordFromEvent(key("k", { ctrlKey: true }), true)).toBeNull();
+    expect(chordFromEvent(key("k", { metaKey: true }), false)).toBeNull();
+    expect(
+      chordFromEvent(key("k", { ctrlKey: true, metaKey: true })),
+    ).toBeNull();
   });
 
   it("normalizes shifted punctuation to its base key", () => {
@@ -138,5 +149,30 @@ describe("resolveShortcuts", () => {
     const resolved = resolveShortcuts({ palette: "Mod+F" });
     expect(resolved.palette).toBe("Mod+K");
     expect(resolved.search).toBe("Mod+F");
+  });
+
+  it("always assigns every action after resets and conflicting overrides", () => {
+    const sequence: Array<Record<string, string>> = [
+      {},
+      { copy: "Mod+Shift+Q", palette: "Mod+Shift+C", search: "Mod+K" },
+      { palette: "Mod+Shift+C", search: "Mod+K" },
+      { palette: "Mod+F" },
+      { copy: "Mod+Shift+Q", paste: "Mod+Shift+C" },
+    ];
+
+    for (const overrides of sequence) {
+      const resolved = resolveShortcuts(overrides);
+      for (const action of SHORTCUT_ACTIONS) {
+        expect(resolved[action.id]).toMatch(/^Mod\+/);
+      }
+      expect(new Set(Object.values(resolved)).size).toBe(
+        SHORTCUT_ACTIONS.length,
+      );
+    }
+
+    const reset = resolveShortcuts({ palette: "Mod+Shift+C", search: "Mod+K" });
+    expect(reset.palette).toBe("Mod+K");
+    expect(reset.search).toBe("Mod+F");
+    expect(reset.copy).toBe("Mod+Shift+C");
   });
 });

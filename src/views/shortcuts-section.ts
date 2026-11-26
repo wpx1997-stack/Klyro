@@ -195,7 +195,13 @@ export function createShortcutEditor(
       refresh();
       return;
     }
-    options.setShortcuts({ ...options.getShortcuts(), [id]: chord });
+    const next = { ...options.getShortcuts() };
+    if (chord === DEFAULT_SHORTCUTS[id]) {
+      delete next[id];
+    } else {
+      next[id] = chord;
+    }
+    options.setShortcuts(next);
     capturing = null;
     error = null;
     refresh();
@@ -215,7 +221,9 @@ export function createShortcutEditor(
         ? "按下组合键…"
         : formatChord(chord);
       view.keyButton.classList.toggle("is-capturing", isCapturing);
-      view.reset.disabled = overrides[action.id] === undefined;
+      view.reset.disabled =
+        overrides[action.id] === undefined &&
+        resolved[action.id] === DEFAULT_SHORTCUTS[action.id];
       view.error.textContent =
         error?.id === action.id ? error.message : "";
     }

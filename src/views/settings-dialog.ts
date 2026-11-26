@@ -726,6 +726,7 @@ export function openSettingsDialog(store: AppStore): void {
       draft.revert();
       syncChoiceStates();
       syncTerminalControls();
+      shortcutEditor.refresh();
       setStatus(ipcError.message);
       showToast("error", "保存设置失败", ipcError.message);
     } finally {

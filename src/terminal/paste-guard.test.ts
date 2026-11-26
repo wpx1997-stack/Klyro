@@ -29,6 +29,11 @@ describe("analyzePaste", () => {
     const largeChars = analyzePaste("x".repeat(100_001));
     expect(largeChars?.reasons).toContain("large");
     expect(largeChars?.chars).toBe(100_001);
+
+    const exactly500 = Array.from({ length: 500 }, (_, index) => `l${index}`);
+    const trailing = analyzePaste(`${exactly500.join("\n")}\n`);
+    expect(trailing?.reasons).not.toContain("large");
+    expect(trailing?.lines).toBe(500);
   });
 
   it("caps the preview to eight lines and 1200 characters", () => {

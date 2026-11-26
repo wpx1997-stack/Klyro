@@ -144,14 +144,6 @@ export class CommandPalette {
     }
   }
 
-  toggle(): void {
-    if (this.layer) {
-      this.close();
-    } else {
-      this.open();
-    }
-  }
-
   dispose(): void {
     this.close();
     document.removeEventListener("keydown", this.onGlobalKeydown, true);

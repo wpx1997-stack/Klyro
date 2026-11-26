@@ -275,4 +275,34 @@ describe("settings dialog", () => {
       "Mod+Shift+P",
     );
   });
+
+  it("reverts the shortcut table when saving fails", async () => {
+    const updateSettings = vi.fn(async () => {
+      throw new IpcError("database", "保存失败");
+    });
+    const { store } = await makeStore({ updateSettings });
+    openSettingsDialog(store);
+
+    tab("快捷键").click();
+    const key = (): HTMLButtonElement =>
+      dialog().querySelector<HTMLButtonElement>(
+        '[data-shortcut-action="palette"] .qs-shortcut-key',
+      )!;
+    key().click();
+    key().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "P",
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(key().textContent).toBe("Ctrl+Shift+P");
+
+    saveButton().click();
+    await settle();
+
+    expect(key().textContent).toBe("Ctrl+K");
+  });
 });

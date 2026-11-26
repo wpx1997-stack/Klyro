@@ -146,6 +146,8 @@ pub struct SecretInputs {
     pub password: Option<SecretString>,
     pub passphrase: Option<SecretString>,
     pub proxy_password: Option<SecretString>,
+    pub proxy_auth_enabled: bool,
+    pub proxy_auth_previously_enabled: bool,
     pub clear_password: bool,
     pub clear_passphrase: bool,
     pub clear_proxy_password: bool,

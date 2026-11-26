@@ -17,9 +17,12 @@ use quickshell_store::{AuthType, Forward, ForwardInput, Session, SessionInput, S
 use crate::dto::{CredentialState, SessionDto, SessionFormDto, to_session_dto};
 use crate::error::CommandError;
 use crate::secrets::{
-    SecretMode, apply_secret_changes, plan_secret_changes, restore_secrets, snapshot_secrets,
+    SecretInputs, SecretMode, apply_secret_changes, plan_secret_changes, restore_secrets,
+    snapshot_secrets,
 };
-use crate::vault::{CredentialStore, VaultError, passphrase_account, password_account};
+use crate::vault::{
+    CredentialStore, VaultError, passphrase_account, password_account, proxy_password_account,
+};
 
 /// The subset of `Store` the session services need.
 ///
@@ -104,8 +107,10 @@ pub fn create(
     let mut form = form;
     let password = form.password.take().map(SecretString::from);
     let passphrase = form.passphrase.take().map(SecretString::from);
+    let proxy_password = form.proxy_password.take().map(SecretString::from);
     let clear_password = form.clear_password;
     let clear_passphrase = form.clear_passphrase;
+    let clear_proxy_password = form.clear_proxy_password;
     let input = form.into_input()?;
 
     let changes = plan_secret_changes(
@@ -113,10 +118,16 @@ pub fn create(
         &id,
         None,
         input.auth_type,
-        password,
-        passphrase,
-        clear_password,
-        clear_passphrase,
+        SecretInputs {
+            password,
+            passphrase,
+            proxy_password,
+            proxy_auth_enabled: proxy_auth_enabled(&input),
+            proxy_auth_previously_enabled: false,
+            clear_password,
+            clear_passphrase,
+            clear_proxy_password,
+        },
     )?;
     apply_secret_changes(vault, &changes)?;
 
@@ -153,8 +164,10 @@ pub fn update(
     let mut form = form;
     let password = form.password.take().map(SecretString::from);
     let passphrase = form.passphrase.take().map(SecretString::from);
+    let proxy_password = form.proxy_password.take().map(SecretString::from);
     let clear_password = form.clear_password;
     let clear_passphrase = form.clear_passphrase;
+    let clear_proxy_password = form.clear_proxy_password;
 
     // Validate before touching the database or the credential store.
     let input = form.into_input()?;
@@ -164,10 +177,16 @@ pub fn update(
         id,
         Some(existing.auth_type),
         input.auth_type,
-        password,
-        passphrase,
-        clear_password,
-        clear_passphrase,
+        SecretInputs {
+            password,
+            passphrase,
+            proxy_password,
+            proxy_auth_enabled: proxy_auth_enabled(&input),
+            proxy_auth_previously_enabled: session_has_proxy_auth(&existing),
+            clear_password,
+            clear_passphrase,
+            clear_proxy_password,
+        },
     )?;
 
     // A folder/favorite/note-only edit plans no credential operations. It must
@@ -298,7 +317,15 @@ pub fn duplicate(
 fn delete_secrets(vault: &dyn CredentialStore, id: &str) -> Result<(), VaultError> {
     let password = password_account(id);
     let passphrase = passphrase_account(id);
-    delete_secret_accounts(vault, [password.as_str(), passphrase.as_str()])
+    let proxy_password = proxy_password_account(id);
+    delete_secret_accounts(
+        vault,
+        [
+            password.as_str(),
+            passphrase.as_str(),
+            proxy_password.as_str(),
+        ],
+    )
 }
 
 /// Deletes the given credential accounts, attempting every delete. Returns the
@@ -331,6 +358,24 @@ fn compensation_failure(action: &str, id: &str, primary_code: &str) -> CommandEr
             "primaryCode": primary_code,
         }),
     )
+}
+
+/// Whether a saved session should own a proxy-password credential.
+fn proxy_auth_enabled(input: &SessionInput) -> bool {
+    input.proxy_type != quickshell_store::ProxyType::None
+        && input
+            .proxy_username
+            .as_deref()
+            .is_some_and(|username| !username.trim().is_empty())
+}
+
+/// Whether a stored session already has an active proxy username.
+fn session_has_proxy_auth(session: &Session) -> bool {
+    session.proxy_type != quickshell_store::ProxyType::None
+        && session
+            .proxy_username
+            .as_deref()
+            .is_some_and(|username| !username.trim().is_empty())
 }
 
 /// Builds a [`SessionInput`] for a duplicate: non-secret config and forwarding
@@ -395,7 +440,9 @@ fn unique_duplicate_name(store: &dyn SessionRepository, base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::{MemoryCredentialStore, passphrase_account, password_account};
+    use crate::vault::{
+        MemoryCredentialStore, passphrase_account, password_account, proxy_password_account,
+    };
     use secrecy::ExposeSecret;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -414,6 +461,7 @@ mod tests {
             proxy_type: quickshell_store::ProxyType::None,
             proxy_host: None,
             proxy_port: None,
+            proxy_username: None,
             jump_host: None,
             keepalive: 30,
             timeout: 10,
@@ -428,8 +476,10 @@ mod tests {
             forwards: vec![],
             password: Some("qs-test-password".into()),
             passphrase: None,
+            proxy_password: None,
             clear_password: false,
             clear_passphrase: false,
+            clear_proxy_password: false,
         }
     }
 
@@ -655,6 +705,30 @@ mod tests {
         // remains so the assertion is meaningful under WAL.
         drop(store);
         assert_secret_absent_from_db_files(dir.path(), "qs-test-password");
+    }
+
+    #[test]
+    fn proxy_password_is_written_to_the_vault_and_not_the_database_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path().join("qs.db")).unwrap();
+        let vault = MemoryCredentialStore::default();
+        let mut form = sample_form();
+        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_host = Some("proxy.local".into());
+        form.proxy_port = Some(3128);
+        form.proxy_username = Some("proxy-user".into());
+        form.proxy_password = Some("proxy-secret".into());
+        let dto = create(&mut store, &vault, form).unwrap();
+        assert_eq!(
+            vault
+                .get(&proxy_password_account(&dto.id))
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "proxy-secret"
+        );
+        drop(store);
+        assert_secret_absent_from_db_files(dir.path(), "proxy-secret");
     }
 
     #[test]
@@ -914,6 +988,79 @@ mod tests {
                 .unwrap()
                 .expose_secret(),
             "qs-test-password"
+        );
+    }
+
+    #[test]
+    fn duplicate_copies_proxy_password_and_delete_removes_it() {
+        let mut store = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+        let mut form = sample_form();
+        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_host = Some("proxy.local".into());
+        form.proxy_port = Some(3128);
+        form.proxy_username = Some("proxy-user".into());
+        form.proxy_password = Some("proxy-secret".into());
+        let created = create(&mut store, &vault, form).unwrap();
+        let copy = duplicate(&mut store, &vault, &created.id).unwrap();
+        assert_eq!(
+            vault
+                .get(&proxy_password_account(&copy.id))
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "proxy-secret"
+        );
+        delete(&mut store, &vault, &created.id).unwrap();
+        assert!(
+            vault
+                .get(&proxy_password_account(&created.id))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn update_blank_proxy_password_keeps_it_and_clearing_removes_it() {
+        let mut store = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+        let mut form = sample_form();
+        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_host = Some("proxy.local".into());
+        form.proxy_port = Some(3128);
+        form.proxy_username = Some("proxy-user".into());
+        form.proxy_password = Some("proxy-secret".into());
+        let created = create(&mut store, &vault, form).unwrap();
+
+        let mut form = sample_form();
+        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_host = Some("proxy.local".into());
+        form.proxy_port = Some(3128);
+        form.proxy_username = Some("proxy-user".into());
+        form.password = None;
+        update(&mut store, &vault, &created.id, form).unwrap();
+        assert_eq!(
+            vault
+                .get(&proxy_password_account(&created.id))
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "proxy-secret"
+        );
+
+        let mut form = sample_form();
+        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_host = Some("proxy.local".into());
+        form.proxy_port = Some(3128);
+        form.proxy_username = Some("proxy-user".into());
+        form.password = None;
+        form.clear_proxy_password = true;
+        update(&mut store, &vault, &created.id, form).unwrap();
+        assert!(
+            vault
+                .get(&proxy_password_account(&created.id))
+                .unwrap()
+                .is_none()
         );
     }
 

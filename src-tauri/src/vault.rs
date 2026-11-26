@@ -59,6 +59,11 @@ pub fn passphrase_account(id: &str) -> String {
     format!("session:{id}:passphrase")
 }
 
+/// The account name under which a session's proxy password is stored.
+pub fn proxy_password_account(id: &str) -> String {
+    format!("session:{id}:proxy-password")
+}
+
 /// Production [`CredentialStore`] backed by the OS credential manager via the
 /// `keyring` crate.
 #[derive(Debug, Default)]

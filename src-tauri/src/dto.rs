@@ -221,6 +221,8 @@ pub struct SessionFormDto {
     pub proxy_type: ProxyType,
     pub proxy_host: Option<String>,
     pub proxy_port: Option<i64>,
+    #[serde(default)]
+    pub proxy_username: Option<String>,
     pub jump_host: Option<String>,
     pub keepalive: i64,
     pub timeout: i64,
@@ -235,10 +237,13 @@ pub struct SessionFormDto {
     pub forwards: Vec<ForwardFormDto>,
     pub password: Option<String>,
     pub passphrase: Option<String>,
+    pub proxy_password: Option<String>,
     #[serde(default)]
     pub clear_password: bool,
     #[serde(default)]
     pub clear_passphrase: bool,
+    #[serde(default)]
+    pub clear_proxy_password: bool,
 }
 
 impl SessionFormDto {
@@ -258,7 +263,7 @@ impl SessionFormDto {
             proxy_type: self.proxy_type,
             proxy_host: self.proxy_host,
             proxy_port: self.proxy_port,
-            proxy_username: None,
+            proxy_username: self.proxy_username,
             jump_host: self.jump_host,
             jump_sessions: Vec::new(),
             keepalive: self.keepalive,

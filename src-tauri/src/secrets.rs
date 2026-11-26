@@ -10,7 +10,9 @@
 use quickshell_store::AuthType;
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::vault::{CredentialStore, VaultError, passphrase_account, password_account};
+use crate::vault::{
+    CredentialStore, VaultError, passphrase_account, password_account, proxy_password_account,
+};
 
 /// Whether a session is being created or updated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +56,7 @@ impl std::error::Error for SecretError {}
 pub struct SecretSnapshot {
     password: Option<SecretString>,
     passphrase: Option<SecretString>,
+    proxy_password: Option<SecretString>,
 }
 
 impl std::fmt::Debug for SecretSnapshot {
@@ -64,13 +67,17 @@ impl std::fmt::Debug for SecretSnapshot {
                 "passphrase",
                 &self.passphrase.as_ref().map(|_| "<redacted>"),
             )
+            .field(
+                "proxy_password",
+                &self.proxy_password.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
 
 impl SecretSnapshot {
     /// The non-empty secrets in this snapshot keyed by their account name for
-    /// `id`, in password-then-passphrase order.
+    /// `id`, in password / passphrase / proxy-password order.
     ///
     /// Used to copy a session's credentials to a new id while tracking exactly
     /// which accounts were written, so a partial copy can be rolled back.
@@ -82,8 +89,29 @@ impl SecretSnapshot {
         if let Some(passphrase) = &self.passphrase {
             entries.push((passphrase_account(id), passphrase.clone()));
         }
+        if let Some(proxy_password) = &self.proxy_password {
+            entries.push((proxy_password_account(id), proxy_password.clone()));
+        }
         entries
     }
+}
+
+/// The secret inputs of one session save. Never rendered or logged.
+#[derive(Default)]
+pub struct SecretInputs {
+    pub password: Option<SecretString>,
+    pub passphrase: Option<SecretString>,
+    pub proxy_password: Option<SecretString>,
+    /// Whether the saved/new session has an active proxy username. A disabled
+    /// proxy must not leave its old password behind.
+    pub proxy_auth_enabled: bool,
+    /// Whether the stored session previously had an active proxy username.
+    /// Used to skip an unnecessary vault delete (and snapshot) for sessions
+    /// that never had proxy credentials.
+    pub proxy_auth_previously_enabled: bool,
+    pub clear_password: bool,
+    pub clear_passphrase: bool,
+    pub clear_proxy_password: bool,
 }
 
 /// Treat an empty string as "no secret", per the "empty = None" convention.
@@ -96,22 +124,30 @@ fn non_empty(secret: Option<SecretString>) -> Option<SecretString> {
 /// This is pure: it never touches a [`CredentialStore`]. The caller applies
 /// the returned operations (deletes first, then sets) via
 /// [`apply_secret_changes`].
-#[allow(clippy::too_many_arguments)]
 pub fn plan_secret_changes(
     mode: SecretMode,
     session_id: &str,
     old_auth: Option<AuthType>,
     new_auth: AuthType,
-    password: Option<SecretString>,
-    passphrase: Option<SecretString>,
-    clear_password: bool,
-    clear_passphrase: bool,
+    inputs: SecretInputs,
 ) -> Result<SecretChanges, SecretError> {
+    let SecretInputs {
+        password,
+        passphrase,
+        proxy_password,
+        proxy_auth_enabled,
+        proxy_auth_previously_enabled,
+        clear_password,
+        clear_passphrase,
+        clear_proxy_password,
+    } = inputs;
     let password = non_empty(password);
     let passphrase = non_empty(passphrase);
+    let proxy_password = non_empty(proxy_password);
 
     let pw_account = password_account(session_id);
     let pp_account = passphrase_account(session_id);
+    let proxy_account = proxy_password_account(session_id);
 
     let mut changes = SecretChanges {
         set: Vec::new(),
@@ -171,6 +207,18 @@ pub fn plan_secret_changes(
         },
     }
 
+    if !proxy_auth_enabled {
+        // Only remove a credential that could exist. This keeps note/color
+        // edits from touching the vault at all.
+        if mode == SecretMode::Update && proxy_auth_previously_enabled {
+            changes.delete.push(proxy_account);
+        }
+    } else if let Some(proxy_password) = proxy_password {
+        changes.set.push((proxy_account, proxy_password));
+    } else if clear_proxy_password {
+        changes.delete.push(proxy_account);
+    }
+
     Ok(changes)
 }
 
@@ -181,9 +229,11 @@ pub fn snapshot_secrets(
 ) -> Result<SecretSnapshot, VaultError> {
     let password = vault.get(&password_account(id))?;
     let passphrase = vault.get(&passphrase_account(id))?;
+    let proxy_password = vault.get(&proxy_password_account(id))?;
     Ok(SecretSnapshot {
         password,
         passphrase,
+        proxy_password,
     })
 }
 
@@ -212,6 +262,7 @@ pub fn restore_secrets(
 ) -> Result<(), VaultError> {
     restore_one(vault, &password_account(id), &snapshot.password)?;
     restore_one(vault, &passphrase_account(id), &snapshot.passphrase)?;
+    restore_one(vault, &proxy_password_account(id), &snapshot.proxy_password)?;
     Ok(())
 }
 
@@ -229,11 +280,12 @@ fn restore_one(
 #[cfg(test)]
 mod tests {
     use super::{
-        SecretChanges, SecretError, SecretMode, apply_secret_changes, plan_secret_changes,
-        restore_secrets, snapshot_secrets,
+        SecretChanges, SecretError, SecretInputs, SecretMode, apply_secret_changes,
+        plan_secret_changes, restore_secrets, snapshot_secrets,
     };
     use crate::vault::{
         CredentialStore, MemoryCredentialStore, passphrase_account, password_account,
+        proxy_password_account,
     };
     use quickshell_store::AuthType;
     use secrecy::{ExposeSecret, SecretString};
@@ -245,10 +297,7 @@ mod tests {
             "s-1",
             None,
             AuthType::Password,
-            None,
-            None,
-            false,
-            false,
+            SecretInputs::default(),
         )
         .unwrap_err();
         assert!(matches!(err, SecretError::PasswordRequired));
@@ -261,10 +310,10 @@ mod tests {
             "s-1",
             Some(AuthType::Password),
             AuthType::Password,
-            None,
-            None,
-            false,
-            false,
+            SecretInputs {
+                proxy_auth_enabled: true,
+                ..Default::default()
+            },
         )
         .unwrap();
         assert!(changes.set.is_empty());
@@ -278,10 +327,10 @@ mod tests {
             "s-1",
             Some(AuthType::Password),
             AuthType::Password,
-            Some(SecretString::from("new".to_owned())),
-            None,
-            false,
-            false,
+            SecretInputs {
+                password: Some(SecretString::from("new".to_owned())),
+                ..Default::default()
+            },
         )
         .unwrap();
         assert_eq!(changes.set.len(), 1);
@@ -295,10 +344,10 @@ mod tests {
             "s-1",
             Some(AuthType::Password),
             AuthType::Key,
-            None,
-            None,
-            false,
-            false,
+            SecretInputs {
+                proxy_auth_enabled: true,
+                ..Default::default()
+            },
         )
         .unwrap();
         assert_eq!(changes.delete, vec!["session:s-1:password".to_owned()]);
@@ -311,10 +360,7 @@ mod tests {
             "s-1",
             Some(AuthType::Key),
             AuthType::Password,
-            None,
-            None,
-            false,
-            false,
+            SecretInputs::default(),
         )
         .unwrap_err();
         assert!(matches!(err, SecretError::PasswordRequired));
@@ -327,13 +373,97 @@ mod tests {
             "s-1",
             Some(AuthType::Password),
             AuthType::Password,
-            None,
-            None,
-            true,
-            false,
+            SecretInputs {
+                clear_password: true,
+                ..Default::default()
+            },
         )
         .unwrap_err();
         assert!(matches!(err, SecretError::PasswordRequired));
+    }
+
+    #[test]
+    fn proxy_password_is_set_replaced_cleared_and_removed_with_proxy() {
+        let create = plan_secret_changes(
+            SecretMode::Create,
+            "s-1",
+            None,
+            AuthType::Password,
+            SecretInputs {
+                password: Some(SecretString::from("pw")),
+                proxy_password: Some(SecretString::from("proxy-pw")),
+                proxy_auth_enabled: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            create
+                .set
+                .iter()
+                .any(|(a, s)| a == "session:s-1:proxy-password" && s.expose_secret() == "proxy-pw")
+        );
+
+        let clear = plan_secret_changes(
+            SecretMode::Update,
+            "s-1",
+            Some(AuthType::Password),
+            AuthType::Password,
+            SecretInputs {
+                clear_proxy_password: true,
+                proxy_auth_enabled: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            clear
+                .delete
+                .iter()
+                .any(|a| a == "session:s-1:proxy-password")
+        );
+
+        let disabled = plan_secret_changes(
+            SecretMode::Update,
+            "s-1",
+            Some(AuthType::Password),
+            AuthType::Password,
+            SecretInputs {
+                proxy_auth_enabled: false,
+                proxy_auth_previously_enabled: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            disabled
+                .delete
+                .iter()
+                .any(|a| a == "session:s-1:proxy-password")
+        );
+    }
+
+    #[test]
+    fn snapshot_restore_and_entries_include_proxy_password() {
+        let vault = MemoryCredentialStore::default();
+        vault
+            .set(
+                &proxy_password_account("s-1"),
+                &SecretString::from("proxy-pw"),
+            )
+            .unwrap();
+        let snapshot = snapshot_secrets(&vault, "s-1").unwrap();
+        assert_eq!(snapshot.entries("s-2").len(), 1);
+        vault.delete(&proxy_password_account("s-1")).unwrap();
+        restore_secrets(&vault, "s-1", &snapshot).unwrap();
+        assert_eq!(
+            vault
+                .get(&proxy_password_account("s-1"))
+                .unwrap()
+                .unwrap()
+                .expose_secret(),
+            "proxy-pw"
+        );
     }
 
     #[test]

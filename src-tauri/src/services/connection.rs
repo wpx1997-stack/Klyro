@@ -9,21 +9,34 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use quickshell_core::{AuthMethod, ConnectConfig, CoreError, KnownHosts, SshClient};
-use quickshell_store::{AuthType, ProxyType, Session, Store};
+use quickshell_core::{
+    AuthMethod, ConnectConfig, ConnectionChain, KnownHosts, ProxyConfig, ProxyKind, SshClient,
+};
+use quickshell_store::{AuthType, Forward, ProxyType, Session, Store};
 use secrecy::SecretString;
 
 use crate::dto::{TestConnectionRequest, TestConnectionResult};
 use crate::error::CommandError;
 use crate::state::AppPaths;
-use crate::vault::{CredentialStore, passphrase_account, password_account};
+use crate::vault::{CredentialStore, passphrase_account, password_account, proxy_password_account};
+
+/// Everything needed to establish one saved session's SSH connection. The
+/// forwarding host and the terminal share this snapshot.
+#[derive(Debug)]
+pub struct ConnectionPlan {
+    pub session_id: String,
+    pub session_name: String,
+    pub forwards: Vec<Forward>,
+    pub chain: ConnectionChain,
+    pub timeout_seconds: u64,
+    pub known_hosts: KnownHosts,
+}
 
 /// Tests an SSH connection and reports its latency.
 ///
 /// The global `lock` is held for the whole network phase to serialize
-/// known_hosts writes. The SQLite `store` mutex is never held across an
-/// `.await`: the store is only touched after a successful test, via
-/// `spawn_blocking`.
+/// known_hosts writes. Secret resolution happens on the blocking pool before
+/// the network phase.
 pub async fn test(
     store: Arc<Mutex<Store>>,
     vault: Arc<dyn CredentialStore>,
@@ -31,70 +44,278 @@ pub async fn test(
     lock: &tokio::sync::Mutex<()>,
     request: TestConnectionRequest,
 ) -> Result<TestConnectionResult, CommandError> {
-    // Reject unsupported configurations before touching secrets or the network.
-    if request.proxy_type != ProxyType::None {
-        return Err(CommandError::new("unsupported", "测试连接暂不支持代理"));
-    }
-    if request
-        .jump_host
-        .as_deref()
-        .is_some_and(|jump| !jump.trim().is_empty())
-    {
-        return Err(CommandError::new("unsupported", "测试连接暂不支持跳板机"));
-    }
-
-    let host = request.host.clone();
-    let port = request.port;
-    let user = request.user.clone();
-    let timeout = request.timeout_seconds.clamp(1, 120);
-
-    // Resolve secret material before any network activity. Credential-store
-    // reads can block (OS keychain / Credential Manager), so they run on the
-    // blocking pool instead of stalling an async worker.
-    let auth = resolve_auth_off_thread(request.clone(), Arc::clone(&vault)).await?;
-
-    // Serialize known_hosts writes for the whole test.
-    let _guard = lock.lock().await;
-
-    let config = ConnectConfig {
-        host: host.clone(),
-        port,
-        user: user.clone(),
-        auth,
-        proxy: None,
-        keepalive: None,
-    };
     let known_hosts = KnownHosts {
         path: paths.known_hosts.clone(),
-        trust_new: request.trust_new_host,
-        trusted: Vec::new(),
+        trust_new: false,
+        trusted: request.trusted_hosts.clone(),
     };
+    let plan = resolve_test_plan(Arc::clone(&store), vault, request.clone(), known_hosts).await?;
+    let host = plan.chain.target.host.clone();
+    let port = plan.chain.target.port;
 
-    // The timeout only covers the network phase, after secret resolution.
     let started = Instant::now();
-    let outcome = tokio::time::timeout(Duration::from_secs(timeout), async move {
-        let mut client = SshClient::connect(&config, known_hosts).await?;
-        client.exec("true").await?;
-        Ok::<(), CoreError>(())
-    })
-    .await;
+    let mut client = connect_plan(&plan, lock).await?;
+    client.exec("true").await?;
+    let latency_ms = started.elapsed().as_millis();
 
-    match outcome {
-        Ok(Ok(())) => {
-            let latency_ms = started.elapsed().as_millis();
-            if let Some(session_id) = request.session_id {
-                touch_last_connected(Arc::clone(&store), session_id).await;
+    if let Some(session_id) = request.session_id {
+        touch_last_connected(Arc::clone(&store), session_id).await;
+    }
+    Ok(TestConnectionResult {
+        ok: true,
+        latency_ms,
+        host,
+        port,
+    })
+}
+
+/// Resolves a saved session and its jump chain into a connection plan.
+pub async fn resolve_saved_plan(
+    store: Arc<Mutex<Store>>,
+    vault: Arc<dyn CredentialStore>,
+    session_id: String,
+    known_hosts: KnownHosts,
+) -> Result<ConnectionPlan, CommandError> {
+    tokio::task::spawn_blocking(move || {
+        let (target, jumps) = {
+            let store = store
+                .lock()
+                .map_err(|_| CommandError::internal("存储锁不可用"))?;
+            let target = store.get_session(&session_id)?;
+            let mut jumps = Vec::with_capacity(target.jump_sessions.len());
+            for jump_id in &target.jump_sessions {
+                let jump = store.get_session(jump_id).map_err(|error| {
+                    if matches!(error, quickshell_store::StoreError::NotFound) {
+                        CommandError::new("invalid_input", "跳板机会话不存在")
+                    } else {
+                        CommandError::from(error)
+                    }
+                })?;
+                jumps.push(jump);
             }
-            Ok(TestConnectionResult {
-                ok: true,
-                latency_ms,
-                host,
-                port,
-            })
+            (target, jumps)
+        };
+
+        saved_plan(target, jumps, vault.as_ref(), known_hosts)
+    })
+    .await
+    .map_err(|_| CommandError::internal("读取连接配置失败"))?
+}
+
+/// Resolves the current editor form into a plan for a connection test.
+pub async fn resolve_test_plan(
+    store: Arc<Mutex<Store>>,
+    vault: Arc<dyn CredentialStore>,
+    request: TestConnectionRequest,
+    known_hosts: KnownHosts,
+) -> Result<ConnectionPlan, CommandError> {
+    tokio::task::spawn_blocking(move || {
+        let jumps = {
+            let store = store
+                .lock()
+                .map_err(|_| CommandError::internal("存储锁不可用"))?;
+            let mut jumps = Vec::with_capacity(request.jump_sessions.len());
+            for jump_id in &request.jump_sessions {
+                if request.session_id.as_deref() == Some(jump_id.as_str()) {
+                    return Err(CommandError::new(
+                        "invalid_input",
+                        "不能把当前会话设为跳板机",
+                    ));
+                }
+                let jump = store.get_session(jump_id).map_err(|error| {
+                    if matches!(error, quickshell_store::StoreError::NotFound) {
+                        CommandError::new("invalid_input", "跳板机会话不存在")
+                    } else {
+                        CommandError::from(error)
+                    }
+                })?;
+                jumps.push(jump);
+            }
+            jumps
+        };
+        let target = test_target_config(&request, vault.as_ref())?;
+        let mut chain = ConnectionChain {
+            jumps: Vec::with_capacity(jumps.len()),
+            target,
+        };
+        for jump in &jumps {
+            chain
+                .jumps
+                .push(saved_connect_config(jump, vault.as_ref())?);
         }
-        Ok(Err(core)) => Err(CommandError::from_core(core)),
+        Ok(ConnectionPlan {
+            session_id: request.session_id.clone().unwrap_or_default(),
+            session_name: "测试连接".into(),
+            forwards: Vec::new(),
+            chain,
+            timeout_seconds: request.timeout_seconds.clamp(1, 120),
+            known_hosts,
+        })
+    })
+    .await
+    .map_err(|_| CommandError::internal("读取连接配置失败"))?
+}
+
+/// Connects a resolved plan under the plan's timeout and the shared
+/// known_hosts lock.
+pub async fn connect_plan(
+    plan: &ConnectionPlan,
+    known_hosts_lock: &tokio::sync::Mutex<()>,
+) -> Result<SshClient, CommandError> {
+    let _guard = known_hosts_lock.lock().await;
+    match tokio::time::timeout(
+        Duration::from_secs(plan.timeout_seconds),
+        SshClient::connect_chain(&plan.chain, plan.known_hosts.clone()),
+    )
+    .await
+    {
+        Ok(Ok(client)) => Ok(client),
+        Ok(Err(error)) => Err(CommandError::from_core(error)),
         Err(_) => Err(CommandError::new("timeout", "连接超时")),
     }
+}
+
+fn saved_plan(
+    target: Session,
+    jumps: Vec<Session>,
+    vault: &dyn CredentialStore,
+    known_hosts: KnownHosts,
+) -> Result<ConnectionPlan, CommandError> {
+    if jumps.len() > 10 {
+        return Err(CommandError::new("invalid_input", "跳板机最多 10 跳"));
+    }
+    let mut chain = ConnectionChain {
+        jumps: Vec::with_capacity(jumps.len()),
+        target: saved_connect_config(&target, vault)?,
+    };
+    for jump in &jumps {
+        chain.jumps.push(saved_connect_config(jump, vault)?);
+    }
+    Ok(ConnectionPlan {
+        session_id: target.id,
+        session_name: target.name,
+        forwards: target.forwards,
+        chain,
+        timeout_seconds: target.timeout.clamp(1, 120) as u64,
+        known_hosts,
+    })
+}
+
+fn saved_connect_config(
+    session: &Session,
+    vault: &dyn CredentialStore,
+) -> Result<ConnectConfig, CommandError> {
+    let auth = resolve_session_auth(session, vault)?;
+    let proxy = session_proxy_config(session, vault)?;
+    Ok(ConnectConfig {
+        host: session.host.clone(),
+        port: session.port as u16,
+        user: session.user.clone(),
+        auth,
+        proxy,
+        keepalive: Some(Duration::from_secs(session.keepalive.clamp(1, 3600) as u64)),
+    })
+}
+
+fn session_proxy_config(
+    session: &Session,
+    vault: &dyn CredentialStore,
+) -> Result<Option<ProxyConfig>, CommandError> {
+    let kind = match session.proxy_type {
+        ProxyType::None => return Ok(None),
+        ProxyType::Http => ProxyKind::Http,
+        ProxyType::Socks5 => ProxyKind::Socks5,
+    };
+    let host = non_empty(session.proxy_host.clone())
+        .ok_or_else(|| CommandError::new("invalid_input", "代理主机不能为空"))?;
+    let port = session
+        .proxy_port
+        .filter(|port| (1..=65535).contains(port))
+        .ok_or_else(|| CommandError::new("invalid_input", "代理端口必须在 1–65535 之间"))?
+        as u16;
+    let username = non_empty(session.proxy_username.clone());
+    let password = if username.is_some() {
+        vault.get(&proxy_password_account(&session.id))?
+    } else {
+        None
+    };
+    Ok(Some(ProxyConfig {
+        kind,
+        host,
+        port,
+        username,
+        password,
+    }))
+}
+
+fn test_target_config(
+    request: &TestConnectionRequest,
+    vault: &dyn CredentialStore,
+) -> Result<ConnectConfig, CommandError> {
+    let host = request.host.trim();
+    if host.is_empty() {
+        return Err(CommandError::new("invalid_input", "主机不能为空"));
+    }
+    if request.port == 0 {
+        return Err(CommandError::new(
+            "invalid_input",
+            "端口必须在 1–65535 之间",
+        ));
+    }
+    if request.user.trim().is_empty() {
+        return Err(CommandError::new("invalid_input", "用户名不能为空"));
+    }
+    let auth = resolve_auth(request, vault)?;
+    let proxy = test_proxy_config(request, vault)?;
+    Ok(ConnectConfig {
+        host: host.to_owned(),
+        port: request.port,
+        user: request.user.trim().to_owned(),
+        auth,
+        proxy,
+        keepalive: None,
+    })
+}
+
+fn test_proxy_config(
+    request: &TestConnectionRequest,
+    vault: &dyn CredentialStore,
+) -> Result<Option<ProxyConfig>, CommandError> {
+    let kind = match request.proxy_type {
+        ProxyType::None => return Ok(None),
+        ProxyType::Http => ProxyKind::Http,
+        ProxyType::Socks5 => ProxyKind::Socks5,
+    };
+    let host = non_empty(request.proxy_host.clone())
+        .ok_or_else(|| CommandError::new("invalid_input", "代理主机不能为空"))?;
+    let port = request
+        .proxy_port
+        .filter(|port| (1..=65535).contains(port))
+        .ok_or_else(|| CommandError::new("invalid_input", "代理端口必须在 1–65535 之间"))?
+        as u16;
+    let username = non_empty(request.proxy_username.clone());
+    let password = if username.is_some() {
+        match non_empty(request.proxy_password.clone()) {
+            Some(password) => Some(SecretString::from(password)),
+            None => match &request.session_id {
+                Some(session_id) => vault.get(&proxy_password_account(session_id))?,
+                None => None,
+            },
+        }
+    } else {
+        None
+    };
+    Ok(Some(ProxyConfig {
+        kind,
+        host,
+        port,
+        username,
+        password,
+    }))
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.filter(|value| !value.trim().is_empty())
 }
 
 /// Resolves the [`AuthMethod`] for a saved session, reading its secret from the
@@ -129,6 +350,7 @@ pub fn resolve_session_auth(
 }
 
 /// Runs [`resolve_session_auth`] on the blocking pool.
+#[cfg(test)]
 pub async fn resolve_session_auth_off_thread(
     session: Session,
     vault: Arc<dyn CredentialStore>,
@@ -141,6 +363,7 @@ pub async fn resolve_session_auth_off_thread(
 /// Resolves the [`AuthMethod`] without blocking the async runtime: all
 /// credential-store reads happen inside [`tokio::task::spawn_blocking`]. A
 /// join failure maps to `internal` and never includes secret material.
+#[cfg(test)]
 async fn resolve_auth_off_thread(
     request: TestConnectionRequest,
     vault: Arc<dyn CredentialStore>,
@@ -236,12 +459,15 @@ mod tests {
     use crate::dto::TestConnectionRequest;
     use crate::error::CommandError;
     use crate::state::AppPaths;
-    use crate::vault::{CredentialStore, MemoryCredentialStore, passphrase_account};
-    use quickshell_core::{AuthMethod, CoreError};
+    use crate::vault::{
+        CredentialStore, MemoryCredentialStore, passphrase_account, password_account,
+    };
+    use quickshell_core::{AuthMethod, CoreError, KnownHosts};
     use quickshell_store::{AuthType, ProxyType, Store};
     use secrecy::{ExposeSecret, SecretString};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
     use tempfile::TempDir;
 
     fn sample_request() -> TestConnectionRequest {
@@ -254,10 +480,14 @@ mod tests {
             key_path: None,
             password: Some("qs-test".into()),
             passphrase: None,
-            trust_new_host: false,
             timeout_seconds: 10,
             proxy_type: ProxyType::None,
-            jump_host: None,
+            proxy_host: None,
+            proxy_port: None,
+            proxy_username: None,
+            proxy_password: None,
+            jump_sessions: Vec::new(),
+            trusted_hosts: Vec::new(),
         }
     }
 
@@ -347,33 +577,174 @@ mod tests {
         assert_eq!(err.code, "invalid_input");
     }
 
-    #[tokio::test]
-    async fn rejects_proxy_and_jump_host_as_unsupported() {
-        let mut req = sample_request();
-        req.proxy_type = ProxyType::Http;
-        let err = test(
-            store_handle(),
-            vault_handle(),
-            paths(),
-            &known_hosts_lock(),
-            req,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err.code, "unsupported");
+    fn saved_input(host: &str, jump_sessions: Vec<&str>) -> quickshell_store::SessionInput {
+        quickshell_store::SessionInput {
+            name: host.into(),
+            folder_id: None,
+            host: host.into(),
+            port: 22,
+            user: "qs".into(),
+            auth_type: AuthType::Password,
+            key_path: None,
+            proxy_type: ProxyType::None,
+            proxy_host: None,
+            proxy_port: None,
+            proxy_username: None,
+            jump_host: None,
+            jump_sessions: jump_sessions.into_iter().map(String::from).collect(),
+            keepalive: 30,
+            timeout: 10,
+            auto_reconnect: true,
+            default_path: None,
+            start_command: None,
+            log_enabled: false,
+            tags: vec![],
+            note: None,
+            color: "blue".into(),
+            favorite: false,
+            forwards: vec![],
+        }
+    }
 
-        let mut req = sample_request();
-        req.jump_host = Some("ops@10.0.0.5".into());
-        let err = test(
-            store_handle(),
-            vault_handle(),
-            paths(),
-            &known_hosts_lock(),
-            req,
+    fn known_hosts() -> KnownHosts {
+        KnownHosts {
+            path: temp_dir().path().join("known_hosts"),
+            trust_new: false,
+            trusted: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn saved_plan_includes_ordered_jumps_and_proxy_credentials() {
+        let mut store = Store::open_in_memory().unwrap();
+        store
+            .create_session("jump-b", &saved_input("jump-b.invalid", vec![]))
+            .unwrap();
+        store
+            .create_session("jump-a", &saved_input("jump-a.invalid", vec!["jump-b"]))
+            .unwrap();
+        let mut target = saved_input("target.invalid", vec!["jump-b", "jump-a"]);
+        target.proxy_type = ProxyType::Http;
+        target.proxy_host = Some("proxy.invalid".into());
+        target.proxy_port = Some(3128);
+        target.proxy_username = Some("proxy-user".into());
+        store.create_session("target", &target).unwrap();
+
+        let vault = MemoryCredentialStore::default();
+        for id in ["jump-b", "jump-a", "target"] {
+            vault
+                .set(
+                    &password_account(id),
+                    &SecretString::from("password".to_owned()),
+                )
+                .unwrap();
+        }
+        vault
+            .set(
+                &crate::vault::proxy_password_account("target"),
+                &SecretString::from("proxy-secret".to_owned()),
+            )
+            .unwrap();
+
+        let plan = super::resolve_saved_plan(
+            Arc::new(Mutex::new(store)),
+            Arc::new(vault),
+            "target".into(),
+            known_hosts(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(plan.chain.jumps.len(), 2);
+        assert_eq!(plan.chain.jumps[0].host, "jump-b.invalid");
+        assert_eq!(plan.chain.jumps[1].host, "jump-a.invalid");
+        assert_eq!(plan.chain.jumps[1].keepalive, Some(Duration::from_secs(30)));
+        let proxy = plan.chain.target.proxy.as_ref().unwrap();
+        assert_eq!(proxy.host, "proxy.invalid");
+        assert_eq!(proxy.username.as_deref(), Some("proxy-user"));
+        assert_eq!(
+            proxy.password.as_ref().unwrap().expose_secret(),
+            "proxy-secret"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_plan_uses_typed_proxy_password_or_stored_fallback() {
+        let store = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+        vault
+            .set(
+                &crate::vault::proxy_password_account("s-1"),
+                &SecretString::from("stored-proxy".to_owned()),
+            )
+            .unwrap();
+
+        let mut request = sample_request();
+        request.session_id = Some("s-1".into());
+        request.proxy_type = ProxyType::Socks5;
+        request.proxy_host = Some("proxy.invalid".into());
+        request.proxy_port = Some(1080);
+        request.proxy_username = Some("proxy-user".into());
+
+        let plan = super::resolve_test_plan(
+            Arc::new(Mutex::new(store)),
+            Arc::new(vault),
+            request.clone(),
+            known_hosts(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            plan.chain
+                .target
+                .proxy
+                .as_ref()
+                .unwrap()
+                .password
+                .as_ref()
+                .unwrap()
+                .expose_secret(),
+            "stored-proxy"
+        );
+
+        request.proxy_password = Some("typed-proxy".into());
+        let plan = super::resolve_test_plan(
+            Arc::new(Mutex::new(Store::open_in_memory().unwrap())),
+            Arc::new(MemoryCredentialStore::default()),
+            request,
+            known_hosts(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            plan.chain
+                .target
+                .proxy
+                .as_ref()
+                .unwrap()
+                .password
+                .as_ref()
+                .unwrap()
+                .expose_secret(),
+            "typed-proxy"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_plan_rejects_an_incomplete_proxy() {
+        let mut request = sample_request();
+        request.proxy_type = ProxyType::Http;
+        request.proxy_host = Some("  ".into());
+        request.proxy_port = Some(3128);
+        let error = super::resolve_test_plan(
+            Arc::new(Mutex::new(Store::open_in_memory().unwrap())),
+            Arc::new(MemoryCredentialStore::default()),
+            request,
+            known_hosts(),
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code, "unsupported");
+        assert_eq!(error.code, "invalid_input");
     }
 
     #[tokio::test]

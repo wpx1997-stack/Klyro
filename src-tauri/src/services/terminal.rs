@@ -9,16 +9,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use quickshell_core::{
-    ConnectConfig, KnownHosts, SshClient, TerminalOutput, TerminalReader, TerminalWriter,
-    normalize_terminal_size,
+    KnownHosts, TerminalOutput, TerminalReader, TerminalWriter, normalize_terminal_size,
 };
-use quickshell_store::{ProxyType, Session, Store};
+use quickshell_store::{Session, Store};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::mpsc;
 
 use crate::dto::{ConnectSessionRequest, ConnectSessionResult};
 use crate::error::CommandError;
-use crate::services::connection::resolve_session_auth_off_thread;
+use crate::services::connection::{connect_plan, resolve_saved_plan};
 use crate::state::AppPaths;
 use crate::tail::LogTailManager;
 use crate::terminal::{
@@ -33,25 +32,8 @@ pub fn clamp_size(cols: u32, rows: u32) -> (u32, u32) {
     normalize_terminal_size(cols, rows)
 }
 
-/// Rejects session configurations M2 cannot open a terminal for.
-///
-/// Runs before any secret is read or the network is touched.
 fn should_record(log_override: Option<bool>, session_log_enabled: bool) -> bool {
     log_override.unwrap_or(session_log_enabled)
-}
-
-fn ensure_supported(session: &Session) -> Result<(), CommandError> {
-    if session.proxy_type != ProxyType::None {
-        return Err(CommandError::new("unsupported", "打开终端暂不支持代理"));
-    }
-    if session
-        .jump_host
-        .as_deref()
-        .is_some_and(|jump| !jump.trim().is_empty())
-    {
-        return Err(CommandError::new("unsupported", "打开终端暂不支持跳板机"));
-    }
-    Ok(())
 }
 
 /// Opens a PTY for a saved session and starts streaming its output.
@@ -79,38 +61,30 @@ pub async fn connect(
     let (cols, rows) = clamp_size(request.cols, request.rows);
     let logs_root = paths.logs.clone();
     let session = load_session(Arc::clone(&store), request.session_id.clone()).await?;
-    ensure_supported(&session)?;
 
-    let timeout_seconds = session.timeout.clamp(1, 120) as u64;
-    let auth = resolve_session_auth_off_thread(session.clone(), Arc::clone(&vault)).await?;
-
-    let config = ConnectConfig {
-        host: session.host.clone(),
-        port: session.port as u16,
-        user: session.user.clone(),
-        auth,
-        proxy: None,
-        keepalive: None,
-    };
     let known_hosts = KnownHosts {
         path: paths.known_hosts,
-        trust_new: request.trust_new_host,
-        trusted: Vec::new(),
+        trust_new: false,
+        trusted: request.trusted_hosts.clone(),
     };
-
-    let (client, terminal) = {
-        let _guard = known_hosts_lock.lock().await;
-        match tokio::time::timeout(Duration::from_secs(timeout_seconds), async move {
-            let client = SshClient::connect(&config, known_hosts).await?;
-            let terminal = client.open_terminal(cols, rows).await?;
-            Ok::<_, quickshell_core::CoreError>((client, terminal))
-        })
-        .await
-        {
-            Ok(Ok(pair)) => pair,
-            Ok(Err(error)) => return Err(CommandError::from_core(error)),
-            Err(_) => return Err(CommandError::new("timeout", "连接超时")),
-        }
+    let plan = resolve_saved_plan(
+        Arc::clone(&store),
+        Arc::clone(&vault),
+        session.id.clone(),
+        known_hosts,
+    )
+    .await?;
+    let timeout_seconds = plan.timeout_seconds;
+    let client = connect_plan(&plan, known_hosts_lock).await?;
+    let terminal = match tokio::time::timeout(
+        Duration::from_secs(timeout_seconds),
+        client.open_terminal(cols, rows),
+    )
+    .await
+    {
+        Ok(Ok(terminal)) => terminal,
+        Ok(Err(error)) => return Err(CommandError::from_core(error)),
+        Err(_) => return Err(CommandError::new("timeout", "连接超时")),
     };
 
     let terminal_id = uuid::Uuid::new_v4().to_string();
@@ -303,49 +277,16 @@ mod tests {
     use std::time::Duration;
 
     use quickshell_core::CoreError;
-    use quickshell_store::{AuthType, ProxyType, Session, SessionInput, Store};
+    use quickshell_store::{AuthType, ProxyType, SessionInput, Store};
     use secrecy::SecretString;
     use tauri::ipc::{Channel, InvokeResponseBody};
 
-    use super::{clamp_size, connect, ensure_supported, should_record};
+    use super::{clamp_size, connect, should_record};
     use crate::dto::ConnectSessionRequest;
     use crate::error::CommandError;
     use crate::state::AppPaths;
     use crate::terminal::{TerminalCommand, TerminalEvent, TerminalManager};
     use crate::vault::{CredentialStore, MemoryCredentialStore, password_account};
-
-    fn sample_session() -> Session {
-        Session {
-            id: "s-1".into(),
-            name: "web".into(),
-            folder_id: None,
-            host: "127.0.0.1".into(),
-            port: 2222,
-            user: "qs".into(),
-            auth_type: AuthType::Password,
-            key_path: None,
-            proxy_type: ProxyType::None,
-            proxy_host: None,
-            proxy_port: None,
-            proxy_username: None,
-            jump_host: None,
-            jump_sessions: vec![],
-            keepalive: 30,
-            timeout: 10,
-            auto_reconnect: true,
-            default_path: None,
-            start_command: None,
-            log_enabled: false,
-            tags: vec![],
-            note: None,
-            color: "blue".into(),
-            favorite: false,
-            last_connected_at: None,
-            created_at: "t".into(),
-            updated_at: "t".into(),
-            forwards: vec![],
-        }
-    }
 
     #[test]
     fn terminal_size_clamps_command() {
@@ -361,21 +302,6 @@ mod tests {
         assert!(!should_record(None, false));
         assert!(should_record(Some(true), false));
         assert!(!should_record(Some(false), true));
-    }
-
-    #[test]
-    fn terminal_request_rejects_proxy_and_jump_host_as_unsupported() {
-        let mut session = sample_session();
-        session.proxy_type = ProxyType::Http;
-        assert_eq!(ensure_supported(&session).unwrap_err().code, "unsupported");
-
-        let mut session = sample_session();
-        session.jump_host = Some("ops@10.0.0.5".into());
-        assert_eq!(ensure_supported(&session).unwrap_err().code, "unsupported");
-
-        let mut session = sample_session();
-        session.jump_host = Some("   ".into());
-        assert!(ensure_supported(&session).is_ok());
     }
 
     #[test]
@@ -500,7 +426,7 @@ mod tests {
                 session_id: session.id.clone(),
                 cols: 0,
                 rows: 999,
-                trust_new_host: true,
+                trusted_hosts: Vec::new(),
                 log_override: None,
             },
             on_data,

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use quickshell_core::{DirListing, RemoteEntry, TextEncoding, TextFile};
+use quickshell_core::{DirListing, RemoteEntry, TextEncoding, TextFile, TrustedHostKey};
 use quickshell_store::{
     AuthType, Folder, Forward, ForwardInput, ForwardType, ProxyType, Session, SessionInput, Snippet,
 };
@@ -326,10 +326,17 @@ pub struct TestConnectionRequest {
     pub key_path: Option<String>,
     pub password: Option<String>,
     pub passphrase: Option<String>,
-    pub trust_new_host: bool,
     pub timeout_seconds: u64,
     pub proxy_type: ProxyType,
-    pub jump_host: Option<String>,
+    pub proxy_host: Option<String>,
+    pub proxy_port: Option<i64>,
+    #[serde(default)]
+    pub proxy_username: Option<String>,
+    pub proxy_password: Option<String>,
+    #[serde(default)]
+    pub jump_sessions: Vec<String>,
+    #[serde(default)]
+    pub trusted_hosts: Vec<TrustedHostKey>,
 }
 
 impl TestConnectionRequest {
@@ -363,7 +370,8 @@ pub struct ConnectSessionRequest {
     pub session_id: String,
     pub cols: u32,
     pub rows: u32,
-    pub trust_new_host: bool,
+    #[serde(default)]
+    pub trusted_hosts: Vec<TrustedHostKey>,
     /// Manual logging intent for this tab; `None` uses the session setting.
     #[serde(default)]
     pub log_override: Option<bool>,
@@ -534,18 +542,18 @@ mod tests {
     #[test]
     fn connect_session_dtos_use_camel_case_fields() {
         let request: ConnectSessionRequest = serde_json::from_str(
-            r#"{"sessionId":"s-1","cols":120,"rows":40,"trustNewHost":true,"logOverride":true}"#,
+            r#"{"sessionId":"s-1","cols":120,"rows":40,"trustedHosts":[{"host":"j","port":22,"fingerprint":"SHA256:x"}],"logOverride":true}"#,
         )
         .unwrap();
         assert_eq!(request.session_id, "s-1");
         assert_eq!(request.cols, 120);
         assert_eq!(request.rows, 40);
-        assert!(request.trust_new_host);
+        assert_eq!(request.trusted_hosts.len(), 1);
         assert_eq!(request.log_override, Some(true));
 
         let request: ConnectSessionRequest =
-            serde_json::from_str(r#"{"sessionId":"s-1","cols":120,"rows":40,"trustNewHost":true}"#)
-                .unwrap();
+            serde_json::from_str(r#"{"sessionId":"s-1","cols":120,"rows":40}"#).unwrap();
+        assert!(request.trusted_hosts.is_empty());
         assert_eq!(request.log_override, None);
 
         let result = ConnectSessionResult {
@@ -559,6 +567,23 @@ mod tests {
         assert!(json.contains("\"terminalId\":\"t-1\""));
         assert!(json.contains("\"sessionId\":\"s-1\""));
         assert!(!json.contains("terminal_id"));
+    }
+
+    #[test]
+    fn test_connection_request_reads_network_fields() {
+        let request: super::TestConnectionRequest = serde_json::from_str(
+            r#"{
+                "host":"h","port":22,"user":"u","authType":"password",
+                "timeoutSeconds":10,"proxyType":"socks5","proxyHost":"p",
+                "proxyPort":1080,"proxyUsername":"pu","proxyPassword":"pp",
+                "jumpSessions":["j-1","j-2"],
+                "trustedHosts":[{"host":"j-1","port":22,"fingerprint":"SHA256:x"}]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(request.proxy_username.as_deref(), Some("pu"));
+        assert_eq!(request.jump_sessions, vec!["j-1", "j-2"]);
+        assert_eq!(request.trusted_hosts.len(), 1);
     }
 
     #[test]

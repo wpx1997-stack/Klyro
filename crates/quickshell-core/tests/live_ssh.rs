@@ -1,12 +1,15 @@
+use base64::Engine;
 use quickshell_core::{
     encode_text, join_remote, AuthMethod, CommandOutput, ConnectConfig, ConnectionChain, CoreError,
-    KnownHosts, ProgressFn, RemoteEntryKind, SshClient, TerminalOutput, TerminalReader,
-    TextEncoding, TransferCancel, MAX_TEXT_BYTES,
+    KnownHosts, ProgressFn, ProxyConfig, ProxyKind, RemoteEntryKind, SshClient, TerminalOutput,
+    TerminalReader, TextEncoding, TransferCancel, MAX_TEXT_BYTES,
 };
 use secrecy::SecretString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set for live SSH tests"))
@@ -37,6 +40,106 @@ fn known_hosts(dir: &TempDir) -> KnownHosts {
         trust_new: true,
         trusted: Vec::new(),
     }
+}
+
+async fn read_http_header(stream: &mut TcpStream) -> String {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !bytes.ends_with(b"\r\n\r\n") {
+        let read = stream.read(&mut chunk).await.unwrap();
+        assert!(read > 0, "proxy client closed before sending headers");
+        bytes.extend_from_slice(&chunk[..read]);
+    }
+    String::from_utf8(bytes).unwrap()
+}
+
+fn connect_authority(header: &str) -> (String, u16) {
+    let line = header.lines().next().unwrap();
+    let authority = line.split_whitespace().nth(1).unwrap();
+    let (host, port) = authority.rsplit_once(':').unwrap();
+    (
+        host.trim_matches(['[', ']']).to_owned(),
+        port.parse().unwrap(),
+    )
+}
+
+async fn spawn_http_proxy(username: &str, password: &str) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let expected =
+        base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
+    tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await.unwrap();
+        let header = read_http_header(&mut client).await;
+        assert!(
+            header.contains(&format!("Proxy-Authorization: Basic {expected}")),
+            "proxy did not receive Basic credentials: {header}"
+        );
+        let (host, port) = connect_authority(&header);
+        let mut upstream = TcpStream::connect((host.as_str(), port)).await.unwrap();
+        client
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .await
+            .unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+    });
+    port
+}
+
+async fn spawn_socks5_proxy(username: &str, password: &str) -> u16 {
+    let username = username.to_owned();
+    let password = password.to_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await.unwrap();
+        let mut greeting = [0u8; 2];
+        client.read_exact(&mut greeting).await.unwrap();
+        let mut methods = vec![0u8; usize::from(greeting[1])];
+        client.read_exact(&mut methods).await.unwrap();
+        assert!(methods.contains(&0x02));
+        client.write_all(&[0x05, 0x02]).await.unwrap();
+
+        let mut auth = [0u8; 2];
+        client.read_exact(&mut auth).await.unwrap();
+        let mut user = vec![0u8; usize::from(auth[1])];
+        client.read_exact(&mut user).await.unwrap();
+        let mut password_len = [0u8; 1];
+        client.read_exact(&mut password_len).await.unwrap();
+        let mut pass = vec![0u8; usize::from(password_len[0])];
+        client.read_exact(&mut pass).await.unwrap();
+        assert_eq!(user, username.as_bytes());
+        assert_eq!(pass, password.as_bytes());
+        client.write_all(&[0x01, 0x00]).await.unwrap();
+
+        let mut head = [0u8; 4];
+        client.read_exact(&mut head).await.unwrap();
+        let host = match head[3] {
+            0x01 => {
+                let mut address = [0u8; 4];
+                client.read_exact(&mut address).await.unwrap();
+                std::net::Ipv4Addr::from(address).to_string()
+            }
+            0x03 => {
+                let mut length = [0u8; 1];
+                client.read_exact(&mut length).await.unwrap();
+                let mut name = vec![0u8; usize::from(length[0])];
+                client.read_exact(&mut name).await.unwrap();
+                String::from_utf8(name).unwrap()
+            }
+            other => panic!("unexpected ATYP {other}"),
+        };
+        let mut port = [0u8; 2];
+        client.read_exact(&mut port).await.unwrap();
+        let port = u16::from_be_bytes(port);
+        let mut upstream = TcpStream::connect((host.as_str(), port)).await.unwrap();
+        client
+            .write_all(&[0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+            .await
+            .unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+    });
+    port
 }
 
 async fn read_terminal_until(reader: &mut TerminalReader, needle: &[u8]) -> Vec<u8> {
@@ -113,6 +216,48 @@ async fn jump_chain_connects_and_runs_command() {
         .expect("exec through the chain should succeed");
     assert_eq!(output.stdout, b"chain-ok");
     assert_eq!(output.exit_status, Some(0));
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn http_proxy_with_basic_auth_connects() {
+    let dir = tempfile::tempdir().unwrap();
+    let proxy_port = spawn_http_proxy("proxy-user", "proxy-pass").await;
+    let mut config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+    config.proxy = Some(ProxyConfig {
+        kind: ProxyKind::Http,
+        host: "127.0.0.1".into(),
+        port: proxy_port,
+        username: Some("proxy-user".into()),
+        password: Some(SecretString::from("proxy-pass".to_owned())),
+    });
+
+    let mut client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("HTTP proxy should connect");
+    let output = client.exec("printf 'http-proxy-ok'").await.unwrap();
+    assert_eq!(output.stdout, b"http-proxy-ok");
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn socks5_proxy_with_username_password_connects() {
+    let dir = tempfile::tempdir().unwrap();
+    let proxy_port = spawn_socks5_proxy("proxy-user", "proxy-pass").await;
+    let mut config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+    config.proxy = Some(ProxyConfig {
+        kind: ProxyKind::Socks5,
+        host: "127.0.0.1".into(),
+        port: proxy_port,
+        username: Some("proxy-user".into()),
+        password: Some(SecretString::from("proxy-pass".to_owned())),
+    });
+
+    let mut client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("SOCKS5 proxy should connect");
+    let output = client.exec("printf 'socks-proxy-ok'").await.unwrap();
+    assert_eq!(output.stdout, b"socks-proxy-ok");
 }
 
 #[tokio::test]

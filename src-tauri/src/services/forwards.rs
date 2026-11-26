@@ -355,9 +355,8 @@ impl ForwardManager {
             host.pending_starts.remove(forward_id);
             let generation = host.generation;
             let running = host.rules.get_mut(forward_id).and_then(|rule| {
-                rule.running.take().map(|running| {
+                rule.running.take().inspect(|_| {
                     rule.state = ForwardState::Stopping;
-                    running
                 })
             });
             if running.is_none()
@@ -689,7 +688,13 @@ impl ForwardManager {
                 return Err(error);
             }
         };
-        let connected_port = u16::try_from(actual_port).unwrap_or(port);
+        // russh returns the chosen port only when the request used port 0; for
+        // a fixed request it returns 0, so keep the requested port.
+        let connected_port = if port == 0 {
+            u16::try_from(actual_port).unwrap_or(0)
+        } else {
+            port
+        };
         if connected_port != port
             && let Ok(mut routes) = routes.lock()
             && let Some(sender) = routes.remove(&port)
@@ -1072,10 +1077,7 @@ mod tests {
             let (client, mut server) = tokio::io::duplex(64 * 1024);
             tokio::spawn(async move {
                 let mut buffer = vec![0u8; 8192];
-                loop {
-                    let Ok(read) = server.read(&mut buffer).await else {
-                        break;
-                    };
+                while let Ok(read) = server.read(&mut buffer).await {
                     if read == 0 {
                         break;
                     }
@@ -1354,10 +1356,7 @@ mod tests {
         let task = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut buffer = vec![0u8; 8192];
-            loop {
-                let Ok(read) = stream.read(&mut buffer).await else {
-                    break;
-                };
+            while let Ok(read) = stream.read(&mut buffer).await {
                 if read == 0 {
                     break;
                 }
@@ -1400,6 +1399,153 @@ mod tests {
 
         manager.stop("s-1", "f-1").await;
         assert!(transport.cancelled.load(Ordering::SeqCst));
+    }
+
+    fn live_plan() -> Arc<ConnectionPlan> {
+        let host = std::env::var("QS_TEST_SSH_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+        let port = std::env::var("QS_TEST_SSH_PORT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(2222);
+        let user = std::env::var("QS_TEST_SSH_USER").unwrap_or_else(|_| "qs".into());
+        let password = std::env::var("QS_TEST_SSH_PASSWORD").unwrap_or_else(|_| "qs-test".into());
+        Arc::new(ConnectionPlan {
+            session_id: "live".into(),
+            session_name: "live".into(),
+            forwards: vec![],
+            chain: ConnectionChain {
+                jumps: vec![],
+                target: ConnectConfig {
+                    host,
+                    port,
+                    user,
+                    auth: AuthMethod::Password {
+                        password: SecretString::from(password),
+                    },
+                    proxy: None,
+                    keepalive: Some(Duration::from_secs(30)),
+                },
+            },
+            timeout_seconds: 10,
+            known_hosts: KnownHosts {
+                path: std::env::temp_dir().join("qs-m5-live-known-hosts"),
+                trust_new: true,
+                trusted: vec![],
+            },
+        })
+    }
+
+    async fn read_ssh_banner(stream: &mut TcpStream) {
+        let mut banner = Vec::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut chunk = [0u8; 128];
+            let read = tokio::time::timeout_at(deadline, stream.read(&mut chunk))
+                .await
+                .expect("SSH banner should arrive")
+                .unwrap();
+            if read == 0 {
+                break;
+            }
+            banner.extend_from_slice(&chunk[..read]);
+            if String::from_utf8_lossy(&banner).contains("SSH-2.0-") {
+                return;
+            }
+        }
+        panic!(
+            "expected an SSH banner, got {:?}",
+            String::from_utf8_lossy(&banner)
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a live sshd on QS_TEST_SSH_*"]
+    async fn live_local_and_socks_forward_to_sshd() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let plan = live_plan();
+        let ssh_host = plan.chain.target.host.clone();
+        let ssh_port = plan.chain.target.port;
+        let local_port = free_port();
+        let mut local = rule("f-local", ForwardType::Local, i64::from(local_port));
+        local.remote_host = Some(ssh_host);
+        local.remote_port = Some(i64::from(ssh_port));
+        manager
+            .acquire("t-live".into(), Arc::clone(&plan), vec![local.clone()])
+            .await;
+        wait_state(&manager, "f-local", ForwardState::Running).await;
+
+        let mut stream = TcpStream::connect(("127.0.0.1", local_port)).await.unwrap();
+        read_ssh_banner(&mut stream).await;
+        drop(stream);
+
+        manager.stop("live", "f-local").await;
+        TcpListener::bind(("127.0.0.1", local_port)).await.unwrap();
+        manager.release("t-live").await;
+
+        // Reconnecting restores the enabled rule.
+        manager
+            .acquire("t-live".into(), Arc::clone(&plan), vec![local])
+            .await;
+        wait_state(&manager, "f-local", ForwardState::Running).await;
+
+        let socks_port = free_port();
+        manager
+            .acquire(
+                "t-live".into(),
+                Arc::clone(&plan),
+                vec![rule("f-socks", ForwardType::Socks5, i64::from(socks_port))],
+            )
+            .await;
+        wait_state(&manager, "f-socks", ForwardState::Running).await;
+
+        let mut socks = TcpStream::connect(("127.0.0.1", socks_port)).await.unwrap();
+        socks.write_all(&[5, 1, 0]).await.unwrap();
+        let mut method = [0u8; 2];
+        socks.read_exact(&mut method).await.unwrap();
+        assert_eq!(method, [5, 0]);
+        socks.write_all(&[5, 1, 0, 3, 9]).await.unwrap();
+        socks.write_all(b"127.0.0.1").await.unwrap();
+        socks.write_all(&ssh_port.to_be_bytes()).await.unwrap();
+        let mut reply = [0u8; 10];
+        socks.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply[1], 0);
+        read_ssh_banner(&mut socks).await;
+
+        manager.remove_session("live").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a live sshd on QS_TEST_SSH_*"]
+    async fn live_remote_forward_reaches_local_echo() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let (echo_port, _echo) = local_echo().await;
+        let remote_port = free_port();
+        let mut remote = rule("f-remote", ForwardType::Remote, i64::from(remote_port));
+        remote.bind = "0.0.0.0".into();
+        remote.remote_host = Some("127.0.0.1".into());
+        remote.remote_port = Some(i64::from(echo_port));
+
+        manager
+            .acquire("t-live".into(), live_plan(), vec![remote])
+            .await;
+        wait_state(&manager, "f-remote", ForwardState::Running).await;
+
+        let mut client = tokio::time::timeout(
+            Duration::from_secs(5),
+            TcpStream::connect(("127.0.0.1", remote_port)),
+        )
+        .await
+        .expect("remote forwarded port should accept")
+        .unwrap();
+        client.write_all(b"ping").await.unwrap();
+        let mut buffer = [0u8; 4];
+        tokio::time::timeout(Duration::from_secs(5), client.read_exact(&mut buffer))
+            .await
+            .expect("echo should return")
+            .unwrap();
+        assert_eq!(&buffer, b"ping");
+
+        manager.remove_session("live").await;
     }
 
     #[tokio::test]

@@ -88,6 +88,49 @@ mod tests {
     }
 
     #[test]
+    fn legacy_settings_add_defaults_without_resetting_fields() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_setting_raw_for_test(
+                "app",
+                r#"{"theme":"light","accent":"blue","density":"compact",
+                "terminalFont":"monospace","terminalFontSize":16,"terminalLineHeight":1.5,
+                "terminalCursor":"bar","terminalCursorBlink":false,"scrollback":20000,
+                "confirmClose":false}"#,
+            )
+            .unwrap();
+
+        let settings = store.get_settings().unwrap();
+        assert_eq!(settings.theme, ThemeSetting::Light);
+        assert_eq!(settings.terminal_font_size, 16);
+        assert!(settings.confirm_risky_paste);
+        assert!(settings.shortcuts.is_empty());
+    }
+
+    #[test]
+    fn shortcut_overrides_are_trimmed_capped_and_roundtrip() {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut settings = store.get_settings().unwrap();
+        settings.confirm_risky_paste = false;
+        for index in 0..80 {
+            settings.shortcuts.insert(
+                format!("action-{index}"),
+                format!("Mod+Shift+{}", (b'A' + (index % 26) as u8) as char),
+            );
+        }
+        settings.shortcuts.insert("  palette  ".into(), " Mod+K ".into());
+        settings.shortcuts.insert("".into(), "Mod+X".into());
+
+        let saved = store.update_settings(&settings).unwrap();
+        assert!(!saved.confirm_risky_paste);
+        assert_eq!(saved.shortcuts.len(), 64);
+        assert_eq!(
+            saved.shortcuts.get("palette").map(String::as_str),
+            Some("Mod+K")
+        );
+    }
+
+    #[test]
     fn unknown_accent_falls_back_to_default() {
         let store = Store::open_in_memory().unwrap();
         let json = r#"{"theme":"light","accent":"neon","density":"compact","terminalFont":"monospace","terminalFontSize":14,"terminalLineHeight":1.4,"terminalCursor":"block","terminalCursorBlink":true,"scrollback":10000,"confirmClose":true}"#;

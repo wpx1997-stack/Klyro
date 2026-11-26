@@ -1,4 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
 
 /// A session group. M1 only creates top-level folders; `parent_id` reserves
 /// space for a future nested tree.
@@ -339,6 +340,17 @@ pub struct AppSettings {
     pub terminal_cursor_blink: bool,
     pub scrollback: i32,
     pub confirm_close: bool,
+    /// User overrides keyed by shortcut action id; missing entries use the
+    /// frontend defaults. Old settings JSON simply omits this map.
+    #[serde(default)]
+    pub shortcuts: BTreeMap<String, String>,
+    /// Ask before pasting multiline/control/large clipboard text.
+    #[serde(default = "default_true")]
+    pub confirm_risky_paste: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -354,6 +366,8 @@ impl Default for AppSettings {
             terminal_cursor_blink: true,
             scrollback: 10000,
             confirm_close: true,
+            shortcuts: BTreeMap::new(),
+            confirm_risky_paste: true,
         }
     }
 }
@@ -368,6 +382,16 @@ impl AppSettings {
         if self.terminal_font.trim().is_empty() {
             self.terminal_font = AppSettings::default().terminal_font;
         }
+        self.shortcuts = std::mem::take(&mut self.shortcuts)
+            .into_iter()
+            .filter_map(|(key, value)| {
+                let key = key.trim();
+                let value = value.trim();
+                (!key.is_empty() && !value.is_empty() && key.len() <= 64 && value.len() <= 64)
+                    .then(|| (key.to_string(), value.to_string()))
+            })
+            .take(64)
+            .collect();
         self
     }
 }

@@ -17,6 +17,8 @@ const defaultSettings: AppSettings = {
   terminalCursorBlink: true,
   scrollback: 10000,
   confirmClose: true,
+  confirmRiskyPaste: true,
+  shortcuts: {},
 };
 
 const appInfo: AppInfo = {

@@ -15,6 +15,8 @@ const defaultSettings: AppSettings = {
   terminalCursorBlink: true,
   scrollback: 10000,
   confirmClose: true,
+  confirmRiskyPaste: true,
+  shortcuts: {},
 };
 
 describe("SettingsDraft", () => {
@@ -71,5 +73,23 @@ describe("SettingsDraft", () => {
     expect(draft.draft.confirmClose).toBe(false);
     expect(draft.draft.scrollback).toBe(10000);
     expect(draft.isDirty()).toBe(true);
+  });
+
+  it("deep-copies and compares shortcut overrides", () => {
+    const draft = new SettingsDraft({
+      ...defaultSettings,
+      shortcuts: { palette: "Mod+K" },
+    });
+
+    expect(draft.isDirty()).toBe(false);
+    draft.draft.shortcuts.palette = "Mod+Shift+P";
+    expect(draft.base.shortcuts.palette).toBe("Mod+K");
+    expect(draft.isDirty()).toBe(true);
+
+    draft.set({ shortcuts: {} });
+    expect(draft.isDirty()).toBe(true);
+    draft.revert();
+    expect(draft.draft.shortcuts).toEqual({ palette: "Mod+K" });
+    expect(draft.isDirty()).toBe(false);
   });
 });

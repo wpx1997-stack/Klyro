@@ -138,6 +138,10 @@ export interface AppSettings extends AppearanceSettings {
   terminalCursorBlink: boolean;
   scrollback: number;
   confirmClose: boolean;
+  /** Ask before pasting multiline/control/large clipboard text. */
+  confirmRiskyPaste: boolean;
+  /** Shortcut overrides keyed by action id; missing entries use defaults. */
+  shortcuts: Record<string, string>;
 }
 
 export interface AppInfo {

@@ -21,10 +21,24 @@ export const DEFAULT_SETTINGS: AppSettings = {
   terminalCursorBlink: true,
   scrollback: 10000,
   confirmClose: true,
+  confirmRiskyPaste: true,
+  shortcuts: {},
 };
 
+function shortcutMapsEqual(
+  a: Record<string, string>,
+  b: Record<string, string>,
+): boolean {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  return (
+    aKeys.length === bKeys.length &&
+    aKeys.every((key) => a[key] === b[key])
+  );
+}
+
 function cloneSettings(settings: AppSettings): AppSettings {
-  return { ...settings };
+  return { ...settings, shortcuts: { ...settings.shortcuts } };
 }
 
 function settingsEqual(a: AppSettings, b: AppSettings): boolean {
@@ -38,7 +52,9 @@ function settingsEqual(a: AppSettings, b: AppSettings): boolean {
     a.terminalCursor === b.terminalCursor &&
     a.terminalCursorBlink === b.terminalCursorBlink &&
     a.scrollback === b.scrollback &&
-    a.confirmClose === b.confirmClose
+    a.confirmClose === b.confirmClose &&
+    a.confirmRiskyPaste === b.confirmRiskyPaste &&
+    shortcutMapsEqual(a.shortcuts, b.shortcuts)
   );
 }
 

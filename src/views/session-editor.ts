@@ -946,7 +946,9 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
     logEnabledInput,
     el("span", undefined, [
       "启用会话日志",
-      el("small", undefined, ["终端已可用；日志/录制将在 M4 提供"]),
+      el("small", undefined, [
+        "连接成功后自动记录终端输出；可在会话日志弹框暂停或继续",
+      ]),
     ]),
   ]);
 
@@ -958,7 +960,10 @@ export function openSessionEditor(options: OpenSessionEditorOptions): void {
 
   const terminalPanel = el("div", "qs-editor-panel", [
     formSection("终端", [terminalGrid]),
-    inlineNote("i-terminal", "终端已可用；日志/录制等效率功能将在 M4 提供。"),
+    inlineNote(
+      "i-terminal",
+      "连接后可按会话设置自动记录终端输出；日志仅保存在本机应用数据目录。",
+    ),
   ]);
   terminalPanel.id = "qs-editor-panel-terminal";
 

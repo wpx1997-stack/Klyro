@@ -54,6 +54,7 @@ function tab(id: string, sessionId: string, title: string): WorkspaceTab {
     closeCause: null,
     exitStatus: null,
     closeReason: null,
+    logIntent: null,
   };
 }
 
@@ -69,6 +70,7 @@ function actions(): AppCommandActions {
     setSftpCollapsed: vi.fn(),
     setSftpPlacement: vi.fn(),
     openTransfers: vi.fn(),
+    openSessionLog: vi.fn(),
   };
 }
 
@@ -110,6 +112,7 @@ describe("buildAppCommands", () => {
       "当前标签页",
       "当前标签页",
       "当前标签页",
+      "当前标签页",
       "标签页",
       "标签页",
       "会话",
@@ -123,7 +126,16 @@ describe("buildAppCommands", () => {
     expect(titles).toContain("隐藏文件树");
     expect(titles).toContain("文件区移到下方");
     expect(titles).toContain("打开传输面板");
+    expect(titles).toContain("打开会话日志");
     expect(titles).not.toContain("快速连接");
+  });
+
+  it("opens session logs from the active tab command", () => {
+    const input = appInput();
+    buildAppCommands(input)
+      .find((command) => command.id === "open-session-log")!
+      .run();
+    expect(input.actions.openSessionLog).toHaveBeenCalledTimes(1);
   });
 
   it("focuses an already-open session instead of opening a second connection", () => {

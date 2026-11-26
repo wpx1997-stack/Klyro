@@ -15,6 +15,7 @@ import {
 } from "./lib/theme";
 import { installWindowCloseGuard } from "./lib/window-close";
 import { syncWindowTheme } from "./lib/window-theme";
+import { SessionLogDialog } from "./session-log/dialog";
 import { openEditor } from "./sftp/editor";
 import { SftpPanel } from "./sftp/panel";
 import { TransferPopover } from "./sftp/transfer-popover";
@@ -28,7 +29,7 @@ import { AppStore } from "./store/app-store";
 import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
 import { TerminalController } from "./terminal/terminal-session";
 import { createTerminalView } from "./terminal/xterm-view";
-import { WorkspaceStore } from "./workspace/store";
+import { HOME_TAB_ID, WorkspaceStore } from "./workspace/store";
 import { createWorkspaceView } from "./workspace/workspace";
 import { openSessionEditor } from "./views/session-editor";
 import { renderSessionManager } from "./views/session-manager";
@@ -207,6 +208,32 @@ async function boot(): Promise<void> {
       onError: (message) => showToast("error", "快捷命令失败", message),
     });
 
+    const sessionLogDialog = new SessionLogDialog({
+      api,
+      tabs: {
+        activeTab: () => {
+          const ws = workspaceStore.snapshot();
+          if (ws.activeTabId === HOME_TAB_ID) {
+            return null;
+          }
+          const tab = workspaceStore.tabForId(ws.activeTabId);
+          return tab
+            ? {
+                tabId: tab.id,
+                sessionId: tab.sessionId,
+                title: tab.title,
+                status: tab.status,
+                terminalId: tab.terminalId,
+              }
+            : null;
+        },
+        subscribe: (listener) => workspaceStore.subscribe(listener),
+      },
+      onLogIntent: (tabId, recording) =>
+        workspaceStore.setLogIntent(tabId, recording),
+      onError: (message) => showToast("error", "会话日志", message),
+    });
+
     const commandPalette = new CommandPalette({
       getCommands: () => {
         const app = store.snapshot();
@@ -233,6 +260,7 @@ async function boot(): Promise<void> {
               workspaceView.setSftpPlacement(placement),
             openTransfers: () =>
               openTransfersPanel(snippetPopover, transferPopover),
+            openSessionLog: () => sessionLogDialog.open(),
           },
         });
       },
@@ -322,7 +350,11 @@ async function boot(): Promise<void> {
     });
 
     renderShell(root, home, workspaceView, store, workspaceStore, {
-      topbarActions: [snippetPopover.button, transferPopover.button],
+      topbarActions: [
+        snippetPopover.button,
+        sessionLogDialog.button,
+        transferPopover.button,
+      ],
       onOpenPalette: () => commandPalette.open(),
     });
     root.append(transferPopover.element, snippetPopover.element);
@@ -336,6 +368,7 @@ async function boot(): Promise<void> {
       getSettings: () => store.snapshot().settings,
       onCloseRequested: (handler) => getCurrentWindow().onCloseRequested(handler),
       destroy: () => getCurrentWindow().destroy(),
+      flushLogs: () => api.stopAllSessionLogs(),
       dispose: () => controller?.dispose(),
       onError: (error) =>
         showToast("error", "关闭窗口失败", toIpcError(error).message),

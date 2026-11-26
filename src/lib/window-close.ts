@@ -48,6 +48,8 @@ export interface WindowCloseGuardOptions {
   destroy: () => Promise<void>;
   /** Defaults to the shared Chinese confirmation dialog. */
   confirm?: () => Promise<boolean>;
+  /** Flushes active session logs before the process exits. */
+  flushLogs?: () => Promise<void>;
   /** Cheap, fire-and-forget teardown before the process exits. */
   dispose?: () => void;
   /** Receives confirmation/teardown failures so the caller can surface them. */
@@ -94,23 +96,30 @@ export async function installWindowCloseGuard(
       event.preventDefault();
       return;
     }
-    if (!shouldConfirmWindowClose(options.getTabs(), options.getSettings())) {
+    const tabs = options.getTabs();
+    if (!hasLiveTerminal(tabs)) {
       return;
     }
 
-    // Prevent the default close before awaiting the dialog: Tauri destroys the
-    // window as soon as a non-prevented handler resolves.
+    // Prevent the default close before awaiting the dialog or the log flush:
+    // Tauri destroys the window as soon as a non-prevented handler resolves.
     event.preventDefault();
     inFlight = true;
     try {
-      const confirmed = await (options.confirm ?? confirmWindowClose)();
-      if (!confirmed) {
-        return;
+      if (shouldConfirmWindowClose(tabs, options.getSettings())) {
+        const confirmed = await (options.confirm ?? confirmWindowClose)();
+        if (!confirmed) {
+          return;
+        }
       }
 
       closing = true;
-      // Dispose is best-effort: a controller teardown error must not leave the
-      // window open after the user confirmed exit.
+      // Flush is best-effort: a disk error must not leave the window open.
+      try {
+        await options.flushLogs?.();
+      } catch (error) {
+        report(error);
+      }
       try {
         options.dispose?.();
       } catch (error) {

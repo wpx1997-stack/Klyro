@@ -282,6 +282,7 @@ describe("TerminalController.openSession", () => {
       rows: 30,
       trustNewHost: false,
     });
+    expect(api.calls[0].request.logOverride).toBeUndefined();
 
     // First output arrives before the command resolves.
     api.calls[0].onData(buffer("welcome"));
@@ -358,6 +359,47 @@ describe("TerminalController.openSession", () => {
 
     controller.focus("missing");
     expect(views[0].focuses).toBe(before + 1);
+  });
+
+  it("sends the tab's log override on reconnect", async () => {
+    const { controller, workspaceStore, api } = setup();
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    workspaceStore.setLogIntent(tabId, false);
+    const reconnectPaused = controller.reconnect(tabId);
+    await flush();
+    api.calls[1].resolve(result("term-2"));
+    await reconnectPaused;
+    expect(api.calls[1].request.logOverride).toBe(false);
+
+    workspaceStore.setLogIntent(tabId, true);
+    const reconnectRecording = controller.reconnect(tabId);
+    await flush();
+    api.calls[2].resolve(result("term-3"));
+    await reconnectRecording;
+    expect(api.calls[2].request.logOverride).toBe(true);
+  });
+
+  it("shows a warning when session logging cannot start", async () => {
+    const notify = vi.fn();
+    const { controller, api } = setup({ notify });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+
+    api.calls[0].onEvent({
+      type: "sessionLogWarning",
+      payload: { message: "日志目录不可写" },
+    });
+
+    expect(notify).toHaveBeenCalledWith(
+      "warning",
+      "会话日志",
+      "日志目录不可写",
+    );
   });
 
   it("closes every tab belonging to a session", async () => {

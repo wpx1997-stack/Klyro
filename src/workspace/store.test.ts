@@ -17,6 +17,7 @@ function tab(
     closeCause: partial.closeCause ?? null,
     exitStatus: partial.exitStatus ?? null,
     closeReason: partial.closeReason ?? null,
+    logIntent: partial.logIntent ?? null,
   };
 }
 
@@ -28,6 +29,20 @@ describe("WorkspaceStore", () => {
     store.focusTab("t1");
     expect(store.snapshot().activeTabId).toBe("t1");
     expect(store.tabForSession("s1")?.id).toBe("t1");
+  });
+
+  it("stores per-tab session log intent", () => {
+    const store = new WorkspaceStore();
+    store.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    store.setLogIntent("t1", true);
+    expect(store.tabForId("t1")?.logIntent).toBe(true);
+
+    store.setLogIntent("t1", false);
+    expect(store.tabForId("t1")?.logIntent).toBe(false);
+
+    store.setLogIntent("t1", null);
+    expect(store.tabForId("t1")?.logIntent).toBeNull();
   });
 
   it("cannot close or replace the fixed home tab", () => {

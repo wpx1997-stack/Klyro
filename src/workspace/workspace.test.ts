@@ -58,6 +58,7 @@ function tab(overrides: Partial<WorkspaceTab> & Pick<WorkspaceTab, "id" | "sessi
     closeCause: overrides.closeCause ?? null,
     exitStatus: overrides.exitStatus ?? null,
     closeReason: overrides.closeReason ?? null,
+    logIntent: overrides.logIntent ?? null,
   };
 }
 

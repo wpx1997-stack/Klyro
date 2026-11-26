@@ -786,11 +786,17 @@ export class TerminalController {
       bridge.view.terminal.cols,
       bridge.view.terminal.rows,
     );
+    const tab = bridge.tabId
+      ? this.workspaceStore.tabForId(bridge.tabId)
+      : undefined;
     const request: ConnectSessionRequest = {
       sessionId: session.id,
       cols: size.cols,
       rows: size.rows,
       trustNewHost: false,
+      ...(tab?.logIntent !== null && tab?.logIntent !== undefined
+        ? { logOverride: tab.logIntent }
+        : {}),
     };
 
     const invoke = (next: ConnectSessionRequest): Promise<ConnectSessionResult> =>
@@ -857,6 +863,11 @@ export class TerminalController {
 
   private handleEvent(bridge: ConnectBridge, event: TerminalEvent): void {
     if (!this.isBridgeCurrent(bridge)) {
+      return;
+    }
+
+    if (event.type === "sessionLogWarning") {
+      this.notify("warning", "会话日志", event.payload.message);
       return;
     }
 
@@ -966,6 +977,7 @@ export class TerminalController {
       rows: size.rows,
       autoReconnect: bridge.session.autoReconnect,
       reconnectAttempt: 0,
+      logIntent: null,
       closeCause: bridge.closed ? (bridge.closeCause ?? "unknown") : null,
       exitStatus: bridge.closed ? bridge.closeExitStatus : null,
       closeReason: bridge.closed ? bridge.closeReason : null,

@@ -19,6 +19,7 @@ export interface AppCommandActions {
   setSftpCollapsed(tabId: string, collapsed: boolean): void;
   setSftpPlacement(placement: SftpPlacement): void;
   openTransfers(): void;
+  openSessionLog(): void;
 }
 
 export interface AppCommandInput {
@@ -123,6 +124,15 @@ export function buildAppCommands(input: AppCommandInput): PaletteCommand[] {
         keywords: "transfer 传输 上传 下载 进度",
         iconId: "i-activity",
         run: () => actions.openTransfers(),
+      },
+      {
+        id: "open-session-log",
+        group: "当前标签页",
+        title: "打开会话日志",
+        subtitle: activeTab.title,
+        keywords: "session log 会话 日志 录制 导出",
+        iconId: "i-log",
+        run: () => actions.openSessionLog(),
       },
     );
   }

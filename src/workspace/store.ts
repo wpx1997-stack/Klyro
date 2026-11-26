@@ -28,6 +28,8 @@ export interface WorkspaceTab {
   rows: number;
   autoReconnect: boolean;
   reconnectAttempt: number;
+  /** Manual session-logging intent; `null` follows the saved session. */
+  logIntent: boolean | null;
   /** Why the last connection ended; `null` while connecting/connected. */
   closeCause: TerminalCloseCause | null;
   exitStatus: number | null;
@@ -170,6 +172,11 @@ export class WorkspaceStore {
   /** Records how many automatic reconnect attempts were already scheduled. */
   setReconnectAttempt(tabId: string, reconnectAttempt: number): void {
     this.updateTab(tabId, { reconnectAttempt });
+  }
+
+  /** Remembers a manual recording choice for reconnects. */
+  setLogIntent(tabId: string, logIntent: boolean | null): void {
+    this.updateTab(tabId, { logIntent });
   }
 
   /** Stores the structured close payload used by the disconnect banner. */

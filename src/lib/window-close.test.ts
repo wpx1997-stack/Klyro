@@ -61,9 +61,11 @@ describe("installWindowCloseGuard", () => {
     confirmImpl?: () => Promise<boolean>;
     destroyImpl?: () => Promise<void>;
     disposeImpl?: () => void;
+    flushImpl?: () => Promise<void>;
   }) {
     const destroy = vi.fn(options.destroyImpl ?? (async () => {}));
     const dispose = vi.fn(options.disposeImpl ?? (() => {}));
+    const flushLogs = vi.fn(options.flushImpl ?? (async () => {}));
     const confirm = vi.fn(
       options.confirmImpl ?? (async () => options.confirmed ?? true),
     );
@@ -83,6 +85,7 @@ describe("installWindowCloseGuard", () => {
       onCloseRequested,
       destroy,
       dispose,
+      flushLogs,
       confirm,
       onError,
     });
@@ -94,7 +97,7 @@ describe("installWindowCloseGuard", () => {
       await handler!(closeEvent);
       return closeEvent;
     };
-    return { destroy, dispose, confirm, onError, invoke };
+    return { destroy, dispose, flushLogs, confirm, onError, invoke };
   }
 
   it("leaves a close with no live terminals to Tauri", async () => {
@@ -125,6 +128,41 @@ describe("installWindowCloseGuard", () => {
     expect(guard.confirm).toHaveBeenCalledTimes(2);
     expect(guard.dispose).not.toHaveBeenCalled();
     expect(guard.destroy).not.toHaveBeenCalled();
+  });
+
+  it("flushes session logs before destroying even without a confirmation prompt", async () => {
+    const guard = await setup({
+      tabs: [tab("connected")],
+      confirmClose: false,
+      confirmed: true,
+    });
+
+    const closeEvent = await guard.invoke();
+
+    expect(closeEvent.prevented).toBe(true);
+    expect(guard.confirm).not.toHaveBeenCalled();
+    expect(guard.flushLogs).toHaveBeenCalledTimes(1);
+    expect(guard.flushLogs.mock.invocationCallOrder[0]).toBeLessThan(
+      guard.destroy.mock.invocationCallOrder[0],
+    );
+    expect(guard.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("still destroys the window when flushing logs fails", async () => {
+    const guard = await setup({
+      tabs: [tab("connected")],
+      confirmClose: false,
+      confirmed: true,
+      flushImpl: async () => {
+        throw new Error("flush failed");
+      },
+    });
+
+    const closeEvent = await guard.invoke();
+
+    expect(closeEvent.prevented).toBe(true);
+    expect(guard.onError).toHaveBeenCalledTimes(1);
+    expect(guard.destroy).toHaveBeenCalledTimes(1);
   });
 
   it("disposes the controller and destroys the window after confirmation", async () => {

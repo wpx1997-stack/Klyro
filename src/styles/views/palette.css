@@ -68,6 +68,7 @@
   .qs-palette-results {
     flex: 1;
     min-height: 0;
+    max-height: 46vh;
     overflow-y: auto;
     padding: var(--qs-space-1);
     scrollbar-width: thin;

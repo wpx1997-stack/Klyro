@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CommandPalette,
@@ -191,5 +193,36 @@ describe("CommandPalette", () => {
     expect(filterPaletteCommands(commands, "10.0.0.8 生产")).toHaveLength(1);
     expect(filterPaletteCommands(commands, "deploy 测试")).toHaveLength(1);
     expect(filterPaletteCommands(commands, "不存在")).toHaveLength(0);
+  });
+
+  it("caps the results area at 46vh", () => {
+    const css = readFileSync(
+      resolve(process.cwd(), "src/styles/views/palette.css"),
+      "utf8",
+    );
+    const rule = /\.qs-palette-results\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("max-height: 46vh");
+  });
+
+  it("keeps focus in the input when clicking non-focusable palette content", () => {
+    const { palette } = mount([command("a", "操作", "第一条")]);
+    palette.open();
+    const input = document.querySelector<HTMLInputElement>(".qs-palette-input")!;
+    expect(document.activeElement).toBe(input);
+
+    const group = document.querySelector<HTMLElement>(".qs-palette-group")!;
+    const mouse = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    group.dispatchEvent(mouse);
+    expect(mouse.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(input);
+
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    expect(document.activeElement).toBe(input);
+    palette.close();
   });
 });

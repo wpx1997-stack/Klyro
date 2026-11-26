@@ -58,6 +58,7 @@ let paletteSequence = 0;
 export class CommandPalette {
   private readonly options: CommandPaletteOptions;
   private readonly onGlobalKeydown: (event: KeyboardEvent) => void;
+  private readonly onFocusIn: (event: FocusEvent) => void;
   private readonly idBase: string;
   private layer: HTMLElement | null = null;
   private input: HTMLInputElement | null = null;
@@ -92,6 +93,21 @@ export class CommandPalette {
       }
     };
     document.addEventListener("keydown", this.onGlobalKeydown, true);
+    this.onFocusIn = (event) => {
+      if (!this.layer) {
+        return;
+      }
+      const target = event.target;
+      if (target instanceof Node && this.layer.contains(target)) {
+        return;
+      }
+      if (document.querySelector(".qs-dialog-layer")) {
+        this.close(false);
+        return;
+      }
+      this.input?.focus({ preventScroll: true });
+    };
+    document.addEventListener("focusin", this.onFocusIn, true);
   }
 
   get isOpen(): boolean {
@@ -117,7 +133,7 @@ export class CommandPalette {
     this.input?.focus();
   }
 
-  close(): void {
+  close(restoreFocus = true): void {
     if (!this.layer) {
       return;
     }
@@ -130,7 +146,7 @@ export class CommandPalette {
     layer.remove();
     const target = this.returnFocus;
     this.returnFocus = null;
-    if (target && target.isConnected) {
+    if (restoreFocus && target && target.isConnected) {
       try {
         target.focus({ preventScroll: true });
       } catch {
@@ -150,6 +166,7 @@ export class CommandPalette {
   dispose(): void {
     this.close();
     document.removeEventListener("keydown", this.onGlobalKeydown, true);
+    document.removeEventListener("focusin", this.onFocusIn, true);
   }
 
   private render(): void {
@@ -218,6 +235,11 @@ export class CommandPalette {
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-modal", "true");
     panel.setAttribute("aria-label", "命令面板");
+    panel.addEventListener("mousedown", (event) => {
+      if (event.target !== input) {
+        event.preventDefault();
+      }
+    });
     panel.addEventListener("keydown", (event) => this.onKeydown(event));
 
     const backdrop = el("div", "qs-palette-backdrop");

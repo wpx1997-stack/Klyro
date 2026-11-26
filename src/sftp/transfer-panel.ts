@@ -221,7 +221,7 @@ export class TransferPanel {
       );
     } else {
       this.taskList.replaceChildren(
-        ...tasks.map((task) => this.renderTask(task)),
+        ...[...tasks].reverse().map((task) => this.renderTask(task)),
       );
     }
   }

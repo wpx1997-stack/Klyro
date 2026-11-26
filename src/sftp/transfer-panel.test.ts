@@ -165,6 +165,41 @@ describe("TransferPanel", () => {
     expect(taskBar.value).toBe(50);
   });
 
+  it("renders the newest task first without changing queue order", () => {
+    const store = new TransferStore(transferApi());
+    const panel = new TransferPanel({ store });
+    document.body.append(panel.element);
+
+    store.applyEvent({
+      type: "taskQueued",
+      payload: {
+        taskId: "old-task",
+        direction: "upload",
+        totalFiles: 1,
+        totalBytes: 1,
+      },
+    });
+    store.applyEvent({
+      type: "taskQueued",
+      payload: {
+        taskId: "new-task",
+        direction: "download",
+        totalFiles: 1,
+        totalBytes: 1,
+      },
+    });
+
+    const tasks = panel.element.querySelectorAll<HTMLElement>(
+      ".qs-transfer-task",
+    );
+    expect(tasks[0].textContent).toContain("下载");
+    expect(tasks[1].textContent).toContain("上传");
+    expect(store.tasks().map((task) => task.taskId)).toEqual([
+      "old-task",
+      "new-task",
+    ]);
+  });
+
   it("uses the supplied title, shows an empty state and closes through the header", () => {
     const store = new TransferStore(transferApi());
     const onClose = vi.fn();

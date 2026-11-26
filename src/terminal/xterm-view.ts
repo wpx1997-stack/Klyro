@@ -9,7 +9,9 @@ import type { AppSettings } from "../ipc/types";
 import {
   copyTerminalSelection,
   pasteTerminalClipboard,
+  pasteTerminalText,
 } from "./clipboard";
+import { confirmPasteRisk } from "./paste-dialog";
 import {
   createTerminalSearch,
   isCopyShortcut,
@@ -83,6 +85,11 @@ export function createTerminalView(
   container: HTMLElement,
   settings: AppSettings,
 ): TerminalView {
+  let currentSettings = settings;
+  const clipboardGuard = {
+    guardPaste: currentSettings.confirmRiskyPaste,
+    confirmPaste: confirmPasteRisk,
+  };
   const terminal = new Terminal({
     ...terminalOptions(settings),
     theme: buildTerminalTheme(),
@@ -129,12 +136,33 @@ export function createTerminalView(
     if (isPasteShortcut(event)) {
       event.preventDefault();
       event.stopPropagation();
-      void pasteTerminalClipboard(terminal);
+      void pasteTerminalClipboard(terminal, clipboardGuard);
     }
   };
   // Capture phase: xterm listens on its hidden textarea and would otherwise
   // turn Ctrl+Shift+C/V into control bytes.
   container.addEventListener("keydown", onKeyDown, true);
+
+  // WebView2 can paste through the native context menu / Shift+Insert without
+  // the configured shortcut. Guard that path too; the search overlay keeps its
+  // normal input paste behavior.
+  const onPaste = (event: ClipboardEvent): void => {
+    if (search.containsTarget(event.target)) {
+      return;
+    }
+    const target = event.target;
+    if (!(target instanceof Element) || target.closest(".xterm") === null) {
+      return;
+    }
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    if (text === "") {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    void pasteTerminalText(terminal, text, clipboardGuard);
+  };
+  container.addEventListener("paste", onPaste, true);
 
   let resizeObserver: ResizeObserver | null = null;
   let clearCarry: Uint8Array = new Uint8Array(0);
@@ -192,11 +220,14 @@ export function createTerminalView(
       resizeObserver?.disconnect();
       resizeObserver = null;
       container.removeEventListener("keydown", onKeyDown, true);
+      container.removeEventListener("paste", onPaste, true);
       search.dispose();
       terminal.dispose();
       webglAddon = null;
     },
     setSettings(next: AppSettings): void {
+      currentSettings = next;
+      clipboardGuard.guardPaste = next.confirmRiskyPaste;
       terminal.options = terminalOptions(next);
     },
     setTheme(theme: ITheme = buildTerminalTheme()): void {

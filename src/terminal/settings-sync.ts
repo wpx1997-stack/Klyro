@@ -16,6 +16,7 @@ export type TerminalSettings = Pick<
   | "terminalCursor"
   | "terminalCursorBlink"
   | "scrollback"
+  | "confirmRiskyPaste"
 >;
 
 /** True when both snapshots exist and every terminal option matches. */
@@ -32,7 +33,8 @@ export function terminalSettingsEqual(
     previous.terminalLineHeight === next.terminalLineHeight &&
     previous.terminalCursor === next.terminalCursor &&
     previous.terminalCursorBlink === next.terminalCursorBlink &&
-    previous.scrollback === next.scrollback
+    previous.scrollback === next.scrollback &&
+    previous.confirmRiskyPaste === next.confirmRiskyPaste
   );
 }
 

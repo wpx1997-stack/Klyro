@@ -7,6 +7,7 @@
  */
 
 import { showToast, type ToastKind } from "../lib/dom";
+import { analyzePaste, type PasteRisk } from "./paste-guard";
 
 export interface ClipboardLike {
   writeText(text: string): Promise<void>;
@@ -23,6 +24,9 @@ export interface ClipboardDeps {
   /** Injected in tests; defaults to `navigator.clipboard`. */
   clipboard?: ClipboardLike | null;
   notify?: ClipboardNotifier;
+  /** Analyze pasted text and ask before sending risky content. */
+  guardPaste?: boolean;
+  confirmPaste?: (risk: PasteRisk) => Promise<boolean>;
 }
 
 function resolveClipboard(deps: ClipboardDeps): ClipboardLike | null {
@@ -77,9 +81,38 @@ export async function copyTerminalSelection(
 }
 
 /**
+ * Sends already-read text through xterm after the optional risk guard.
+ *
+ * Native paste events and the configured shortcut share this path so both are
+ * protected identically. The guard never changes the text.
+ */
+export async function pasteTerminalText(
+  terminal: { paste(text: string): void },
+  text: string,
+  deps: ClipboardDeps = {},
+): Promise<boolean> {
+  if (!text) {
+    return false;
+  }
+  if (deps.guardPaste) {
+    const risk = analyzePaste(text);
+    if (risk) {
+      if (!deps.confirmPaste) {
+        return false;
+      }
+      if (!(await deps.confirmPaste(risk))) {
+        return false;
+      }
+    }
+  }
+  terminal.paste(text);
+  return true;
+}
+
+/**
  * Reads the clipboard and feeds it through xterm's `paste`, which in turn
- * reaches the controller via `onData`. Returns `false` for empty content or a
- * rejected read.
+ * reaches the controller via `onData`. Returns `false` for empty content, a
+ * rejected read, or a cancelled risk confirmation.
  */
 export async function pasteTerminalClipboard(
   terminal: { paste(text: string): void },
@@ -93,11 +126,7 @@ export async function pasteTerminalClipboard(
 
   try {
     const text = await clipboard.readText();
-    if (!text) {
-      return false;
-    }
-    terminal.paste(text);
-    return true;
+    return await pasteTerminalText(terminal, text, deps);
   } catch (error) {
     report(deps, "粘贴失败", error);
     return false;

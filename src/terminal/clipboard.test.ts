@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   copyTerminalSelection,
   pasteTerminalClipboard,
+  pasteTerminalText,
   type ClipboardLike,
 } from "./clipboard";
 
@@ -84,6 +85,65 @@ describe("pasteTerminalClipboard", () => {
       pasteTerminalClipboard(term, { clipboard: target, notify }),
     ).resolves.toBe(false);
     expect(notify).toHaveBeenCalledWith("error", "粘贴失败", expect.any(String));
+    expect(term.paste).not.toHaveBeenCalled();
+  });
+
+  it("asks before pasting risky content and respects cancellation", async () => {
+    const confirmPaste = vi.fn(async () => false);
+    const term = { paste: vi.fn() };
+    const target = clipboard({ readText: vi.fn(async () => "one\ntwo") });
+
+    await expect(
+      pasteTerminalClipboard(term, {
+        clipboard: target,
+        guardPaste: true,
+        confirmPaste,
+      }),
+    ).resolves.toBe(false);
+    expect(confirmPaste).toHaveBeenCalledTimes(1);
+    expect(term.paste).not.toHaveBeenCalled();
+  });
+
+  it("pastes risky content unchanged after confirmation", async () => {
+    const text = "one\ntwo";
+    const term = { paste: vi.fn() };
+    const target = clipboard({ readText: vi.fn(async () => text) });
+
+    await expect(
+      pasteTerminalClipboard(term, {
+        clipboard: target,
+        guardPaste: true,
+        confirmPaste: async () => true,
+      }),
+    ).resolves.toBe(true);
+    expect(term.paste).toHaveBeenCalledWith(text);
+  });
+
+  it("does not ask when the guard is disabled", async () => {
+    const confirmPaste = vi.fn(async () => true);
+    const term = { paste: vi.fn() };
+    const target = clipboard({ readText: vi.fn(async () => "one\ntwo") });
+
+    await pasteTerminalClipboard(term, {
+      clipboard: target,
+      guardPaste: false,
+      confirmPaste,
+    });
+
+    expect(confirmPaste).not.toHaveBeenCalled();
+    expect(term.paste).toHaveBeenCalledWith("one\ntwo");
+  });
+
+  it("guards text supplied by a native paste event", async () => {
+    const confirmPaste = vi.fn(async () => false);
+    const term = { paste: vi.fn() };
+
+    await expect(
+      pasteTerminalText(term, "one\ntwo", {
+        guardPaste: true,
+        confirmPaste,
+      }),
+    ).resolves.toBe(false);
     expect(term.paste).not.toHaveBeenCalled();
   });
 });

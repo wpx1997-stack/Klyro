@@ -24,6 +24,7 @@ describe("terminalSettingsEqual", () => {
       { terminalCursor: "bar" },
       { terminalCursorBlink: false },
       { scrollback: 20000 },
+      { confirmRiskyPaste: false },
     ];
 
     for (const change of changes) {

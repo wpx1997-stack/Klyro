@@ -527,6 +527,43 @@
   .qs-terminal-search-count[hidden] {
     display: none;
   }
+
+  /* ---- Paste risk dialog ---- */
+  .qs-paste-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--qs-space-2);
+    min-width: 420px;
+    max-width: 640px;
+  }
+  .qs-paste-warning {
+    color: var(--qs-color-warning);
+    font-size: var(--qs-fs-md);
+  }
+  .qs-paste-reasons {
+    margin: 0;
+    padding-left: var(--qs-space-4);
+    color: var(--qs-color-text-muted);
+    font-size: var(--qs-fs-md);
+  }
+  .qs-paste-meta {
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-sm);
+  }
+  .qs-paste-preview {
+    max-height: 180px;
+    margin: 0;
+    padding: var(--qs-space-2);
+    overflow: auto;
+    border: 1px solid var(--qs-color-border);
+    border-radius: var(--qs-radius-xs);
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text-muted);
+    font-family: var(--qs-font-mono);
+    font-size: var(--qs-fs-md);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .qs-terminal-search-input::placeholder {
     color: var(--qs-color-text-faint);
   }

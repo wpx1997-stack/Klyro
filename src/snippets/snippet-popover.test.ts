@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Snippet, SnippetForm } from "../ipc/types";
+import type { BuiltinSnippet } from "./builtin-snippets";
 import { SnippetPopover } from "./snippet-popover";
 import { SnippetStore, type SnippetApi } from "./snippet-store";
 
@@ -33,6 +34,42 @@ const defaults = [
     command: "docker ps",
     category: "Docker",
     description: "查看运行中的容器",
+  }),
+];
+
+function builtin(
+  id: string,
+  name: string,
+  overrides: Partial<BuiltinSnippet> = {},
+): BuiltinSnippet {
+  return {
+    id,
+    name,
+    command: `echo ${id}`,
+    category: "其他",
+    description: "",
+    requiresInput: false,
+    ...overrides,
+  };
+}
+
+const builtins = [
+  builtin("builtin-logs", "Docker 日志", {
+    command: "docker logs <容器名>",
+    category: "Docker",
+    description: "跟踪容器日志",
+    requiresInput: true,
+  }),
+  builtin("builtin-df", "磁盘占用", {
+    command: "df -h",
+    category: "系统",
+    description: "查看磁盘",
+  }),
+  builtin("builtin-ping", "连通性", {
+    command: "ping -c 4 <主机>",
+    category: "网络",
+    description: "测试连通性",
+    requiresInput: true,
   }),
 ];
 
@@ -74,15 +111,29 @@ function fakeApi(initial: Snippet[] = defaults) {
   };
 }
 
-async function mount(initial?: Snippet[]) {
+async function mount(
+  initial?: Snippet[],
+  catalog: readonly BuiltinSnippet[] = builtins,
+) {
   const fake = fakeApi(initial);
   const store = new SnippetStore(fake.api);
   await store.load();
   const actions = { insert: vi.fn(), run: vi.fn() };
   const onError = vi.fn();
-  const popover = new SnippetPopover({ store, actions, onError });
+  const popover = new SnippetPopover({
+    store,
+    actions,
+    onError,
+    builtins: catalog,
+  });
   document.body.append(popover.button, popover.element);
   return { popover, store, actions, onError, ...fake };
+}
+
+function openMine(popover: SnippetPopover): void {
+  popover.element
+    .querySelector<HTMLButtonElement>('.qs-snippet-tab[data-tab="mine"]')!
+    .click();
 }
 
 async function flush(times = 8): Promise<void> {
@@ -147,6 +198,7 @@ describe("SnippetPopover", () => {
   it("renders cards and filters by name, command, category and description", async () => {
     const { popover } = await mount();
     popover.button.click();
+    openMine(popover);
 
     expect(
       popover.element.querySelectorAll(".qs-snippet-card"),
@@ -181,6 +233,7 @@ describe("SnippetPopover", () => {
   it("filters with category chips", async () => {
     const { popover } = await mount();
     popover.button.click();
+    openMine(popover);
 
     const chips = Array.from(
       popover.element.querySelectorAll<HTMLButtonElement>(".qs-snippet-chip"),
@@ -212,6 +265,7 @@ describe("SnippetPopover", () => {
   it("inserts a command on card click without running it", async () => {
     const { popover, actions } = await mount();
     popover.button.click();
+    openMine(popover);
 
     cardByText(popover, "查看磁盘").click();
 
@@ -225,6 +279,7 @@ describe("SnippetPopover", () => {
   it("runs a command only from the play button", async () => {
     const { popover, actions } = await mount();
     popover.button.click();
+    openMine(popover);
 
     cardByText(popover, "查看磁盘")
       .querySelector<HTMLButtonElement>(".qs-snippet-play")!
@@ -240,6 +295,7 @@ describe("SnippetPopover", () => {
   it("creates a snippet from the add dialog and refreshes the list", async () => {
     const { popover, createSnippet } = await mount();
     popover.button.click();
+    openMine(popover);
 
     popover.element
       .querySelector<HTMLButtonElement>(".qs-snippet-add")!
@@ -269,6 +325,7 @@ describe("SnippetPopover", () => {
   it("validates the form and keeps the dialog open on failure", async () => {
     const { popover, createSnippet } = await mount();
     popover.button.click();
+    openMine(popover);
     popover.element
       .querySelector<HTMLButtonElement>(".qs-snippet-add")!
       .click();
@@ -290,6 +347,7 @@ describe("SnippetPopover", () => {
   it("edits a snippet with the prefilled form", async () => {
     const { popover, updateSnippet } = await mount();
     popover.button.click();
+    openMine(popover);
 
     cardByText(popover, "查看磁盘")
       .querySelector<HTMLButtonElement>(".qs-snippet-edit")!
@@ -318,6 +376,7 @@ describe("SnippetPopover", () => {
   it("deletes only after confirmation", async () => {
     const { popover, deleteSnippet } = await mount();
     popover.button.click();
+    openMine(popover);
 
     cardByText(popover, "查看磁盘")
       .querySelector<HTMLButtonElement>(".qs-snippet-delete")!
@@ -339,6 +398,7 @@ describe("SnippetPopover", () => {
   it("inserts from the keyboard on the insert action", async () => {
     const { popover, actions } = await mount();
     popover.button.click();
+    openMine(popover);
 
     cardByText(popover, "查看磁盘")
       .querySelector<HTMLButtonElement>(".qs-snippet-insert")!
@@ -356,6 +416,7 @@ describe("SnippetPopover", () => {
   it("routes keyboard activation to the focused action button", async () => {
     const { popover, actions, deleteSnippet } = await mount();
     popover.button.click();
+    openMine(popover);
 
     cardByText(popover, "查看磁盘")
       .querySelector<HTMLButtonElement>(".qs-snippet-play")!
@@ -392,13 +453,107 @@ describe("SnippetPopover", () => {
     expect(actions.insert).not.toHaveBeenCalled();
   });
 
+  it("opens on the built-in tab with read-only cards", async () => {
+    const { popover } = await mount();
+    popover.button.click();
+
+    const builtinTab = popover.element.querySelector<HTMLElement>(
+      '.qs-snippet-tab[data-tab="builtin"]',
+    )!;
+    expect(builtinTab.getAttribute("aria-selected")).toBe("true");
+    expect(popover.element.querySelector(".qs-snippet-count")?.textContent).toBe(
+      "3",
+    );
+    expect(popover.element.querySelectorAll(".qs-snippet-card")).toHaveLength(3);
+    expect(popover.element.textContent).toContain("内置");
+    expect(popover.element.querySelector(".qs-snippet-edit")).toBeNull();
+    expect(popover.element.querySelector(".qs-snippet-delete")).toBeNull();
+    expect(popover.element.querySelectorAll(".qs-snippet-copy")).toHaveLength(3);
+  });
+
+  it("keeps each tab's search and category independent", async () => {
+    const { popover } = await mount();
+    popover.button.click();
+
+    type(searchInput(popover), "docker");
+    popover.element
+      .querySelector<HTMLButtonElement>(
+        '.qs-snippet-chip[data-category="Docker"]',
+      )!
+      .click();
+    expect(popover.element.querySelectorAll(".qs-snippet-card")).toHaveLength(1);
+
+    openMine(popover);
+    expect(searchInput(popover).value).toBe("");
+    expect(popover.element.querySelector(".qs-snippet-count")?.textContent).toBe(
+      "2",
+    );
+    expect(
+      popover.element
+        .querySelector<HTMLElement>('.qs-snippet-chip[data-category="全部"]')!
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    type(searchInput(popover), "磁盘");
+    popover.element
+      .querySelector<HTMLButtonElement>('.qs-snippet-chip[data-category="系统"]')!
+      .click();
+    expect(popover.element.querySelectorAll(".qs-snippet-card")).toHaveLength(1);
+
+    popover.element
+      .querySelector<HTMLButtonElement>('.qs-snippet-tab[data-tab="builtin"]')!
+      .click();
+    expect(searchInput(popover).value).toBe("docker");
+    expect(
+      popover.element
+        .querySelector<HTMLElement>('.qs-snippet-chip[data-category="Docker"]')!
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(popover.element.querySelectorAll(".qs-snippet-card")).toHaveLength(1);
+  });
+
+  it("disables run for built-ins that need input but still inserts them", async () => {
+    const { popover, actions } = await mount();
+    popover.button.click();
+
+    const logs = cardByText(popover, "Docker 日志");
+    const play = logs.querySelector<HTMLButtonElement>(".qs-snippet-play")!;
+    expect(play.disabled).toBe(true);
+    play.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(actions.run).not.toHaveBeenCalled();
+
+    logs.click();
+    expect(actions.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "builtin-logs", source: "builtin" }),
+    );
+    expect(actions.run).not.toHaveBeenCalled();
+    expect(popover.element.hidden).toBe(true);
+  });
+
+  it("runs built-ins without placeholders", async () => {
+    const { popover, actions } = await mount();
+    popover.button.click();
+
+    cardByText(popover, "磁盘占用")
+      .querySelector<HTMLButtonElement>(".qs-snippet-play")!
+      .click();
+    expect(actions.run).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "builtin-df", source: "builtin" }),
+    );
+    expect(actions.insert).not.toHaveBeenCalled();
+  });
+
   it("uses icon ids that resolve to sprite symbols", async () => {
     const { popover } = await mount();
     popover.button.click();
     const sprite = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
-    const ids = Array.from(popover.element.querySelectorAll("use"))
-      .map((use) => use.getAttribute("href")?.slice(1) ?? "")
-      .filter(Boolean);
+    const collect = (): string[] =>
+      Array.from(popover.element.querySelectorAll("use"))
+        .map((use) => use.getAttribute("href")?.slice(1) ?? "")
+        .filter(Boolean);
+    const ids = collect();
+    openMine(popover);
+    ids.push(...collect());
     expect(ids.length).toBeGreaterThan(0);
     for (const id of ids) {
       expect(sprite, `missing sprite symbol ${id}`).toContain(`id="${id}"`);
@@ -408,9 +563,10 @@ describe("SnippetPopover", () => {
   it("shows an empty state", async () => {
     const { popover } = await mount([]);
     popover.button.click();
-    expect(popover.element.querySelector(".qs-snippet-empty")?.textContent).toBe(
-      "还没有快捷命令，点击右上角 + 新建一条。",
-    );
+    openMine(popover);
+    const empty = popover.element.querySelector(".qs-snippet-empty")!;
+    expect(empty.textContent).toContain("还没有自己的快捷命令");
+    expect(empty.textContent).toContain("从“内置”复制一条");
   });
 
   it("styles the popover as a fixed, right-aligned, bounded panel", () => {

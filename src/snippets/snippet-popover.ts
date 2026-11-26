@@ -1,8 +1,9 @@
 /**
  * Topbar quick-command button and popover.
  *
- * Lists saved single-line commands with search and category filters. Clicking
- * a card inserts the command into the active terminal; the play button runs it.
+ * Two tabs separate the read-only built-in catalog from the user's persisted
+ * snippets. Each tab keeps its own search and category filter. Clicking a card
+ * inserts the command into the active terminal; the play button runs it.
  * Create/edit/delete use the shared dialog components and the SnippetStore.
  */
 
@@ -10,9 +11,14 @@ import { confirmDialog } from "../components/confirm-dialog";
 import { openDialog, type DialogHandle } from "../components/dialog";
 import { createField } from "../components/field";
 import { toIpcError } from "../ipc/errors";
-import type { Snippet, SnippetForm } from "../ipc/types";
+import type { SnippetForm } from "../ipc/types";
 import { el, icon } from "../lib/dom";
-import { fromUserSnippet, type QuickCommand } from "./quick-command";
+import { BUILTIN_SNIPPETS, type BuiltinSnippet } from "./builtin-snippets";
+import {
+  fromBuiltinSnippet,
+  fromUserSnippet,
+  type QuickCommand,
+} from "./quick-command";
 import type { SnippetStore } from "./snippet-store";
 
 export interface SnippetActions {
@@ -23,11 +29,15 @@ export interface SnippetActions {
 export interface SnippetPopoverOptions {
   store: SnippetStore;
   actions: SnippetActions;
+  /** Built-in catalog; defaults to the shipped list (injectable in tests). */
+  builtins?: readonly BuiltinSnippet[];
   /** Reports delete failures (defaults to silence in tests). */
   onError?: (message: string) => void;
 }
 
 const ALL_CATEGORIES = "全部";
+
+type SnippetTab = "builtin" | "mine";
 
 let sequence = 0;
 
@@ -36,19 +46,27 @@ export class SnippetPopover {
   readonly element: HTMLElement;
 
   private readonly options: SnippetPopoverOptions;
+  private readonly builtins: readonly BuiltinSnippet[];
   private readonly popoverId: string;
   private readonly searchInput: HTMLInputElement;
   private readonly count: HTMLElement;
+  private readonly tabs: HTMLElement;
+  private readonly tabButtons: Record<SnippetTab, HTMLButtonElement>;
   private readonly chips: HTMLElement;
   private readonly list: HTMLElement;
   private readonly unsubscribeStore: () => void;
+  private readonly searches = { builtin: "", mine: "" };
+  private readonly categories = {
+    builtin: ALL_CATEGORIES,
+    mine: ALL_CATEGORIES,
+  };
   private opened = false;
   private hadFocus = false;
-  private search = "";
-  private category = ALL_CATEGORIES;
+  private tab: SnippetTab = "builtin";
 
   constructor(options: SnippetPopoverOptions) {
     this.options = options;
+    this.builtins = options.builtins ?? BUILTIN_SNIPPETS;
     this.popoverId = `qs-snippet-popover-${++sequence}`;
 
     this.button = el("button", "qs-icon-btn qs-topbar-snippets", [icon("i-zap")]);
@@ -76,6 +94,28 @@ export class SnippetPopover {
       el("div", "qs-snippet-head-actions", [addButton, closeButton]),
     ]);
 
+    const makeTab = (tab: SnippetTab, label: string): HTMLButtonElement => {
+      const button = el("button", "qs-snippet-tab", [label]);
+      button.type = "button";
+      button.dataset.tab = tab;
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-selected", "false");
+      button.tabIndex = -1;
+      button.addEventListener("click", () => this.selectTab(tab));
+      return button;
+    };
+    this.tabButtons = {
+      builtin: makeTab("builtin", "内置"),
+      mine: makeTab("mine", "我的"),
+    };
+    this.tabs = el("div", "qs-snippet-tabs", [
+      this.tabButtons.builtin,
+      this.tabButtons.mine,
+    ]);
+    this.tabs.setAttribute("role", "tablist");
+    this.tabs.setAttribute("aria-label", "快捷命令来源");
+    this.tabs.addEventListener("keydown", this.onTabsKeyDown);
+
     this.searchInput = el("input", "qs-snippet-search-input");
     this.searchInput.type = "text";
     this.searchInput.placeholder = "搜索快捷命令…";
@@ -83,7 +123,7 @@ export class SnippetPopover {
     this.searchInput.autocomplete = "off";
     this.searchInput.spellcheck = false;
     this.searchInput.addEventListener("input", () => {
-      this.search = this.searchInput.value;
+      this.searches[this.tab] = this.searchInput.value;
       this.renderList();
     });
     const search = el("div", "qs-search-field qs-snippet-search", [
@@ -98,6 +138,7 @@ export class SnippetPopover {
 
     this.element = el("section", "qs-snippet-popover", [
       head,
+      this.tabs,
       search,
       this.chips,
       this.list,
@@ -193,26 +234,66 @@ export class SnippetPopover {
   };
 
   private render(): void {
-    this.count.textContent = String(this.options.store.snapshot().snippets.length);
+    const commands = this.commandsFor(this.tab);
+    this.count.textContent = String(commands.length);
+    this.updateTabs();
+    this.searchInput.value = this.searches[this.tab];
+    this.searchInput.placeholder =
+      this.tab === "builtin" ? "搜索内置命令…" : "搜索我的命令…";
     this.renderChips();
     this.renderList();
   }
 
+  private updateTabs(): void {
+    for (const tab of ["builtin", "mine"] as const) {
+      const active = tab === this.tab;
+      const button = this.tabButtons[tab];
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+    }
+  }
+
+  private selectTab(tab: SnippetTab): void {
+    if (this.tab === tab) {
+      return;
+    }
+    this.tab = tab;
+    this.render();
+  }
+
+  private readonly onTabsKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+      return;
+    }
+    event.preventDefault();
+    const next: SnippetTab = this.tab === "builtin" ? "mine" : "builtin";
+    this.selectTab(next);
+    this.tabButtons[next].focus();
+  };
+
+  private commandsFor(tab: SnippetTab): QuickCommand[] {
+    return tab === "builtin"
+      ? this.builtins.map(fromBuiltinSnippet)
+      : this.options.store.snapshot().snippets.map(fromUserSnippet);
+  }
+
   private renderChips(): void {
-    const snippets = this.options.store.snapshot().snippets;
+    const commands = this.commandsFor(this.tab);
     const categories = [
       ALL_CATEGORIES,
-      ...new Set(snippets.map((snippet) => snippet.category)),
+      ...new Set(commands.map((command) => command.category)),
     ];
-    if (!categories.includes(this.category)) {
-      this.category = ALL_CATEGORIES;
+    if (!categories.includes(this.categories[this.tab])) {
+      this.categories[this.tab] = ALL_CATEGORIES;
     }
+    const selected = this.categories[this.tab];
     this.chips.replaceChildren(
       ...categories.map((category) => {
         const chip = el("button", "qs-snippet-chip", [category]);
         chip.type = "button";
         chip.dataset.category = category;
-        const active = category === this.category;
+        const active = category === selected;
         chip.classList.toggle("is-active", active);
         chip.setAttribute("aria-pressed", String(active));
         chip.addEventListener("click", () => this.selectCategory(category));
@@ -225,7 +306,7 @@ export class SnippetPopover {
     const hadFocus =
       document.activeElement instanceof HTMLElement &&
       this.chips.contains(document.activeElement);
-    this.category = category;
+    this.categories[this.tab] = category;
     this.render();
     if (hadFocus) {
       Array.from(
@@ -237,107 +318,137 @@ export class SnippetPopover {
   }
 
   private renderList(): void {
-    const state = this.options.store.snapshot();
     this.list.replaceChildren();
+    const all = this.commandsFor(this.tab);
+    const commands = this.visibleCommands();
 
-    if (state.snippets.length === 0) {
+    if (commands.length > 0) {
+      this.list.append(...commands.map((command) => this.card(command)));
+      return;
+    }
+    if (this.tab === "builtin") {
       this.list.append(
         this.empty(
-          state.loading ? "正在加载快捷命令…" : "还没有快捷命令，点击右上角 + 新建一条。",
+          all.length === 0 ? "没有内置命令" : "没有匹配的内置命令",
         ),
       );
       return;
     }
-
-    const snippets = this.visibleSnippets();
-    if (snippets.length === 0) {
-      this.list.append(this.empty("没有匹配的快捷命令"));
+    const state = this.options.store.snapshot();
+    if (all.length === 0) {
+      this.list.append(
+        this.empty(
+          state.loading ? "正在加载快捷命令…" : "还没有自己的快捷命令",
+          state.loading ? undefined : "从“内置”复制一条，或点击右上角 + 新建。",
+        ),
+      );
       return;
     }
-    this.list.append(...snippets.map((snippet) => this.card(snippet)));
+    this.list.append(this.empty("没有匹配的快捷命令"));
   }
 
-  private visibleSnippets(): Snippet[] {
-    const needle = this.search.trim().toLocaleLowerCase();
-    return this.options.store.snapshot().snippets.filter((snippet) => {
-      if (this.category !== ALL_CATEGORIES && snippet.category !== this.category) {
+  private visibleCommands(): QuickCommand[] {
+    const needle = this.searches[this.tab].trim().toLocaleLowerCase();
+    const category = this.categories[this.tab];
+    return this.commandsFor(this.tab).filter((command) => {
+      if (category !== ALL_CATEGORIES && command.category !== category) {
         return false;
       }
       if (!needle) {
         return true;
       }
-      return [snippet.name, snippet.command, snippet.category, snippet.description]
-        .some((value) => value.toLocaleLowerCase().includes(needle));
+      return [
+        command.name,
+        command.command,
+        command.category,
+        command.description,
+      ].some((value) => value.toLocaleLowerCase().includes(needle));
     });
   }
 
-  private card(snippet: Snippet): HTMLElement {
+  private card(command: QuickCommand): HTMLElement {
     // The card itself is a pointer-friendly surface; every keyboard action is
     // a real button, so nested controls never inherit the insert behavior.
     const card = el("article", "qs-snippet-card");
 
     const main = el("div", "qs-snippet-card-main");
     const titleRow = el("div", "qs-snippet-card-top", [
-      el("span", "qs-snippet-name", [snippet.name]),
-      el("span", "qs-snippet-category", [snippet.category]),
+      el("span", "qs-snippet-name", [command.name]),
     ]);
-    const command = el("code", "qs-snippet-command", [snippet.command]);
-    command.title = snippet.command;
-    main.append(titleRow, command);
-    if (snippet.description) {
-      main.append(el("p", "qs-snippet-desc", [snippet.description]));
+    if (command.source === "builtin") {
+      titleRow.append(el("span", "qs-snippet-source", ["内置"]));
+    }
+    titleRow.append(el("span", "qs-snippet-category", [command.category]));
+
+    const code = el("code", "qs-snippet-command", [command.command]);
+    code.title = command.command;
+    main.append(titleRow, code);
+    if (command.description) {
+      main.append(el("p", "qs-snippet-desc", [command.description]));
     }
 
     const insert = this.actionButton(
       "qs-snippet-insert",
       "i-terminal",
-      `填入 ${snippet.name}`,
+      `填入 ${command.name}`,
     );
     const play = this.actionButton(
       "qs-snippet-play",
       "i-play",
-      `执行 ${snippet.name}`,
+      `执行 ${command.name}`,
     );
-    const edit = this.actionButton(
-      "qs-snippet-edit",
-      "i-pencil",
-      `编辑 ${snippet.name}`,
-    );
-    const remove = this.actionButton(
-      "qs-snippet-delete",
-      "i-trash",
-      `删除 ${snippet.name}`,
-    );
-    this.bindAction(insert, () => this.activate("insert", snippet));
-    this.bindAction(play, () => this.activate("run", snippet));
-    this.bindAction(edit, () => this.openForm(snippet));
-    this.bindAction(remove, () => {
-      void this.removeSnippet(snippet);
-    });
+    if (command.requiresInput) {
+      const label = "先填入并替换占位符后再执行";
+      play.disabled = true;
+      play.title = label;
+      play.setAttribute("aria-label", label);
+    }
+    this.bindAction(insert, () => this.activate("insert", command));
+    this.bindAction(play, () => this.activate("run", command));
 
-    const actions = el("div", "qs-snippet-card-actions", [
-      insert,
-      play,
-      edit,
-      remove,
-    ]);
+    const actions = el("div", "qs-snippet-card-actions", [insert, play]);
+    if (command.source === "builtin") {
+      const copy = this.actionButton(
+        "qs-snippet-copy",
+        "i-copy",
+        `复制 ${command.name}`,
+      );
+      actions.append(copy);
+    } else {
+      const edit = this.actionButton(
+        "qs-snippet-edit",
+        "i-pencil",
+        `编辑 ${command.name}`,
+      );
+      const remove = this.actionButton(
+        "qs-snippet-delete",
+        "i-trash",
+        `删除 ${command.name}`,
+      );
+      this.bindAction(edit, () => this.openForm(command));
+      this.bindAction(remove, () => {
+        void this.removeSnippet(command);
+      });
+      actions.append(edit, remove);
+    }
+
     card.append(main, actions);
     card.addEventListener("click", (event) => {
       const target = event.target;
       if (target instanceof Element && target.closest("button")) {
         return;
       }
-      this.activate("insert", snippet);
+      this.activate("insert", command);
     });
     return card;
   }
 
-  private activate(kind: "insert" | "run", snippet: Snippet): void {
+  private activate(kind: "insert" | "run", command: QuickCommand): void {
     this.close();
-    this.options.actions[kind](fromUserSnippet(snippet));
+    this.options.actions[kind](command);
   }
 
-  private openForm(existing: Snippet | null): void {
+  private openForm(existing: QuickCommand | null): void {
     const nameInput = el("input", "qs-input qs-snippet-form-name");
     nameInput.id = "snippet-name";
     nameInput.value = existing?.name ?? "";
@@ -474,10 +585,10 @@ export class SnippetPopover {
     });
   }
 
-  private async removeSnippet(snippet: Snippet): Promise<void> {
+  private async removeSnippet(command: QuickCommand): Promise<void> {
     const confirmed = await confirmDialog({
       title: "删除快捷命令",
-      message: `确定删除“${snippet.name}”吗？`,
+      message: `确定删除“${command.name}”吗？`,
       detail: "删除后无法恢复。",
       danger: true,
       confirmLabel: "删除",
@@ -487,14 +598,18 @@ export class SnippetPopover {
       return;
     }
     try {
-      await this.options.store.remove(snippet.id);
+      await this.options.store.remove(command.id);
     } catch (error) {
       this.options.onError?.(toIpcError(error).message);
     }
   }
 
-  private empty(message: string): HTMLElement {
-    return el("div", "qs-snippet-empty", [message]);
+  private empty(message: string, hint?: string): HTMLElement {
+    const children = [el("div", "qs-snippet-empty-title", [message])];
+    if (hint) {
+      children.push(el("div", "qs-snippet-empty-hint", [hint]));
+    }
+    return el("div", "qs-snippet-empty", children);
   }
 
   private actionButton(
@@ -515,9 +630,15 @@ export class SnippetPopover {
    * and test environments; `preventDefault` suppresses the native click.
    */
   private bindAction(button: HTMLButtonElement, run: () => void): void {
+    const activate = (): void => {
+      if (button.disabled) {
+        return;
+      }
+      run();
+    };
     button.addEventListener("click", (event) => {
       event.stopPropagation();
-      run();
+      activate();
     });
     button.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") {
@@ -525,7 +646,7 @@ export class SnippetPopover {
       }
       event.preventDefault();
       event.stopPropagation();
-      run();
+      activate();
     });
   }
 }

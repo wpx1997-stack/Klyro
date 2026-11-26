@@ -81,6 +81,19 @@ pub fn credential_state(vault: &dyn CredentialStore, session: &Session) -> Crede
     }
 }
 
+/// Maps a session's proxy configuration and stored proxy password to a
+/// [`CredentialState`]. Sessions without proxy auth do not require a secret.
+pub fn proxy_credential_state(vault: &dyn CredentialStore, session: &Session) -> CredentialState {
+    if !session_has_proxy_auth(session) {
+        return CredentialState::NotRequired;
+    }
+    match vault.get(&proxy_password_account(&session.id)) {
+        Ok(Some(_)) => CredentialState::Present,
+        Ok(None) => CredentialState::Missing,
+        Err(_) => CredentialState::Unavailable,
+    }
+}
+
 /// Lists all sessions with their credential state.
 pub fn list(
     store: &dyn SessionRepository,
@@ -91,7 +104,8 @@ pub fn list(
         .into_iter()
         .map(|session| {
             let state = credential_state(vault, &session);
-            to_session_dto(session, state)
+            let proxy_state = proxy_credential_state(vault, &session);
+            to_session_dto(session, state, proxy_state)
         })
         .collect())
 }
@@ -134,7 +148,8 @@ pub fn create(
     match store.create_session(&id, &input) {
         Ok(created) => {
             let state = credential_state(vault, &created);
-            Ok(to_session_dto(created, state))
+            let proxy_state = proxy_credential_state(vault, &created);
+            Ok(to_session_dto(created, state, proxy_state))
         }
         Err(error) => {
             let primary = CommandError::from(error);
@@ -215,7 +230,8 @@ pub fn update(
     match store.update_session(id, &input) {
         Ok(updated) => {
             let state = credential_state(vault, &updated);
-            Ok(to_session_dto(updated, state))
+            let proxy_state = proxy_credential_state(vault, &updated);
+            Ok(to_session_dto(updated, state, proxy_state))
         }
         Err(error) => {
             let primary = CommandError::from(error);
@@ -299,7 +315,8 @@ pub fn duplicate(
     match store.create_session(&new_id, &input) {
         Ok(created) => {
             let state = credential_state(vault, &created);
-            Ok(to_session_dto(created, state))
+            let proxy_state = proxy_credential_state(vault, &created);
+            Ok(to_session_dto(created, state, proxy_state))
         }
         Err(error) => {
             let primary = CommandError::from(error);
@@ -463,6 +480,7 @@ mod tests {
             proxy_port: None,
             proxy_username: None,
             jump_host: None,
+            jump_sessions: vec![],
             keepalive: 30,
             timeout: 10,
             auto_reconnect: true,
@@ -1118,6 +1136,38 @@ mod tests {
         assert_eq!(
             credential_state(&vault, &store.get_session(&key_session.id).unwrap()),
             CredentialState::NotRequired
+        );
+    }
+
+    #[test]
+    fn proxy_credential_state_maps_not_required_missing_and_present() {
+        let mut store = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+        let created = create(&mut store, &vault, sample_form()).unwrap();
+        let session = store.get_session(&created.id).unwrap();
+        assert_eq!(
+            proxy_credential_state(&vault, &session),
+            CredentialState::NotRequired
+        );
+
+        let mut form = sample_form();
+        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_host = Some("proxy.local".into());
+        form.proxy_port = Some(3128);
+        form.proxy_username = Some("proxy-user".into());
+        let created = create(&mut store, &vault, form.clone()).unwrap();
+        let session = store.get_session(&created.id).unwrap();
+        assert_eq!(
+            proxy_credential_state(&vault, &session),
+            CredentialState::Missing
+        );
+
+        form.proxy_password = Some("proxy-secret".into());
+        let created = create(&mut store, &vault, form).unwrap();
+        let session = store.get_session(&created.id).unwrap();
+        assert_eq!(
+            proxy_credential_state(&vault, &session),
+            CredentialState::Present
         );
     }
 

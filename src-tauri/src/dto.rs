@@ -126,7 +126,9 @@ pub struct SessionDto {
     pub proxy_type: ProxyType,
     pub proxy_host: Option<String>,
     pub proxy_port: Option<i64>,
+    pub proxy_username: Option<String>,
     pub jump_host: Option<String>,
+    pub jump_sessions: Vec<String>,
     pub keepalive: i64,
     pub timeout: i64,
     pub auto_reconnect: bool,
@@ -142,11 +144,16 @@ pub struct SessionDto {
     pub updated_at: String,
     pub forwards: Vec<ForwardDto>,
     pub credential_state: CredentialState,
+    pub proxy_credential_state: CredentialState,
 }
 
 /// Builds a [`SessionDto`] from a stored [`Session`] and its computed
 /// [`CredentialState`], copying every field.
-pub fn to_session_dto(session: Session, state: CredentialState) -> SessionDto {
+pub fn to_session_dto(
+    session: Session,
+    state: CredentialState,
+    proxy_state: CredentialState,
+) -> SessionDto {
     SessionDto {
         id: session.id,
         name: session.name,
@@ -159,7 +166,9 @@ pub fn to_session_dto(session: Session, state: CredentialState) -> SessionDto {
         proxy_type: session.proxy_type,
         proxy_host: session.proxy_host,
         proxy_port: session.proxy_port,
+        proxy_username: session.proxy_username,
         jump_host: session.jump_host,
+        jump_sessions: session.jump_sessions,
         keepalive: session.keepalive,
         timeout: session.timeout,
         auto_reconnect: session.auto_reconnect,
@@ -175,6 +184,7 @@ pub fn to_session_dto(session: Session, state: CredentialState) -> SessionDto {
         updated_at: session.updated_at,
         forwards: session.forwards.into_iter().map(ForwardDto::from).collect(),
         credential_state: state,
+        proxy_credential_state: proxy_state,
     }
 }
 
@@ -224,6 +234,8 @@ pub struct SessionFormDto {
     #[serde(default)]
     pub proxy_username: Option<String>,
     pub jump_host: Option<String>,
+    #[serde(default)]
+    pub jump_sessions: Vec<String>,
     pub keepalive: i64,
     pub timeout: i64,
     pub auto_reconnect: bool,
@@ -265,7 +277,7 @@ impl SessionFormDto {
             proxy_port: self.proxy_port,
             proxy_username: self.proxy_username,
             jump_host: self.jump_host,
-            jump_sessions: Vec::new(),
+            jump_sessions: self.jump_sessions,
             keepalive: self.keepalive,
             timeout: self.timeout,
             auto_reconnect: self.auto_reconnect,
@@ -626,7 +638,9 @@ mod tests {
             proxy_type: quickshell_store::ProxyType::None,
             proxy_host: None,
             proxy_port: None,
+            proxy_username: Some("proxy-user".into()),
             jump_host: None,
+            jump_sessions: vec!["j-1".into(), "j-2".into()],
             keepalive: 30,
             timeout: 10,
             auto_reconnect: true,
@@ -650,9 +664,13 @@ mod tests {
                 enabled: true,
             }],
             credential_state: CredentialState::Present,
+            proxy_credential_state: CredentialState::Present,
         };
         let json = serde_json::to_string(&dto).unwrap();
         assert!(json.contains("\"credentialState\":\"present\""));
+        assert!(json.contains("\"proxyCredentialState\":\"present\""));
+        assert!(json.contains("\"proxyUsername\":\"proxy-user\""));
+        assert!(json.contains("\"jumpSessions\":[\"j-1\",\"j-2\"]"));
         assert!(json.contains("\"autoReconnect\":true"));
         assert!(json.contains("\"logEnabled\":true"));
         assert!(json.contains("\"lastConnectedAt\":null"));

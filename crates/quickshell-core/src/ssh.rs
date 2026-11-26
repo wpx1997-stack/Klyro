@@ -6,8 +6,44 @@ use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::ChannelMsg;
 use secrecy::ExposeSecret;
 use std::sync::Arc;
+use std::time::Duration;
 
 const AUTH_REJECTED: &str = "服务器拒绝了认证请求，请检查用户名、密码或密钥";
+
+/// Bounded wait for `exit-status`/`close` after the server sends EOF.
+pub(crate) const EOF_EXIT_GRACE: Duration = Duration::from_secs(2);
+
+/// Absolute deadline for the `exit-status`/`close` that follows EOF.
+///
+/// This must live on the reader, not in a single `next_output()` call: callers
+/// poll `next_output()` from a `select!` with a ticker, so a local would be
+/// reset every time the pending future is cancelled and the grace period would
+/// never expire.
+#[derive(Debug, Default)]
+pub(crate) struct EofGrace {
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl EofGrace {
+    /// Starts the grace period once; repeated EOFs do not extend it.
+    pub(crate) fn observe_eof(&mut self, now: tokio::time::Instant) {
+        if self.deadline.is_none() {
+            self.deadline = Some(now + EOF_EXIT_GRACE);
+        }
+    }
+
+    pub(crate) fn deadline(&self) -> Option<tokio::time::Instant> {
+        self.deadline
+    }
+
+    pub(crate) fn is_expired(&self, now: tokio::time::Instant) -> bool {
+        matches!(self.deadline, Some(deadline) if now >= deadline)
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.deadline = None;
+    }
+}
 
 /// A connected SSH session. Dropping it closes the connection.
 pub struct SshClient {
@@ -36,33 +72,87 @@ pub enum CommandOutput {
 }
 
 /// A streaming command channel, used for remote log tailing.
+///
+/// Dropping the reader closes the SSH channel as a backstop so the remote
+/// command cannot outlive it, even when a task is aborted.
 pub struct CommandReader {
-    channel: russh::Channel<russh::client::Msg>,
+    channel: Option<russh::Channel<russh::client::Msg>>,
+    eof_grace: EofGrace,
 }
 
 impl CommandReader {
     /// Returns the next chunk, or `None` after the remote command closes.
+    ///
+    /// EOF alone is not terminal: OpenSSH sends `exit-status` afterwards. The
+    /// stored grace deadline bounds that wait without resetting when the caller
+    /// cancels a pending poll.
     pub async fn next_output(&mut self) -> Result<Option<CommandOutput>, CoreError> {
-        while let Some(message) = self.channel.wait().await {
+        loop {
+            let now = tokio::time::Instant::now();
+            if self.eof_grace.is_expired(now) {
+                self.eof_grace.clear();
+                return Ok(None);
+            }
+            let deadline = self.eof_grace.deadline();
+            let channel = self
+                .channel
+                .as_mut()
+                .expect("CommandReader is not polled after close");
+
+            let message = match deadline {
+                Some(deadline) => match tokio::time::timeout_at(deadline, channel.wait()).await {
+                    Err(_) => {
+                        self.eof_grace.clear();
+                        return Ok(None);
+                    }
+                    Ok(message) => message,
+                },
+                None => channel.wait().await,
+            };
+
             match message {
-                ChannelMsg::Data { data } => {
+                Some(ChannelMsg::Data { data }) => {
                     return Ok(Some(CommandOutput::Data(data.to_vec())));
                 }
-                ChannelMsg::ExtendedData { ext: 1, data } => {
+                Some(ChannelMsg::ExtendedData { ext: 1, data }) => {
                     return Ok(Some(CommandOutput::Stderr(data.to_vec())));
                 }
-                ChannelMsg::ExitStatus { exit_status } => {
+                Some(ChannelMsg::ExitStatus { exit_status }) => {
+                    // The process is gone; bound the wait for the final close.
+                    self.eof_grace.observe_eof(now);
                     return Ok(Some(CommandOutput::ExitStatus(exit_status)));
                 }
-                ChannelMsg::Close => return Ok(None),
-                _ => {}
+                // OpenSSH sends EOF before `exit-status` and `close`.
+                Some(ChannelMsg::Eof) => self.eof_grace.observe_eof(now),
+                Some(ChannelMsg::Close | ChannelMsg::Failure) | None => {
+                    self.eof_grace.clear();
+                    return Ok(None);
+                }
+                Some(_) => {}
             }
         }
-        Ok(None)
     }
 
+    /// Requests a remote close and releases the channel.
     pub async fn close(&mut self) {
-        let _ = self.channel.close().await;
+        if let Some(channel) = self.channel.take() {
+            let _ = channel.close().await;
+        }
+    }
+}
+
+impl Drop for CommandReader {
+    fn drop(&mut self) {
+        let Some(channel) = self.channel.take() else {
+            return;
+        };
+        // `russh::Channel` does not close on drop. Aborted tasks still need a
+        // CHANNEL_CLOSE so the server stops `tail` and frees the channel.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = channel.close().await;
+            });
+        }
     }
 }
 
@@ -144,8 +234,15 @@ impl SshClient {
     /// [`CommandReader::next_output`].
     pub async fn start_command(&self, command: &str) -> Result<CommandReader, CoreError> {
         let channel = self.open_session().await?;
-        channel.exec(true, command).await?;
-        Ok(CommandReader { channel })
+        if let Err(error) = channel.exec(true, command).await {
+            // Do not leave an open exec channel behind when the request fails.
+            let _ = channel.close().await;
+            return Err(error.into());
+        }
+        Ok(CommandReader {
+            channel: Some(channel),
+            eof_grace: EofGrace::default(),
+        })
     }
 
     pub async fn exec(&mut self, command: &str) -> Result<ExecOutput, CoreError> {

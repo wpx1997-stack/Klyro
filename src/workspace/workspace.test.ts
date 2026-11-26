@@ -845,6 +845,7 @@ interface FakeSplitPane {
   element: HTMLElement;
   start: ReturnType<typeof vi.fn>;
   setDirection: ReturnType<typeof vi.fn>;
+  setActive: ReturnType<typeof vi.fn>;
   setConnection: ReturnType<typeof vi.fn>;
   close: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
@@ -874,6 +875,7 @@ function mountWithSplit(
           element,
           start: vi.fn(async () => undefined),
           setDirection: vi.fn(),
+          setActive: vi.fn(),
           setConnection: vi.fn(),
           close: vi.fn(),
           dispose: vi.fn(() => element.remove()),
@@ -910,6 +912,7 @@ describe("workspace split log", () => {
     expect(slot.classList.contains("is-split-vertical")).toBe(true);
     expect(slot.contains(splitPanes[0].element)).toBe(true);
     expect(slot.querySelector(".qs-split-resizer")).not.toBeNull();
+    expect(splitPanes[0].setActive).toHaveBeenLastCalledWith(true);
     const resizer = slot.querySelector<HTMLElement>(".qs-split-resizer")!;
     expect(resizer.getAttribute("aria-orientation")).toBe("vertical");
     expect(resizer.getAttribute("aria-valuenow")).toBe("50");
@@ -1015,7 +1018,7 @@ describe("workspace split log", () => {
     resizer.dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
     );
-    expect(view.splitRatioPercent).toBe(73);
+    expect(view.splitRatioPercent).toBe(70);
   });
 
   it("clamps the ratio to 20%-80% and persists it", async () => {
@@ -1100,6 +1103,21 @@ describe("workspace split log", () => {
     expect(item(items, "向下分屏查看日志").disabled).toBe(true);
   });
 
+  it("marks the split inactive while another tab is focused", async () => {
+    const { view, workspaceStore, splitPanes } = mountWithSplit();
+    workspaceStore.addTab(
+      tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }),
+    );
+    workspaceStore.addTab(
+      tab({ id: "t2", sessionId: "s1", terminalId: "term-2" }),
+    );
+    await view.openSplitForTab("t1", "vertical");
+    expect(splitPanes[0].setActive).toHaveBeenLastCalledWith(false);
+
+    workspaceStore.focusTab("t1");
+    expect(splitPanes[0].setActive).toHaveBeenLastCalledWith(true);
+  });
+
   it("disposes the split when the tab is removed", async () => {
     const { view, workspaceStore, splitPanes } = mountWithSplit();
     workspaceStore.addTab(tab({ id: "t1", sessionId: "s1", terminalId: "term-1" }));
@@ -1119,6 +1137,7 @@ describe("workspace split log", () => {
         throw new Error("tail: cannot open");
       }),
       setDirection: vi.fn(),
+      setActive: vi.fn(),
       setConnection: vi.fn(),
       close: vi.fn(),
       dispose: vi.fn(),

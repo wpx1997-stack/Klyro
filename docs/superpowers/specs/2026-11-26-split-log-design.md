@@ -111,7 +111,7 @@ impl LogTailManager {
 - 批量：每 100 ms 或 200 行发送一次 `TailEvent::Lines`。
 - 单行上限 4096 字符，超出截断并追加 `…`。
 - stderr → `TailEvent::Error`（保留最后一条）；退出/EOF → `TailEvent::Closed { reason }`，reason 包含退出码和最后 stderr（若有），移除任务。
-- `stop` abort 并移除；`stop_terminal` 清理该 terminal 的所有 tail。
+- `stop` 通过取消信号让任务调用 `CommandReader::close()` 发送 CHANNEL_CLOSE，再移除条目；`stop_terminal` 清理该 terminal 的所有 tail。任务自然结束由清理守卫移除条目。
 - 清理钩子：
   - `disconnect_terminal` 在断开前调用 `stop_terminal`。
   - `services::terminal::run_reader` 结束时调用 `stop_terminal`。
@@ -150,8 +150,9 @@ Tauri commands：
 
 - `split === "vertical"`：终端左、日志右；`horizontal`：终端上、日志下。
 - 在 `.qs-workspace-terminal` 上增加 `is-split-vertical` / `is-split-horizontal`，使用 CSS Grid：
-  - 竖直：`auto minmax(0,1fr)` 行、`minmax(0,ratio) 5px minmax(0,1fr)` 列。
-  - 水平：`auto minmax(0,ratio) 5px minmax(0,1fr)` 行、单列。
+  - `ratio` 始终表示**日志面板**占分隔轴的比例（20%–80%），与拖拽/键盘一致。
+  - 竖直：`auto minmax(0,1fr)` 行、`minmax(0,1fr) 5px minmax(0,ratio)` 列。
+  - 水平：`auto minmax(0,1fr) 5px minmax(0,ratio)` 行、单列。
   - 终端 banner `grid-column: 1 / -1`；终端 host、分隔条、日志面板放在第二行/列。
 - 分隔条 `qs-split-resizer`：拖动调整比例 20%–80%；键盘方向键调整 5%；比例存 `localStorage`（`qs.split.ratio`）。
 - 终端区域尺寸变化由 xterm 的 ResizeObserver 自动 fit。
@@ -174,7 +175,7 @@ Tauri commands：
 - 路径输入框：
   - 标题“分屏查看远程日志”
   - 输入框默认：选中文件路径，否则当前 SFTP 目录 + `/`，再否则 `/var/log/`
-  - 校验：非空、绝对路径、无换行/NUL；失败保持弹框并显示错误。
+  - 校验：非空、绝对路径、无控制字符；失败保持弹框并显示错误。
   - Enter 打开；取消不启动 tail。
   - 提交后若 `start_log_tail` 同步失败（terminal 已消失等），弹框已关闭；用 toast 报错且不创建分屏。
 
@@ -211,7 +212,7 @@ currentPath?(): string | null;
 - 标签页重连成功（新 terminalId）：若分屏仍打开，自动用同一路径重启 tail。
 - 关闭标签页：`dispose` 分屏并 `stop_log_tail`。
 - 切换标签页：分屏保持挂载；tail 继续，行数继续受 500 限制。
-- 应用关闭：abort 所有 tail 任务（SSH 客户端随终端释放；不要求额外 flush）。
+- 应用关闭：对全部 tail 发送取消信号，任务关闭 SSH 通道（进程退出前不等待 flush）。
 
 ## 7. 代码边界
 

@@ -25,6 +25,8 @@ pub fn tail_command(path: &str) -> Result<String, String> {
 #[derive(Default)]
 pub struct LineAssembler {
     buffer: Vec<u8>,
+    /// After capping an over-long partial line, drop bytes until its newline.
+    discarding: bool,
 }
 
 impl LineAssembler {
@@ -37,11 +39,23 @@ impl LineAssembler {
             .position(|byte| *byte == b'\n')
         {
             let end = consumed + position;
-            lines.push(decode_line(&self.buffer[consumed..end]));
+            if self.discarding {
+                // This newline ends the truncated physical line; emit nothing.
+                self.discarding = false;
+            } else {
+                lines.push(decode_line(&self.buffer[consumed..end]));
+            }
             consumed = end + 1;
         }
         if consumed > 0 {
             self.buffer.drain(..consumed);
+        }
+
+        if self.discarding {
+            // Remainder of the same physical line: never split it into more
+            // display lines.
+            self.buffer.clear();
+            return lines;
         }
 
         // A pathological line without a newline must not grow forever.
@@ -50,12 +64,18 @@ impl LineAssembler {
             if decoded.chars().count() > MAX_LINE_CHARS {
                 lines.push(cap_line(decoded.replace('\r', "")));
                 self.buffer.clear();
+                self.discarding = true;
             }
         }
         lines
     }
 
     pub fn finish(&mut self) -> Option<String> {
+        if self.discarding {
+            self.buffer.clear();
+            self.discarding = false;
+            return None;
+        }
         if self.buffer.is_empty() {
             return None;
         }
@@ -135,7 +155,19 @@ mod tests {
         let mut lines = LineAssembler::default();
         let long = vec![b'x'; 5000];
         let out = lines.push(&long);
+        assert_eq!(out.len(), 1);
         assert_eq!(out[0].chars().count(), 4097);
         assert!(out[0].ends_with('…'));
+    }
+
+    #[test]
+    fn discards_the_rest_of_a_capped_line_until_its_newline() {
+        let mut lines = LineAssembler::default();
+        let long = vec![b'x'; 5000];
+        assert_eq!(lines.push(&long).len(), 1);
+
+        assert!(lines.push(b"more of the same line").is_empty());
+        assert_eq!(lines.push(b"\nnext\n"), vec!["next"]);
+        assert_eq!(lines.finish(), None);
     }
 }

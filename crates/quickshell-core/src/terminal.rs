@@ -1,4 +1,4 @@
-use crate::ssh::SshClient;
+use crate::ssh::{EofGrace, SshClient};
 use crate::CoreError;
 use russh::client::Msg;
 use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf};
@@ -13,8 +13,6 @@ const MAX_TERMINAL_SIZE: u32 = 500;
 const TERMINAL_NAME: &str = "xterm-256color";
 const TERMINAL_HANDSHAKE_REPLIES: u32 = 2;
 const TERMINAL_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Bounded wait for `exit-status`/`close` after the server sends EOF.
-const EOF_EXIT_GRACE: Duration = Duration::from_secs(2);
 
 /// Clamps a requested terminal size to the range the PTY layer supports.
 pub fn normalize_terminal_size(cols: u32, rows: u32) -> (u32, u32) {
@@ -76,38 +74,6 @@ pub struct TerminalReader {
     pending: VecDeque<TerminalOutput>,
     close_rx: watch::Receiver<bool>,
     eof_grace: EofGrace,
-}
-
-/// Absolute deadline for the `exit-status`/`close` that follows EOF.
-///
-/// This must live on the reader, not in a single `next_output()` call: the
-/// production reader polls `next_output()` from a `select!` with an 8 ms
-/// ticker, so a local would be reset every time the pending future is
-/// cancelled and the grace period would never expire.
-#[derive(Debug, Default)]
-struct EofGrace {
-    deadline: Option<tokio::time::Instant>,
-}
-
-impl EofGrace {
-    /// Starts the grace period once; repeated EOFs do not extend it.
-    fn observe_eof(&mut self, now: tokio::time::Instant) {
-        if self.deadline.is_none() {
-            self.deadline = Some(now + EOF_EXIT_GRACE);
-        }
-    }
-
-    fn deadline(&self) -> Option<tokio::time::Instant> {
-        self.deadline
-    }
-
-    fn is_expired(&self, now: tokio::time::Instant) -> bool {
-        matches!(self.deadline, Some(deadline) if now >= deadline)
-    }
-
-    fn clear(&mut self) {
-        self.deadline = None;
-    }
 }
 
 impl fmt::Debug for TerminalReader {
@@ -290,7 +256,8 @@ impl SshClient {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_terminal_size, EofGrace, EOF_EXIT_GRACE};
+    use super::normalize_terminal_size;
+    use crate::ssh::{EofGrace, EOF_EXIT_GRACE};
     use std::time::Duration;
 
     #[test]

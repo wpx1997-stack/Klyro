@@ -60,6 +60,7 @@ export interface SplitLogPaneLike {
   readonly element: HTMLElement;
   start(terminalId: string, path: string): Promise<void>;
   setDirection(direction: SplitDirection): void;
+  setActive(visible: boolean): void;
   setConnection(terminalId: string | null, connected: boolean): void;
   close(): void;
   dispose(): void;
@@ -133,7 +134,7 @@ const SPLIT_RATIO_STORAGE_KEY = "qs.split.ratio";
 const SPLIT_DEFAULT_RATIO = 50;
 const SPLIT_MIN_RATIO = 20;
 const SPLIT_MAX_RATIO = 80;
-const SPLIT_RATIO_STEP = 2;
+const SPLIT_RATIO_STEP = 5;
 
 function clampSftpWidth(percent: number): number {
   return Math.min(
@@ -509,6 +510,7 @@ export class WorkspaceView {
     this.splitResizers.set(tabId, resizer);
     slot.append(resizer, pane.element);
     this.applySplitDirection(tabId, direction);
+    pane.setActive(this.workspaceStore.snapshot().activeTabId === tabId);
 
     try {
       await pane.start(currentTab.terminalId, target);
@@ -939,6 +941,7 @@ export class WorkspaceView {
         const terminalId = tab.terminalId;
         const connected = tab.status === "connected" && terminalId !== null;
         split.setConnection(connected ? terminalId : null, connected);
+        split.setActive(tab.id === activeTabId);
       }
     }
 

@@ -59,6 +59,8 @@ export class SplitLogPane {
   private path: string | null = null;
   private connected = false;
   private paused = false;
+  private visible = true;
+  private followTail = true;
   private errorMessage: string | null = null;
   private closedReason: string | null = null;
   private disposed = false;
@@ -107,6 +109,11 @@ export class SplitLogPane {
     this.body.tabIndex = 0;
     this.body.setAttribute("role", "log");
     this.body.setAttribute("aria-live", "off");
+    this.body.addEventListener("scroll", () => {
+      if (this.visible) {
+        this.followTail = this.isAtBottom();
+      }
+    });
 
     this.footerMessage = el("span", "qs-split-log-message");
     this.footerIcon = icon(
@@ -183,6 +190,18 @@ export class SplitLogPane {
   setDirection(direction: SplitDirection): void {
     this.element.classList.toggle("is-vertical", direction === "vertical");
     this.element.classList.toggle("is-horizontal", direction === "horizontal");
+  }
+
+  /**
+   * Mirrors the workspace pane's visibility. Hidden panes measure 0×0, so
+   * auto-scroll is deferred until the pane is shown again.
+   */
+  setActive(visible: boolean): void {
+    const becameVisible = visible && !this.visible;
+    this.visible = visible;
+    if (becameVisible && this.followTail) {
+      this.body.scrollTop = this.body.scrollHeight;
+    }
   }
 
   /**
@@ -271,9 +290,9 @@ export class SplitLogPane {
   }
 
   private appendLines(lines: string[]): void {
-    const atBottom =
-      this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight <
-      BOTTOM_THRESHOLD;
+    if (this.visible) {
+      this.followTail = this.isAtBottom();
+    }
     const fragment = document.createDocumentFragment();
     for (const text of lines) {
       const line = el("div", "qs-split-log-line", [text]);
@@ -283,9 +302,16 @@ export class SplitLogPane {
     this.body.append(fragment);
     this.trimLines();
     this.empty.hidden = this.lineElements.length > 0;
-    if (atBottom) {
+    if (this.followTail) {
       this.body.scrollTop = this.body.scrollHeight;
     }
+  }
+
+  private isAtBottom(): boolean {
+    return (
+      this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight <
+      BOTTOM_THRESHOLD
+    );
   }
 
   private trimLines(): void {
@@ -308,6 +334,7 @@ export class SplitLogPane {
     for (const line of this.lineElements.splice(0)) {
       line.remove();
     }
+    this.followTail = true;
     this.empty.hidden = false;
     this.empty.textContent = "等待日志输出…";
   }

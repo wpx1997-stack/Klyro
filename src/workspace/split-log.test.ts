@@ -108,6 +108,74 @@ describe("SplitLogPane", () => {
     expect(body.scrollTop).toBe(1000);
   });
 
+  it("keeps the newest 500 buffered lines while paused", async () => {
+    const ctx = setup();
+    await ctx.pane.start("term-1", "/var/log/a.log");
+    await flush();
+
+    button(ctx.pane, "qs-split-log-pause").click();
+    ctx.emit({
+      type: "lines",
+      payload: { lines: Array.from({ length: 505 }, (_, i) => `line ${i}`) },
+    });
+    button(ctx.pane, "qs-split-log-pause").click();
+
+    const rendered = lines(ctx.pane);
+    expect(rendered).toHaveLength(500);
+    expect(rendered[0]).toBe("line 5");
+    expect(rendered[499]).toBe("line 504");
+  });
+
+  it("ignores events from a replaced tail", async () => {
+    const ctx = setup();
+    const emitters: Array<(event: TailEvent) => void> = [];
+    ctx.startLogTail.mockImplementation(
+      async (
+        _terminalId: string,
+        _path: string,
+        onEvent: (event: TailEvent) => void,
+      ) => {
+        emitters.push(onEvent);
+        return `tail-${emitters.length}`;
+      },
+    );
+    await ctx.pane.start("term-1", "/var/log/a.log");
+    await flush();
+    await ctx.pane.start("term-2", "/var/log/a.log");
+    await flush();
+
+    emitters[0]({ type: "lines", payload: { lines: ["stale"] } });
+    emitters[1]({ type: "lines", payload: { lines: ["fresh"] } });
+
+    expect(lines(ctx.pane)).toEqual(["fresh"]);
+  });
+
+  it("catches up on activation when the tab was hidden", async () => {
+    const ctx = setup();
+    await ctx.pane.start("term-1", "/var/log/a.log");
+    await flush();
+    const body = ctx.pane.element.querySelector<HTMLElement>(
+      ".qs-split-log-body",
+    )!;
+    let scrollHeight = 0;
+    Object.defineProperty(body, "scrollHeight", {
+      get: () => scrollHeight,
+      configurable: true,
+    });
+    Object.defineProperty(body, "clientHeight", {
+      value: 100,
+      configurable: true,
+    });
+
+    ctx.pane.setActive(false);
+    ctx.emit({ type: "lines", payload: { lines: ["hidden 1", "hidden 2"] } });
+    expect(body.scrollTop).toBe(0);
+
+    scrollHeight = 1000;
+    ctx.pane.setActive(true);
+    expect(body.scrollTop).toBe(1000);
+  });
+
   it("buffers lines while paused and flushes them on resume", async () => {
     const ctx = setup();
     await ctx.pane.start("term-1", "/var/log/a.log");

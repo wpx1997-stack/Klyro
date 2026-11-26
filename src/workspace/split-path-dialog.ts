@@ -10,15 +10,15 @@ import { createField } from "../components/field";
 import { openDialog } from "../components/dialog";
 import { el } from "../lib/dom";
 
-const NEWLINE_OR_NUL = /[\u0000\r\n]/;
+const CONTROL_CHARACTER = /[\u0000-\u001F\u007F]/;
 
 /** Returns an inline error message for an invalid split log path. */
 export function validateSplitPath(value: string): string | null {
   if (value.length === 0) {
     return "日志路径不能为空";
   }
-  if (NEWLINE_OR_NUL.test(value)) {
-    return "日志路径不能包含换行或 NUL";
+  if (CONTROL_CHARACTER.test(value)) {
+    return "日志路径不能包含控制字符";
   }
   if (!value.startsWith("/")) {
     return "日志路径必须是绝对路径";
@@ -26,7 +26,7 @@ export function validateSplitPath(value: string): string | null {
   return null;
 }
 
-/** Opens the path dialog; resolves the trimmed path or null on cancel. */
+/** Opens the path dialog; resolves the entered path or null on cancel. */
 export function promptSplitPath(defaultPath: string): Promise<string | null> {
   return new Promise<string | null>((resolve) => {
     let settled = false;

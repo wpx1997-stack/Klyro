@@ -38,3 +38,14 @@ describe("terminal host theme", () => {
     );
   });
 });
+
+describe("split log layout", () => {
+  it("sizes the log half, never the terminal half", () => {
+    expect(workspaceCss).toMatch(
+      /\.qs-workspace-terminal\.is-split-vertical\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+5px\s+minmax\(0,\s*var\(--qs-split-size,\s*50%\)\)/s,
+    );
+    expect(workspaceCss).toMatch(
+      /\.qs-workspace-terminal\.is-split-horizontal\s*\{[^}]*grid-template-rows:\s*auto\s+minmax\(0,\s*1fr\)\s+5px\s+minmax\(0,\s*var\(--qs-split-size,\s*50%\)\)/s,
+    );
+  });
+});

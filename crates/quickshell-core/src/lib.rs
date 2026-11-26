@@ -2,13 +2,14 @@ mod auth;
 pub mod config;
 pub mod error;
 pub mod known_hosts;
+mod proxy;
 pub mod sftp;
 pub mod sftp_text;
 pub mod sftp_transfer;
 pub mod ssh;
 mod terminal;
 
-pub use config::{AuthMethod, ConnectConfig};
+pub use config::{AuthMethod, ConnectConfig, ProxyConfig, ProxyKind};
 pub use error::CoreError;
 pub use known_hosts::KnownHosts;
 pub use sftp::{

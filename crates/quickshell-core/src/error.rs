@@ -19,6 +19,9 @@ pub enum CoreError {
     #[error("私钥错误：{0}")]
     Key(String),
 
+    #[error("代理错误：{0}")]
+    Proxy(String),
+
     #[error("SSH 错误：{0}")]
     Ssh(#[from] russh::Error),
 

@@ -60,6 +60,9 @@ impl CommandError {
             }
             CoreError::Auth(_) => CommandError::new("auth", "认证失败"),
             CoreError::Key(_) => CommandError::new("key", "私钥错误"),
+            CoreError::Proxy(message) => {
+                CommandError::new("proxy", format!("代理连接失败：{message}"))
+            }
             CoreError::Ssh(_) => CommandError::new("ssh", "SSH 连接错误"),
             CoreError::Sftp(_) => CommandError::new("sftp", "SFTP 操作失败"),
             CoreError::SftpPath(_) => CommandError::new("sftp_path", "路径无效"),

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TransferEvent } from "../ipc/types";
 import { TransferPopover } from "./transfer-popover";
 import { TransferStore, type TransferApi } from "./transfer-store";
@@ -15,6 +15,35 @@ function queued(taskId: string, totalFiles = 1): TransferEvent {
       totalBytes: totalFiles * 1000,
     },
   };
+}
+
+function started(taskId: string): TransferEvent {
+  return { type: "taskStarted", payload: { taskId } };
+}
+
+function fileStarted(
+  taskId: string,
+  name = "a.txt",
+): TransferEvent {
+  return {
+    type: "fileStarted",
+    payload: {
+      taskId,
+      fileId: "f1",
+      name,
+      source: `C:/tmp/${name}`,
+      target: `/home/qs/${name}`,
+      size: 2000,
+    },
+  };
+}
+
+function taskFailed(taskId: string, message = "权限不足"): TransferEvent {
+  return { type: "taskFailed", payload: { taskId, message } };
+}
+
+function fileDone(taskId: string): TransferEvent {
+  return { type: "fileDone", payload: { taskId, fileId: "f1" } };
 }
 
 function tabSource(initial: string | null) {
@@ -39,16 +68,29 @@ function tabSource(initial: string | null) {
   };
 }
 
-function mount() {
-  const t1 = new TransferStore({} as TransferApi);
+function mount(options: {
+  onError?: (message: string) => void;
+  cancelFile?: () => Promise<void>;
+} = {}) {
+  const api = options.cancelFile
+    ? ({ sftpCancelFile: options.cancelFile } as unknown as TransferApi)
+    : ({} as TransferApi);
+  const t1 = new TransferStore(api);
   const t2 = new TransferStore({} as TransferApi);
   const { source, setActive } = tabSource("t1");
   const popover = new TransferPopover({
     storeForTab: (id) => (id === "t1" ? t1 : id === "t2" ? t2 : null),
     tabs: source,
+    onError: options.onError,
   });
   document.body.append(popover.button, popover.element);
   return { popover, t1, t2, setActive };
+}
+
+async function flush(times = 8): Promise<void> {
+  for (let index = 0; index < times; index += 1) {
+    await Promise.resolve();
+  }
 }
 
 afterEach(() => document.body.replaceChildren());
@@ -90,6 +132,72 @@ describe("TransferPopover", () => {
       .querySelector<HTMLButtonElement>(".qs-transfer-close")!
       .click();
     expect(popover.element.hidden).toBe(true);
+  });
+
+  it("restores focus after a store update destroys the focused control", () => {
+    const { popover, t1 } = mount();
+    t1.applyEvent(queued("task-1"));
+    t1.applyEvent(started("task-1"));
+    t1.applyEvent(fileStarted("task-1"));
+
+    popover.button.click();
+    const cancel = popover.element.querySelector<HTMLButtonElement>(
+      ".qs-transfer-file-cancel",
+    )!;
+    cancel.focus();
+    expect(document.activeElement).toBe(cancel);
+
+    t1.applyEvent(fileDone("task-1"));
+    expect(document.activeElement).not.toBe(cancel);
+
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(popover.element.hidden).toBe(true);
+    expect(document.activeElement).toBe(popover.button);
+  });
+
+  it("signals task failures through onError and a retained error badge", () => {
+    const onError = vi.fn();
+    const { popover, t1 } = mount({ onError });
+    t1.applyEvent(queued("task-1"));
+    t1.applyEvent(started("task-1"));
+    t1.applyEvent(taskFailed("task-1"));
+
+    const badge = popover.button.querySelector<HTMLElement>(
+      ".qs-transfer-badge",
+    )!;
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(
+      "传输失败，打开传输面板查看详情。",
+    );
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toBe("!");
+    expect(badge.classList.contains("is-error")).toBe(true);
+    expect(popover.button.getAttribute("aria-label")).toContain("失败");
+
+    t1.dismissFinished();
+    expect(badge.hidden).toBe(true);
+  });
+
+  it("reports cancel errors through onError", async () => {
+    const onError = vi.fn();
+    const { popover, t1 } = mount({
+      onError,
+      cancelFile: async () => {
+        throw new Error("网络错误");
+      },
+    });
+    t1.applyEvent(queued("task-1"));
+    t1.applyEvent(started("task-1"));
+    t1.applyEvent(fileStarted("task-1"));
+
+    popover.button.click();
+    popover.element
+      .querySelector<HTMLButtonElement>(".qs-transfer-file-cancel")!
+      .click();
+    await flush();
+    expect(onError).toHaveBeenCalledWith("网络错误");
   });
 
   it("does not close on a pointerdown inside the popover", () => {

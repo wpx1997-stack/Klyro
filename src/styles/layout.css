@@ -161,6 +161,9 @@
   .qs-transfer-badge[hidden] {
     display: none;
   }
+  .qs-transfer-badge.is-error {
+    background: var(--qs-color-danger);
+  }
   .qs-topbar-divider {
     width: 1px;
     height: 18px;

@@ -6,7 +6,7 @@
 
 import { el, icon } from "../lib/dom";
 import { TransferPanel } from "./transfer-panel";
-import type { TransferStore } from "./transfer-store";
+import type { TransferStore, TransferTask } from "./transfer-store";
 
 /** The tab surface the popover needs; main.ts adapts WorkspaceStore to it. */
 export interface TransferPopoverTabs {
@@ -18,6 +18,42 @@ export interface TransferPopoverTabs {
 export interface TransferPopoverOptions {
   storeForTab: (tabId: string) => TransferStore | null;
   tabs: TransferPopoverTabs;
+  /** Reports task failures and cancel errors (defaults to silence in tests). */
+  onError?: (message: string) => void;
+}
+
+function failedTaskCount(tasks: readonly TransferTask[]): number {
+  return tasks.reduce((sum, task) => {
+    const failedFiles = task.files.filter(
+      (file) => file.status === "failed",
+    ).length;
+    if (task.status === "failed") {
+      return sum + Math.max(1, failedFiles);
+    }
+    if (task.status === "done" && (task.result?.failed ?? 0) > 0) {
+      return sum + task.result!.failed;
+    }
+    return sum + failedFiles;
+  }, 0);
+}
+
+/**
+ * Identity of terminal task failures. Per-file failures inside a running task
+ * are intentionally excluded so a large failing transfer toasts once when the
+ * task finishes, not once per file.
+ */
+function taskFailureKey(tasks: readonly TransferTask[]): string {
+  return tasks
+    .filter(
+      (task) =>
+        task.status === "failed" ||
+        (task.status === "done" && (task.result?.failed ?? 0) > 0),
+    )
+    .map(
+      (task) =>
+        `${task.taskId}:${task.status}:${task.result?.failed ?? 0}`,
+    )
+    .join("|");
 }
 
 let sequence = 0;
@@ -34,6 +70,8 @@ export class TransferPopover {
   private unsubscribeStore: (() => void) | null = null;
   private readonly unsubscribeTabs: () => void;
   private open = false;
+  private hadFocus = false;
+  private failureKey = "";
 
   constructor(options: TransferPopoverOptions) {
     this.options = options;
@@ -57,6 +95,9 @@ export class TransferPopover {
     this.element.setAttribute("role", "dialog");
     this.element.setAttribute("aria-modal", "false");
     this.element.setAttribute("aria-label", "文件传输");
+    this.element.addEventListener("focusin", () => {
+      this.hadFocus = true;
+    });
 
     this.unsubscribeTabs = options.tabs.subscribe(() => this.syncStore());
     this.syncStore();
@@ -85,6 +126,7 @@ export class TransferPopover {
       return;
     }
     this.open = true;
+    this.hadFocus = true;
     this.element.hidden = false;
     this.button.setAttribute("aria-expanded", "true");
     document.addEventListener("pointerdown", this.onPointerDown, true);
@@ -94,15 +136,17 @@ export class TransferPopover {
 
   private close(restoreFocus = true): void {
     if (!this.open) {
+      this.hadFocus = false;
       return;
     }
-    const focusInside = this.element.contains(document.activeElement);
+    const restore = restoreFocus && this.hadFocus && !this.button.disabled;
     this.open = false;
+    this.hadFocus = false;
     this.element.hidden = true;
     this.button.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", this.onPointerDown, true);
     document.removeEventListener("keydown", this.onKeyDown);
-    if (restoreFocus && focusInside) {
+    if (restore) {
       this.button.focus();
     }
   }
@@ -135,6 +179,7 @@ export class TransferPopover {
 
     this.unsubscribeStore?.();
     this.store = store;
+    this.failureKey = store ? taskFailureKey(store.snapshot().tasks) : "";
     this.unsubscribeStore = store
       ? store.subscribe(() => this.updateBadge())
       : null;
@@ -155,6 +200,7 @@ export class TransferPopover {
       store,
       title: `传输 · ${this.options.tabs.titleFor(tabId ?? "")}`,
       onClose: () => this.close(),
+      onError: this.options.onError,
     });
     this.element.replaceChildren(this.panel.element);
     if (this.open) {
@@ -164,11 +210,30 @@ export class TransferPopover {
   }
 
   private updateBadge(): void {
-    const count = this.store?.snapshot().activeCount ?? 0;
-    this.badge.textContent = String(count);
-    this.badge.hidden = count === 0;
+    const state = this.store?.snapshot();
+    const count = state?.activeCount ?? 0;
+    const failed = state ? failedTaskCount(state.tasks) : 0;
+    const key = state ? taskFailureKey(state.tasks) : "";
+    if (key !== this.failureKey) {
+      this.failureKey = key;
+      if (key) {
+        this.options.onError?.("传输失败，打开传输面板查看详情。");
+      }
+    }
+
+    const showError = count === 0 && failed > 0;
+    this.badge.textContent = showError ? "!" : String(count);
+    this.badge.hidden = count === 0 && failed === 0;
+    this.badge.classList.toggle("is-error", showError);
     this.button.classList.toggle("is-active", count > 0);
-    const label = count > 0 ? `传输（${count} 个进行中）` : "传输";
+    const parts: string[] = [];
+    if (count > 0) {
+      parts.push(`${count} 个进行中`);
+    }
+    if (failed > 0) {
+      parts.push(`${failed} 个失败`);
+    }
+    const label = parts.length > 0 ? `传输（${parts.join("，")}）` : "传输";
     this.button.title = label;
     this.button.setAttribute("aria-label", label);
     this.button.setAttribute("aria-expanded", String(this.open));

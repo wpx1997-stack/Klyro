@@ -157,6 +157,7 @@ async function boot(): Promise<void> {
         titleFor: (tabId) => workspaceStore.tabForId(tabId)?.title ?? "",
         subscribe: (listener) => workspaceStore.subscribe(listener),
       },
+      onError: (message) => showToast("error", "传输失败", message),
     });
 
     // Native file drops are resolved against the active tab's file tree only.

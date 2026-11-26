@@ -1248,6 +1248,10 @@ mod tests {
             proxy_credential_state(&vault, &session),
             CredentialState::Present
         );
+        assert_eq!(
+            proxy_credential_state(&FailingVault::fail_on_get(), &session),
+            CredentialState::Unavailable
+        );
     }
 
     #[test]

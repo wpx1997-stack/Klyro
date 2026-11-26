@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Local, SecondsFormat};
 use serde::Serialize;
 
-use super::log_writer::{MAX_LOG_BYTES, SessionLogWriter};
+use super::log_writer::{MAX_LOG_BYTES, SessionLogWriter, WriterResult};
 
 pub const MAX_LOG_FILES: usize = 10;
 
@@ -124,6 +124,18 @@ impl SessionLogManager {
         context: &SessionLogContext,
         root: &Path,
     ) -> Result<SessionLogStatus, String> {
+        self.start_with_limit(terminal_id, context, root, MAX_LOG_BYTES)
+            .await
+    }
+
+    /// Starts a file with an explicit cap; tests use a small limit.
+    pub(crate) async fn start_with_limit(
+        &self,
+        terminal_id: &str,
+        context: &SessionLogContext,
+        root: &Path,
+        max_bytes: u64,
+    ) -> Result<SessionLogStatus, String> {
         let _ = self.pause(terminal_id).await;
 
         let dir = root.join(&context.session_id);
@@ -134,9 +146,10 @@ impl SessionLogManager {
             prune_logs(&dir, &self.active_paths(), MAX_LOG_FILES - 1).await;
             let file_name = next_file_name(&dir, terminal_id).await;
             let path = dir.join(&file_name);
-            let writer = SessionLogWriter::create(path.clone(), context.header())
-                .await
-                .map_err(|error| format!("无法创建日志文件：{error}"))?;
+            let writer =
+                SessionLogWriter::create_with_limit(path.clone(), context.header(), max_bytes)
+                    .await
+                    .map_err(|error| format!("无法创建日志文件：{error}"))?;
             Ok::<_, String>((file_name, path, writer))
         }
         .await;
@@ -199,19 +212,7 @@ impl SessionLogManager {
         let Some(entry) = entries.get_mut(terminal_id) else {
             return SessionLogStatus::idle();
         };
-        if result.failed {
-            entry.state = SessionLogState::Failed;
-            entry.message = Some("写入日志失败".into());
-        } else if result.truncated {
-            entry.state = SessionLogState::Paused;
-            entry.message = Some("日志已达 20 MB 上限".into());
-        } else if result.dropped > 0 {
-            entry.state = SessionLogState::Paused;
-            entry.message = Some("部分输出因日志写入过慢未记录".into());
-        } else {
-            entry.state = SessionLogState::Paused;
-            entry.message = None;
-        }
+        apply_outcome(entry, result);
         entry.status()
     }
 
@@ -223,9 +224,12 @@ impl SessionLogManager {
 
     /// Queues output; no-op unless the terminal is recording.
     pub fn write(&self, terminal_id: &str, bytes: &[u8]) {
-        let entries = self.inner.lock().unwrap();
-        if let Some(entry) = entries.get(terminal_id)
-            && entry.state == SessionLogState::Recording
+        let mut entries = self.inner.lock().unwrap();
+        let Some(entry) = entries.get_mut(terminal_id) else {
+            return;
+        };
+        reconcile_entry(entry);
+        if entry.state == SessionLogState::Recording
             && let Some(writer) = &entry.writer
         {
             writer.write(bytes);
@@ -233,21 +237,26 @@ impl SessionLogManager {
     }
 
     pub fn status(&self, terminal_id: &str) -> SessionLogStatus {
-        self.inner
-            .lock()
-            .unwrap()
-            .get(terminal_id)
-            .map(Entry::status)
+        let mut entries = self.inner.lock().unwrap();
+        entries
+            .get_mut(terminal_id)
+            .map(|entry| {
+                reconcile_entry(entry);
+                entry.status()
+            })
             .unwrap_or_else(SessionLogStatus::idle)
     }
 
     pub fn active_paths(&self) -> HashSet<PathBuf> {
-        self.inner
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|entry| entry.state == SessionLogState::Recording)
-            .filter_map(|entry| entry.path.clone())
+        let mut entries = self.inner.lock().unwrap();
+        entries
+            .values_mut()
+            .filter_map(|entry| {
+                reconcile_entry(entry);
+                (entry.state == SessionLogState::Recording)
+                    .then(|| entry.path.clone())
+                    .flatten()
+            })
             .collect()
     }
 
@@ -265,6 +274,39 @@ impl SessionLogManager {
             self.pause(&key).await;
         }
     }
+}
+
+/// Applies a finished writer's outcome to its entry.
+fn apply_outcome(entry: &mut Entry, result: WriterResult) {
+    if result.failed {
+        entry.state = SessionLogState::Failed;
+        entry.message = Some("写入日志失败".into());
+    } else if result.truncated {
+        entry.state = SessionLogState::Paused;
+        entry.message = Some("日志已达 20 MB 上限".into());
+    } else if result.dropped > 0 {
+        entry.state = SessionLogState::Paused;
+        entry.message = Some("部分输出因日志写入过慢未记录".into());
+    } else {
+        entry.state = SessionLogState::Paused;
+        entry.message = None;
+    }
+    entry.writer = None;
+}
+
+/// Finalizes an entry whose writer stopped on its own (cap or disk error).
+fn reconcile_entry(entry: &mut Entry) {
+    if entry.state != SessionLogState::Recording {
+        return;
+    }
+    let Some(writer) = &entry.writer else {
+        return;
+    };
+    if !writer.is_finished() {
+        return;
+    }
+    let result = writer.outcome().unwrap_or_default();
+    apply_outcome(entry, result);
 }
 
 /// Lists `.log` files newest-first. Active files are marked by the manager.
@@ -376,6 +418,49 @@ mod tests {
         assert_eq!(status.state, SessionLogState::Recording);
         assert!(status.file_name.is_some());
         assert_eq!(log_count(root.path()).await, 1);
+
+        let path = root.path().join("s-1").join(status.file_name.unwrap());
+        let text = tokio::fs::read_to_string(path).await.unwrap();
+        assert!(text.contains("生产服务器"));
+        assert!(text.contains("QuickShell 会话日志"));
+    }
+
+    #[tokio::test]
+    async fn stop_all_flushes_a_readable_tail() {
+        let root = tempfile::tempdir().unwrap();
+        let manager = SessionLogManager::default();
+        let status = manager
+            .start("term-a", &context(), root.path())
+            .await
+            .unwrap();
+        manager.write("term-a", b"tail line\n");
+        manager.stop_all().await;
+
+        let path = root
+            .path()
+            .join("s-1")
+            .join(status.file_name.expect("file name"));
+        let text = tokio::fs::read_to_string(path).await.unwrap();
+        assert!(text.contains("tail line"));
+        assert_eq!(manager.status("term-a").state, SessionLogState::Paused);
+        assert!(manager.active_paths().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cap_transitions_to_paused_and_clears_active() {
+        let root = tempfile::tempdir().unwrap();
+        let manager = SessionLogManager::default();
+        manager
+            .start_with_limit("term-a", &context(), root.path(), 64)
+            .await
+            .unwrap();
+        manager.write("term-a", &[b'x'; 128]);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        let status = manager.status("term-a");
+        assert_eq!(status.state, SessionLogState::Paused);
+        assert!(status.message.unwrap().contains("20 MB"));
+        assert!(manager.active_paths().is_empty());
     }
 
     #[tokio::test]
@@ -392,6 +477,13 @@ mod tests {
         assert_eq!(paused.state, SessionLogState::Paused);
         assert_eq!(paused.file_name, started.file_name);
         assert!(manager.active_paths().is_empty());
+
+        let path = root
+            .path()
+            .join("s-1")
+            .join(paused.file_name.expect("file name"));
+        let text = tokio::fs::read_to_string(path).await.unwrap();
+        assert!(text.contains("QuickShell 会话日志"));
     }
 
     #[tokio::test]

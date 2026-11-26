@@ -114,10 +114,28 @@ export class SessionLogDialog {
 
   private onTabsChanged(): void {
     this.syncButton();
-    const active = this.options.tabs.activeTab();
-    if (this.dialog && active?.tabId !== this.tab?.tabId) {
-      this.dialog.close();
+    if (!this.dialog || !this.tab) {
+      return;
     }
+    const active = this.options.tabs.activeTab();
+    if (!active || active.tabId !== this.tab.tabId) {
+      this.dialog.close();
+      return;
+    }
+    const changed =
+      active.terminalId !== this.tab.terminalId ||
+      active.status !== this.tab.status;
+    this.tab = active;
+    if (changed) {
+      void this.refresh();
+    }
+  }
+
+  private currentTab(): SessionLogTab | null {
+    const active = this.options.tabs.activeTab();
+    return this.dialog && active && active.tabId === this.tab?.tabId
+      ? active
+      : null;
   }
 
   private build(tab: SessionLogTab): void {
@@ -230,10 +248,11 @@ export class SessionLogDialog {
   }
 
   private async refresh(): Promise<void> {
-    const tab = this.tab;
+    const tab = this.currentTab();
     if (!tab || !this.dialog) {
       return;
     }
+    this.tab = tab;
     try {
       const [status, files] = await Promise.all([
         tab.terminalId
@@ -265,10 +284,11 @@ export class SessionLogDialog {
   }
 
   private async loadFiles(): Promise<void> {
-    const tab = this.tab;
+    const tab = this.currentTab();
     if (!tab || !this.dialog) {
       return;
     }
+    this.tab = tab;
     try {
       const files = await this.options.api.listSessionLogs(tab.sessionId);
       if (!this.dialog || this.tab?.tabId !== tab.tabId) {
@@ -293,7 +313,7 @@ export class SessionLogDialog {
   }
 
   private async toggleRecording(): Promise<void> {
-    const tab = this.tab;
+    const tab = this.currentTab();
     if (!tab || !tab.terminalId || this.pending) {
       return;
     }
@@ -310,11 +330,19 @@ export class SessionLogDialog {
               tab.terminalId,
               tab.sessionId,
             );
-      if (!this.dialog || this.tab?.tabId !== tab.tabId) {
+      // Persist the intent before any dialog-liveness guard: the pause may
+      // finish after the user switched tabs, and a later reconnect must not
+      // silently resume recording.
+      this.options.onLogIntent?.(tab.tabId, next.state === "recording");
+      const current = this.currentTab();
+      if (!current) {
+        return;
+      }
+      if (current.terminalId !== tab.terminalId) {
+        await this.refresh();
         return;
       }
       this.status = next;
-      this.options.onLogIntent?.(tab.tabId, next.state === "recording");
       await this.loadFiles();
     } catch (error) {
       this.options.onError?.(toIpcError(error).message);
@@ -400,7 +428,7 @@ export class SessionLogDialog {
   }
 
   private async loadPreview(name: string): Promise<void> {
-    const tab = this.tab;
+    const tab = this.currentTab();
     if (!tab || !this.dialog) {
       return;
     }
@@ -429,7 +457,7 @@ export class SessionLogDialog {
   }
 
   private async exportSelected(): Promise<void> {
-    const tab = this.tab;
+    const tab = this.currentTab();
     const file = this.selectedFile();
     if (!tab || !file) {
       return;
@@ -449,7 +477,7 @@ export class SessionLogDialog {
   }
 
   private async deleteSelected(): Promise<void> {
-    const tab = this.tab;
+    const tab = this.currentTab();
     const file = this.selectedFile();
     if (!tab || !file || file.active) {
       return;
@@ -474,7 +502,7 @@ export class SessionLogDialog {
   }
 
   private async openFolder(): Promise<void> {
-    const tab = this.tab;
+    const tab = this.currentTab();
     if (!tab) {
       return;
     }

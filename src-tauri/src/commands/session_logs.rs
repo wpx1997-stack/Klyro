@@ -85,6 +85,9 @@ pub async fn start_session_log(
     terminal_id: String,
     session_id: String,
 ) -> Result<SessionLogStatus, CommandError> {
+    if state.terminals.client(&terminal_id).await.is_none() {
+        return Err(CommandError::new("not_found", "终端已断开"));
+    }
     let session = with_store(state.inner(), move |store| {
         Ok::<_, CommandError>(store.get_session(&session_id)?)
     })

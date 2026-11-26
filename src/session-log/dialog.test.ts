@@ -282,6 +282,40 @@ describe("SessionLogDialog", () => {
     expect(document.querySelector(".qs-dialog")).not.toBeNull();
   });
 
+  it("refreshes against a reconnected terminal on the same tab", async () => {
+    const ctx = setup();
+    ctx.dialog.button.click();
+    await flush();
+    expect(ctx.sessionLogStatus).toHaveBeenLastCalledWith("term-1");
+
+    ctx.setActive(tab({ terminalId: "term-2", status: "connecting" }));
+    await flush();
+
+    expect(ctx.sessionLogStatus).toHaveBeenLastCalledWith("term-2");
+    expect(dialogElement().textContent).toContain("未连接");
+  });
+
+  it("remembers a pause that finishes after the dialog closes", async () => {
+    let resolvePause!: (value: SessionLogStatus) => void;
+    const ctx = setup();
+    ctx.pauseSessionLog.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePause = resolve;
+      }),
+    );
+    ctx.dialog.button.click();
+    await flush();
+
+    dialogElement().querySelector<HTMLButtonElement>(".qs-session-log-toggle")!
+      .click();
+    await flush(2);
+    ctx.setActive(null);
+    resolvePause(status({ state: "paused" }));
+    await flush();
+
+    expect(ctx.onLogIntent).toHaveBeenCalledWith("tab-1", false);
+  });
+
   it("closes when the active tab changes", async () => {
     const ctx = setup();
     ctx.dialog.button.click();

@@ -5,8 +5,8 @@
 //! the byte cap, so slow disk I/O cannot stall terminal output.
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncWriteExt, BufWriter};
@@ -31,7 +31,9 @@ pub struct WriterResult {
 pub struct SessionLogWriter {
     tx: mpsc::Sender<Vec<u8>>,
     dropped: Arc<AtomicU64>,
-    join: JoinHandle<WriterResult>,
+    outcome: Arc<Mutex<Option<WriterResult>>>,
+    finished: Arc<AtomicBool>,
+    join: JoinHandle<()>,
 }
 
 impl SessionLogWriter {
@@ -58,6 +60,10 @@ impl SessionLogWriter {
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(CHANNEL_CAPACITY);
         let dropped = Arc::new(AtomicU64::new(0));
         let dropped_task = Arc::clone(&dropped);
+        let outcome = Arc::new(Mutex::new(None));
+        let outcome_task = Arc::clone(&outcome);
+        let finished = Arc::new(AtomicBool::new(false));
+        let finished_task = Arc::clone(&finished);
         let join = tokio::spawn(async move {
             let mut file = BufWriter::new(file);
             let mut written = written;
@@ -70,9 +76,6 @@ impl SessionLogWriter {
                 tokio::select! {
                     maybe = rx.recv() => {
                         let Some(bytes) = maybe else { break };
-                        if truncated {
-                            continue;
-                        }
                         if written.saturating_add(bytes.len() as u64) > max_bytes {
                             let remaining = max_bytes.saturating_sub(written) as usize;
                             if remaining > 0 {
@@ -86,42 +89,58 @@ impl SessionLogWriter {
                             }
                             written += TRUNCATION_MARKER.len() as u64;
                             truncated = true;
-                        } else if file.write_all(&bytes).await.is_err() {
-                            failed = true;
-                        } else {
-                            written += bytes.len() as u64;
+                            break;
                         }
+                        if file.write_all(&bytes).await.is_err() {
+                            failed = true;
+                            break;
+                        }
+                        written += bytes.len() as u64;
                     }
                     _ = ticker.tick() => {
                         if file.flush().await.is_err() {
                             failed = true;
+                            break;
                         }
                     }
                 }
             }
 
             let dropped = dropped_task.load(Ordering::Relaxed);
-            if !truncated && dropped > 0 && file.write_all(DROPPED_MARKER.as_bytes()).await.is_err()
+            if !truncated
+                && !failed
+                && dropped > 0
+                && file.write_all(DROPPED_MARKER.as_bytes()).await.is_err()
             {
                 failed = true;
             }
             if file.flush().await.is_err() {
                 failed = true;
             }
-            WriterResult {
-                bytes: written,
-                truncated,
-                dropped,
-                failed,
+            if let Ok(mut slot) = outcome_task.lock() {
+                *slot = Some(WriterResult {
+                    bytes: written,
+                    truncated,
+                    dropped,
+                    failed,
+                });
             }
+            // Publish the outcome before the manager can observe `finished`.
+            finished_task.store(true, Ordering::Release);
         });
 
-        Ok(Self { tx, dropped, join })
+        Ok(Self {
+            tx,
+            dropped,
+            outcome,
+            finished,
+            join,
+        })
     }
 
     /// Queues a chunk without blocking. A full queue drops the chunk.
     pub fn write(&self, bytes: &[u8]) {
-        if bytes.is_empty() {
+        if bytes.is_empty() || self.finished.load(Ordering::Acquire) {
             return;
         }
         if self.tx.try_send(bytes.to_vec()).is_err() {
@@ -130,17 +149,31 @@ impl SessionLogWriter {
         }
     }
 
+    /// Whether the file task has stopped (cap, write error or close).
+    pub fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::Acquire)
+    }
+
+    /// The final outcome once [`Self::is_finished`] is true.
+    pub fn outcome(&self) -> Option<WriterResult> {
+        self.outcome.lock().ok().and_then(|slot| *slot)
+    }
+
     /// Closes the queue, waits for the file task and returns its outcome.
     pub async fn finish(self) -> WriterResult {
-        let Self { tx, join, .. } = self;
+        let Self {
+            tx, join, outcome, ..
+        } = self;
         drop(tx);
-        match join.await {
-            Ok(result) => result,
-            Err(_) => WriterResult {
+        let _ = join.await;
+        outcome
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+            .unwrap_or_else(|| WriterResult {
                 failed: true,
                 ..WriterResult::default()
-            },
-        }
+            })
     }
 }
 
@@ -181,6 +214,24 @@ mod tests {
         let text = tokio::fs::read_to_string(&path).await.unwrap();
         assert!(text.contains("visible"));
         writer.finish().await;
+    }
+
+    #[tokio::test]
+    async fn marks_chunks_dropped_by_a_full_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dropped.log");
+        let writer = SessionLogWriter::create_with_limit(path.clone(), "# h\n".into(), 1_000_000)
+            .await
+            .unwrap();
+
+        for _ in 0..100 {
+            writer.write(b"x");
+        }
+        let result = writer.finish().await;
+
+        assert!(result.dropped > 0);
+        let text = tokio::fs::read_to_string(&path).await.unwrap();
+        assert!(text.contains("部分输出因日志写入过慢未记录"));
     }
 
     #[tokio::test]

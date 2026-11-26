@@ -36,6 +36,7 @@ tokio = { version = "1", features = [
     "io-util",
 ] }
 dirs = "6"
+async-trait = "0.1"
 quickshell-core = { path = "../crates/quickshell-core" }
 quickshell-store = { path = "../crates/quickshell-store" }
 

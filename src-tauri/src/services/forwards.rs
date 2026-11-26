@@ -1,0 +1,1173 @@
+//! Port-forward lifecycle and runtime state.
+//!
+//! Each session with at least one live terminal owns a dedicated SSH
+//! connection for forwarding. Rules are started locally/remotely by this
+//! module; the manager serializes state updates and tears everything down when
+//! the last terminal lease disappears.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use quickshell_core::{IncomingTunnel, SshClient, accept_request};
+use quickshell_store::{Forward, ForwardType};
+use serde::Serialize;
+use tokio::io::copy_bidirectional;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Mutex, mpsc, watch};
+use tokio::task::{JoinHandle, JoinSet};
+
+use crate::error::CommandError;
+use crate::services::connection::{ConnectionPlan, connect_plan};
+
+const MAX_CONNECTIONS: usize = 64;
+const CONNECTION_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const STOP_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Runtime state shown in the network popover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForwardState {
+    Offline,
+    Stopped,
+    Starting,
+    Running,
+    Stopping,
+    Error,
+}
+
+/// One rule's runtime status. Definitions stay in SQLite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardRuntime {
+    pub forward_id: String,
+    pub state: ForwardState,
+    pub message: Option<String>,
+}
+
+/// One live session and its rule states.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRuntime {
+    pub session_id: String,
+    pub session_name: String,
+    pub connected: bool,
+    pub forwards: Vec<ForwardRuntime>,
+}
+
+#[async_trait]
+pub trait ForwardTransport: Send + Sync {
+    async fn direct_tcpip(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<Box<dyn quickshell_core::AsyncStream>, CommandError>;
+    async fn tcpip_forward(&self, bind: &str, port: u16) -> Result<u32, CommandError>;
+    async fn cancel_tcpip_forward(&self, bind: &str, port: u16) -> Result<(), CommandError>;
+    fn take_incoming_tunnels(&self) -> Option<mpsc::UnboundedReceiver<IncomingTunnel>>;
+    fn is_closed(&self) -> bool;
+}
+
+#[async_trait]
+impl ForwardTransport for SshClient {
+    async fn direct_tcpip(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<Box<dyn quickshell_core::AsyncStream>, CommandError> {
+        SshClient::direct_tcpip(self, host, port)
+            .await
+            .map_err(CommandError::from_core)
+    }
+
+    async fn tcpip_forward(&self, bind: &str, port: u16) -> Result<u32, CommandError> {
+        SshClient::tcpip_forward(self, bind, port)
+            .await
+            .map_err(CommandError::from_core)
+    }
+
+    async fn cancel_tcpip_forward(&self, bind: &str, port: u16) -> Result<(), CommandError> {
+        SshClient::cancel_tcpip_forward(self, bind, port)
+            .await
+            .map_err(CommandError::from_core)
+    }
+
+    fn take_incoming_tunnels(&self) -> Option<mpsc::UnboundedReceiver<IncomingTunnel>> {
+        SshClient::take_incoming_tunnels(self)
+    }
+
+    fn is_closed(&self) -> bool {
+        SshClient::is_closed(self)
+    }
+}
+
+struct RunningForward {
+    cancel: watch::Sender<bool>,
+    task: JoinHandle<()>,
+    remote: Option<RemoteRunning>,
+}
+
+struct RemoteRunning {
+    bind: String,
+    port: u32,
+    connected_port: u16,
+}
+
+struct RuleRuntime {
+    definition: Forward,
+    state: ForwardState,
+    message: Option<String>,
+    running: Option<RunningForward>,
+}
+
+struct SessionForwardHost {
+    leases: HashSet<String>,
+    plan: Arc<ConnectionPlan>,
+    transport: Option<Arc<dyn ForwardTransport>>,
+    connect_task: Option<JoinHandle<()>>,
+    monitor_task: Option<JoinHandle<()>>,
+    generation: u64,
+    rules: HashMap<String, RuleRuntime>,
+    manually_stopped: HashSet<String>,
+    pending_starts: HashSet<String>,
+    client_error: Option<String>,
+}
+
+/// Per-session forwarding host. Cloning is cheap; all state is shared.
+#[derive(Clone)]
+pub struct ForwardManager {
+    inner: Arc<Mutex<HashMap<String, SessionForwardHost>>>,
+    known_hosts_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl ForwardManager {
+    pub fn new(known_hosts_lock: Arc<tokio::sync::Mutex<()>>) -> Self {
+        ForwardManager {
+            inner: Arc::new(Mutex::new(HashMap::new())),
+            known_hosts_lock,
+        }
+    }
+
+    /// Registers one terminal lease and starts enabled rules for a new host.
+    pub async fn acquire(
+        &self,
+        terminal_id: String,
+        plan: Arc<ConnectionPlan>,
+        forwards: Vec<Forward>,
+    ) {
+        let session_id = plan.session_id.clone();
+        let mut to_start = Vec::new();
+        let mut spawn_connect = false;
+        {
+            let mut hosts = self.inner.lock().await;
+            let host = hosts
+                .entry(session_id.clone())
+                .or_insert_with(|| SessionForwardHost {
+                    leases: HashSet::new(),
+                    plan: Arc::clone(&plan),
+                    transport: None,
+                    connect_task: None,
+                    monitor_task: None,
+                    generation: 0,
+                    rules: HashMap::new(),
+                    manually_stopped: HashSet::new(),
+                    pending_starts: HashSet::new(),
+                    client_error: None,
+                });
+            host.plan = Arc::clone(&plan);
+            host.leases.insert(terminal_id);
+
+            for forward in forwards {
+                if let Some(rule) = host.rules.get_mut(&forward.id) {
+                    rule.definition = forward;
+                    continue;
+                }
+                let state = if forward.enabled {
+                    ForwardState::Starting
+                } else {
+                    ForwardState::Stopped
+                };
+                host.rules.insert(
+                    forward.id.clone(),
+                    RuleRuntime {
+                        definition: forward,
+                        state,
+                        message: None,
+                        running: None,
+                    },
+                );
+            }
+
+            if host.transport.is_some() {
+                for rule in host.rules.values_mut() {
+                    if rule.state == ForwardState::Starting && rule.definition.enabled {
+                        rule.state = ForwardState::Starting;
+                        to_start.push(rule.definition.clone());
+                    }
+                }
+            } else if host.connect_task.is_none()
+                && host
+                    .rules
+                    .values()
+                    .any(|rule| rule.state == ForwardState::Starting)
+            {
+                spawn_connect = true;
+            }
+        }
+
+        if spawn_connect {
+            self.spawn_connect(session_id, Arc::clone(&plan)).await;
+        }
+        for forward in to_start {
+            let _ = self.start_rule(&plan.session_id, forward).await;
+        }
+    }
+
+    /// Removes a terminal lease; the last one tears the whole host down.
+    pub async fn release(&self, terminal_id: &str) {
+        let removed = {
+            let mut hosts = self.inner.lock().await;
+            let session_id = hosts
+                .iter()
+                .find(|(_, host)| host.leases.contains(terminal_id))
+                .map(|(id, _)| id.clone());
+            let Some(session_id) = session_id else {
+                return;
+            };
+            let host = hosts.get_mut(&session_id).expect("host exists");
+            host.leases.remove(terminal_id);
+            if host.leases.is_empty() {
+                hosts.remove(&session_id)
+            } else {
+                None
+            }
+        };
+        if let Some(host) = removed {
+            self.teardown(host).await;
+        }
+    }
+
+    /// Starts one rule, reconnecting the forwarding host when necessary.
+    pub async fn start(
+        &self,
+        session_id: &str,
+        forward: Forward,
+        plan: Arc<ConnectionPlan>,
+    ) -> Result<(), CommandError> {
+        let forward_id = forward.id.clone();
+        let mut spawn_connect = false;
+        let mut direct_start = None;
+        let mut stale_runnings = Vec::new();
+        let mut stale_transport = None;
+        {
+            let mut hosts = self.inner.lock().await;
+            let host = hosts
+                .get_mut(session_id)
+                .filter(|host| !host.leases.is_empty())
+                .ok_or_else(|| CommandError::new("not_found", "会话未连接"))?;
+            host.plan = Arc::clone(&plan);
+            host.manually_stopped.remove(&forward_id);
+            host.pending_starts.insert(forward_id.clone());
+
+            match host.rules.get_mut(&forward_id) {
+                Some(rule) => {
+                    rule.definition = forward.clone();
+                    if matches!(rule.state, ForwardState::Running | ForwardState::Starting) {
+                        return Ok(());
+                    }
+                    rule.state = ForwardState::Starting;
+                    rule.message = None;
+                }
+                None => {
+                    host.rules.insert(
+                        forward_id.clone(),
+                        RuleRuntime {
+                            definition: forward.clone(),
+                            state: ForwardState::Starting,
+                            message: None,
+                            running: None,
+                        },
+                    );
+                }
+            }
+
+            if host
+                .transport
+                .as_ref()
+                .is_some_and(|client| client.is_closed())
+            {
+                host.generation += 1;
+                if let Some(task) = host.connect_task.take() {
+                    task.abort();
+                }
+                if let Some(task) = host.monitor_task.take() {
+                    task.abort();
+                }
+                stale_transport = host.transport.take();
+                stale_runnings = take_runnings(host);
+                for rule in host.rules.values_mut() {
+                    if rule.state == ForwardState::Running {
+                        rule.state = ForwardState::Stopped;
+                    }
+                }
+            }
+
+            if host.transport.is_none() {
+                if host.connect_task.is_none() {
+                    spawn_connect = true;
+                }
+            } else {
+                direct_start = Some(forward);
+            }
+        }
+
+        stop_runnings(stale_runnings).await;
+        drop(stale_transport);
+        if spawn_connect {
+            self.spawn_connect(session_id.to_owned(), plan).await;
+        }
+        if let Some(forward) = direct_start {
+            self.start_rule(session_id, forward).await?;
+        }
+        Ok(())
+    }
+
+    /// Stops one rule (including a pending auto-start).
+    pub async fn stop(&self, session_id: &str, forward_id: &str) {
+        let (running, generation) = {
+            let mut hosts = self.inner.lock().await;
+            let Some(host) = hosts.get_mut(session_id) else {
+                return;
+            };
+            host.manually_stopped.insert(forward_id.to_owned());
+            host.pending_starts.remove(forward_id);
+            let generation = host.generation;
+            let running = host.rules.get_mut(forward_id).and_then(|rule| {
+                rule.running.take().map(|running| {
+                    rule.state = ForwardState::Stopping;
+                    running
+                })
+            });
+            if running.is_none()
+                && let Some(rule) = host.rules.get_mut(forward_id)
+            {
+                rule.state = ForwardState::Stopped;
+                rule.message = None;
+            }
+            (running, generation)
+        };
+
+        if let Some(running) = running {
+            stop_running(running).await;
+            let mut hosts = self.inner.lock().await;
+            if let Some(host) = hosts.get_mut(session_id)
+                && host.generation == generation
+                && let Some(rule) = host.rules.get_mut(forward_id)
+                && rule.state == ForwardState::Stopping
+            {
+                rule.state = ForwardState::Stopped;
+            }
+        }
+    }
+
+    /// Stops all rules and drops the forwarding connection after a
+    /// connection-relevant session edit, while keeping terminal leases.
+    pub async fn reset(&self, session_id: &str) {
+        let (transport, runnings) = {
+            let mut hosts = self.inner.lock().await;
+            let Some(host) = hosts.get_mut(session_id) else {
+                return;
+            };
+            host.generation += 1;
+            if let Some(task) = host.connect_task.take() {
+                task.abort();
+            }
+            if let Some(task) = host.monitor_task.take() {
+                task.abort();
+            }
+            let transport = host.transport.take();
+            let runnings = take_runnings(host);
+            host.manually_stopped.clear();
+            host.pending_starts.clear();
+            host.client_error = None;
+            for rule in host.rules.values_mut() {
+                rule.state = ForwardState::Stopped;
+                rule.message = None;
+            }
+            (transport, runnings)
+        };
+        stop_runnings(runnings).await;
+        drop(transport);
+    }
+
+    /// Removes all runtime forwarding state for a deleted session.
+    pub async fn remove_session(&self, session_id: &str) {
+        let host = self.inner.lock().await.remove(session_id);
+        if let Some(host) = host {
+            self.teardown(host).await;
+        }
+    }
+
+    /// Returns the current live session states.
+    pub async fn runtime(&self) -> Vec<SessionRuntime> {
+        let hosts = self.inner.lock().await;
+        hosts
+            .iter()
+            .map(|(session_id, host)| SessionRuntime {
+                session_id: session_id.clone(),
+                session_name: host.plan.session_name.clone(),
+                connected: !host.leases.is_empty(),
+                forwards: host
+                    .rules
+                    .values()
+                    .map(|rule| ForwardRuntime {
+                        forward_id: rule.definition.id.clone(),
+                        state: rule.state,
+                        message: rule.message.clone().or_else(|| host.client_error.clone()),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    async fn spawn_connect(&self, session_id: String, plan: Arc<ConnectionPlan>) {
+        let mut hosts = self.inner.lock().await;
+        let Some(host) = hosts.get_mut(&session_id) else {
+            return;
+        };
+        if host.transport.is_some() || host.connect_task.is_some() {
+            return;
+        }
+        let generation = host.generation;
+        let manager = self.clone();
+        host.connect_task = Some(tokio::spawn(async move {
+            manager.run_connect(session_id, generation, plan).await;
+        }));
+    }
+
+    async fn run_connect(&self, session_id: String, generation: u64, plan: Arc<ConnectionPlan>) {
+        {
+            let mut hosts = self.inner.lock().await;
+            let Some(host) = hosts.get_mut(&session_id) else {
+                return;
+            };
+            if host.generation != generation {
+                return;
+            }
+            host.connect_task = None;
+        }
+
+        let result = connect_plan(&plan, &self.known_hosts_lock).await;
+        let mut to_start = Vec::new();
+        {
+            let mut hosts = self.inner.lock().await;
+            let Some(host) = hosts.get_mut(&session_id) else {
+                return;
+            };
+            if host.generation != generation {
+                return;
+            }
+            match result {
+                Ok(client) => {
+                    let transport: Arc<dyn ForwardTransport> = Arc::new(client);
+                    host.transport = Some(Arc::clone(&transport));
+                    host.client_error = None;
+                    let manager = self.clone();
+                    let watcher = Arc::clone(&transport);
+                    let session = session_id.clone();
+                    host.monitor_task = Some(tokio::spawn(async move {
+                        manager
+                            .monitor_transport(session, generation, watcher)
+                            .await;
+                    }));
+                    for rule in host.rules.values_mut() {
+                        if rule.state != ForwardState::Starting {
+                            continue;
+                        }
+                        if host.manually_stopped.contains(&rule.definition.id) {
+                            rule.state = ForwardState::Stopped;
+                            continue;
+                        }
+                        if rule.definition.enabled
+                            || host.pending_starts.contains(&rule.definition.id)
+                        {
+                            to_start.push(rule.definition.clone());
+                        } else {
+                            rule.state = ForwardState::Stopped;
+                        }
+                    }
+                }
+                Err(error) => {
+                    host.client_error = Some(error.message.clone());
+                    for rule in host.rules.values_mut() {
+                        if rule.state == ForwardState::Starting {
+                            rule.state = ForwardState::Error;
+                            rule.message = Some(error.message.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        for forward in to_start {
+            let _ = self.start_rule(&session_id, forward).await;
+        }
+    }
+
+    async fn monitor_transport(
+        &self,
+        session_id: String,
+        generation: u64,
+        transport: Arc<dyn ForwardTransport>,
+    ) {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if !transport.is_closed() {
+                continue;
+            }
+            let runnings = {
+                let mut hosts = self.inner.lock().await;
+                let Some(host) = hosts.get_mut(&session_id) else {
+                    return;
+                };
+                if host.generation != generation {
+                    return;
+                }
+                host.transport = None;
+                host.monitor_task = None;
+                host.client_error = Some("转发连接已断开".into());
+                let runnings = take_runnings(host);
+                for rule in host.rules.values_mut() {
+                    if !host.manually_stopped.contains(&rule.definition.id) {
+                        rule.state = ForwardState::Error;
+                        rule.message = Some("转发连接已断开".into());
+                    }
+                }
+                runnings
+            };
+            stop_runnings(runnings).await;
+            return;
+        }
+    }
+
+    async fn start_rule(&self, session_id: &str, forward: Forward) -> Result<(), CommandError> {
+        let (transport, generation) = {
+            let hosts = self.inner.lock().await;
+            let Some(host) = hosts.get(session_id) else {
+                return Err(CommandError::new("not_found", "会话未连接"));
+            };
+            let transport = host
+                .transport
+                .as_ref()
+                .filter(|transport| !transport.is_closed())
+                .cloned()
+                .ok_or_else(|| CommandError::new("not_found", "转发连接尚未就绪"))?;
+            (transport, host.generation)
+        };
+
+        match forward.r#type {
+            ForwardType::Local => {
+                self.start_local(session_id, forward, transport, generation)
+                    .await
+            }
+            ForwardType::Socks5 => {
+                self.start_socks(session_id, forward, transport, generation)
+                    .await
+            }
+            ForwardType::Remote => Err(CommandError::new("unsupported", "远端转发尚未接入")),
+        }
+    }
+
+    async fn start_local(
+        &self,
+        session_id: &str,
+        forward: Forward,
+        transport: Arc<dyn ForwardTransport>,
+        generation: u64,
+    ) -> Result<(), CommandError> {
+        let bind = forward.bind.trim();
+        let port = u16::try_from(forward.local_port)
+            .map_err(|_| CommandError::new("invalid_input", "本地端口无效"))?;
+        let listener = match TcpListener::bind((bind, port)).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                self.set_rule_error(
+                    session_id,
+                    &forward.id,
+                    format!("无法监听 {bind}:{port}：{error}"),
+                )
+                .await;
+                return Err(CommandError::new(
+                    "io",
+                    format!("无法监听 {bind}:{port}：{error}"),
+                ));
+            }
+        };
+        let target_host = forward
+            .remote_host
+            .clone()
+            .ok_or_else(|| CommandError::new("invalid_input", "远端主机不能为空"))?;
+        let target_port = forward
+            .remote_port
+            .and_then(|port| u16::try_from(port).ok())
+            .ok_or_else(|| CommandError::new("invalid_input", "远端端口无效"))?;
+        let (cancel, cancel_rx) = watch::channel(false);
+        let task = tokio::spawn(run_local_listener(
+            listener,
+            transport,
+            target_host,
+            target_port,
+            cancel_rx,
+        ));
+        self.install_running(
+            session_id,
+            &forward.id,
+            generation,
+            RunningForward {
+                cancel,
+                task,
+                remote: None,
+            },
+        )
+        .await
+    }
+
+    async fn start_socks(
+        &self,
+        session_id: &str,
+        forward: Forward,
+        transport: Arc<dyn ForwardTransport>,
+        generation: u64,
+    ) -> Result<(), CommandError> {
+        let bind = forward.bind.trim();
+        let port = u16::try_from(forward.local_port)
+            .map_err(|_| CommandError::new("invalid_input", "本地端口无效"))?;
+        let listener = match TcpListener::bind((bind, port)).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                self.set_rule_error(
+                    session_id,
+                    &forward.id,
+                    format!("无法监听 {bind}:{port}：{error}"),
+                )
+                .await;
+                return Err(CommandError::new(
+                    "io",
+                    format!("无法监听 {bind}:{port}：{error}"),
+                ));
+            }
+        };
+        let (cancel, cancel_rx) = watch::channel(false);
+        let task = tokio::spawn(run_socks_listener(listener, transport, cancel_rx));
+        self.install_running(
+            session_id,
+            &forward.id,
+            generation,
+            RunningForward {
+                cancel,
+                task,
+                remote: None,
+            },
+        )
+        .await
+    }
+
+    async fn install_running(
+        &self,
+        session_id: &str,
+        forward_id: &str,
+        generation: u64,
+        running: RunningForward,
+    ) -> Result<(), CommandError> {
+        let stale = {
+            let mut hosts = self.inner.lock().await;
+            match hosts.get_mut(session_id) {
+                None => Some(running),
+                Some(host) if host.generation != generation => Some(running),
+                Some(host) => match host.rules.get_mut(forward_id) {
+                    Some(rule) if rule.state == ForwardState::Starting => {
+                        rule.running = Some(running);
+                        rule.state = ForwardState::Running;
+                        rule.message = None;
+                        None
+                    }
+                    _ => Some(running),
+                },
+            }
+        };
+        if let Some(running) = stale {
+            stop_running(running).await;
+            return Err(CommandError::new("not_found", "转发规则已取消"));
+        }
+        Ok(())
+    }
+
+    async fn set_rule_error(&self, session_id: &str, forward_id: &str, message: String) {
+        let mut hosts = self.inner.lock().await;
+        if let Some(host) = hosts.get_mut(session_id)
+            && let Some(rule) = host.rules.get_mut(forward_id)
+        {
+            rule.state = ForwardState::Error;
+            rule.message = Some(message);
+        }
+    }
+
+    async fn teardown(&self, host: SessionForwardHost) {
+        let mut host = host;
+        host.generation += 1;
+        if let Some(task) = host.connect_task.take() {
+            task.abort();
+        }
+        if let Some(task) = host.monitor_task.take() {
+            task.abort();
+        }
+        let transport = host.transport.take();
+        let runnings = take_runnings(&mut host);
+        stop_runnings(runnings).await;
+        drop(transport);
+    }
+}
+
+fn take_runnings(host: &mut SessionForwardHost) -> Vec<RunningForward> {
+    host.rules
+        .values_mut()
+        .filter_map(|rule| rule.running.take())
+        .collect()
+}
+
+async fn stop_runnings(runnings: Vec<RunningForward>) {
+    for running in runnings {
+        stop_running(running).await;
+    }
+}
+
+async fn stop_running(running: RunningForward) {
+    let _ = running.cancel.send(true);
+    if let Some(remote) = running.remote {
+        // Remote forwards are cancelled by the Task 9 implementation before
+        // this point; keeping the fields here makes the shutdown shape stable.
+        drop(remote);
+    }
+    let mut task = running.task;
+    if tokio::time::timeout(STOP_TIMEOUT, &mut task).await.is_err() {
+        task.abort();
+        let _ = task.await;
+    }
+}
+
+async fn run_local_listener(
+    listener: TcpListener,
+    transport: Arc<dyn ForwardTransport>,
+    target_host: String,
+    target_port: u16,
+    mut cancel: watch::Receiver<bool>,
+) {
+    let limiter = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+    let mut connections = JoinSet::new();
+    loop {
+        while connections.try_join_next().is_some() {}
+        tokio::select! {
+            _ = cancel.changed() => break,
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else { break };
+                let Ok(permit) = Arc::clone(&limiter).acquire_owned().await else { break };
+                let transport = Arc::clone(&transport);
+                let host = target_host.clone();
+                let port = target_port;
+                connections.spawn(async move {
+                    let _permit = permit;
+                    if let Ok(tunnel) = transport.direct_tcpip(&host, port).await {
+                        let mut tunnel = tunnel;
+                        let mut stream = stream;
+                        let _ = copy_bidirectional(&mut stream, &mut tunnel).await;
+                    }
+                });
+            }
+        }
+    }
+    connections.abort_all();
+    while connections.join_next().await.is_some() {}
+}
+
+async fn run_socks_listener(
+    listener: TcpListener,
+    transport: Arc<dyn ForwardTransport>,
+    mut cancel: watch::Receiver<bool>,
+) {
+    let limiter = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+    let mut connections = JoinSet::new();
+    loop {
+        while connections.try_join_next().is_some() {}
+        tokio::select! {
+            _ = cancel.changed() => break,
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else { break };
+                let Ok(permit) = Arc::clone(&limiter).acquire_owned().await else { break };
+                let transport = Arc::clone(&transport);
+                connections.spawn(async move {
+                    let _permit = permit;
+                    let result = tokio::time::timeout(
+                        CONNECTION_HANDSHAKE_TIMEOUT,
+                        handle_socks_connection(stream, transport),
+                    )
+                    .await;
+                    let _ = result;
+                });
+            }
+        }
+    }
+    connections.abort_all();
+    while connections.join_next().await.is_some() {}
+}
+
+async fn handle_socks_connection(mut stream: TcpStream, transport: Arc<dyn ForwardTransport>) {
+    let Ok(target) = accept_request(&mut stream).await else {
+        return;
+    };
+    if let Ok(tunnel) = transport.direct_tcpip(&target.host, target.port).await {
+        let mut tunnel = tunnel;
+        let _ = copy_bidirectional(&mut stream, &mut tunnel).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ForwardManager, ForwardState, ForwardTransport, SessionRuntime};
+    use crate::error::CommandError;
+    use crate::services::connection::ConnectionPlan;
+    use async_trait::async_trait;
+    use quickshell_core::{
+        AsyncStream, AuthMethod, ConnectConfig, ConnectionChain, IncomingTunnel, KnownHosts,
+    };
+    use quickshell_store::{Forward, ForwardType};
+    use secrecy::SecretString;
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex as StdMutex};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::Mutex;
+
+    struct FakeTransport {
+        closed: Arc<AtomicBool>,
+        dropped: Arc<AtomicBool>,
+        incoming: StdMutex<Option<tokio::sync::mpsc::UnboundedReceiver<IncomingTunnel>>>,
+    }
+
+    impl Drop for FakeTransport {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl FakeTransport {
+        fn new() -> Arc<Self> {
+            Arc::new(FakeTransport {
+                closed: Arc::new(AtomicBool::new(false)),
+                dropped: Arc::new(AtomicBool::new(false)),
+                incoming: StdMutex::new(None),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl ForwardTransport for FakeTransport {
+        async fn direct_tcpip(
+            &self,
+            _host: &str,
+            _port: u16,
+        ) -> Result<Box<dyn AsyncStream>, CommandError> {
+            let (client, mut server) = tokio::io::duplex(64 * 1024);
+            tokio::spawn(async move {
+                let mut buffer = vec![0u8; 8192];
+                loop {
+                    let Ok(read) = server.read(&mut buffer).await else {
+                        break;
+                    };
+                    if read == 0 {
+                        break;
+                    }
+                    if server.write_all(&buffer[..read]).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            Ok(Box::new(client))
+        }
+
+        async fn tcpip_forward(&self, _bind: &str, port: u16) -> Result<u32, CommandError> {
+            Ok(u32::from(port))
+        }
+
+        async fn cancel_tcpip_forward(&self, _bind: &str, _port: u16) -> Result<(), CommandError> {
+            Ok(())
+        }
+
+        fn take_incoming_tunnels(
+            &self,
+        ) -> Option<tokio::sync::mpsc::UnboundedReceiver<IncomingTunnel>> {
+            self.incoming.lock().unwrap().take()
+        }
+
+        fn is_closed(&self) -> bool {
+            self.closed.load(Ordering::SeqCst)
+        }
+    }
+
+    fn plan(session_id: &str) -> Arc<ConnectionPlan> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.keep().join("known_hosts");
+        Arc::new(ConnectionPlan {
+            session_id: session_id.into(),
+            session_name: "test".into(),
+            forwards: vec![],
+            chain: ConnectionChain {
+                jumps: vec![],
+                target: ConnectConfig {
+                    host: "127.0.0.1".into(),
+                    port: 1,
+                    user: "qs".into(),
+                    auth: AuthMethod::Password {
+                        password: SecretString::from("pw"),
+                    },
+                    proxy: None,
+                    keepalive: None,
+                },
+            },
+            timeout_seconds: 5,
+            known_hosts: KnownHosts {
+                path,
+                trust_new: false,
+                trusted: vec![],
+            },
+        })
+    }
+
+    fn rule(id: &str, kind: ForwardType, port: i64) -> Forward {
+        Forward {
+            id: id.into(),
+            session_id: "s-1".into(),
+            r#type: kind,
+            bind: "127.0.0.1".into(),
+            local_port: port,
+            remote_host: if kind == ForwardType::Socks5 {
+                None
+            } else {
+                Some("echo.invalid".into())
+            },
+            remote_port: if kind == ForwardType::Socks5 {
+                None
+            } else {
+                Some(22)
+            },
+            enabled: true,
+        }
+    }
+
+    fn free_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    async fn insert_host(manager: &ForwardManager, transport: Arc<FakeTransport>) {
+        let mut hosts = manager.inner.lock().await;
+        hosts.insert(
+            "s-1".into(),
+            super::SessionForwardHost {
+                leases: HashSet::new(),
+                plan: plan("s-1"),
+                transport: Some(transport),
+                connect_task: None,
+                monitor_task: None,
+                generation: 0,
+                rules: Default::default(),
+                manually_stopped: HashSet::new(),
+                pending_starts: HashSet::new(),
+                client_error: None,
+            },
+        );
+    }
+
+    async fn wait_state(
+        manager: &ForwardManager,
+        forward_id: &str,
+        state: ForwardState,
+    ) -> SessionRuntime {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let runtime = manager.runtime().await;
+                if let Some(session) = runtime.first()
+                    && let Some(rule) = session
+                        .forwards
+                        .iter()
+                        .find(|rule| rule.forward_id == forward_id)
+                    && rule.state == state
+                {
+                    return session.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {forward_id} to become {state:?}"))
+    }
+
+    #[tokio::test]
+    async fn local_forward_echoes_and_release_frees_the_port() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let transport = FakeTransport::new();
+        insert_host(&manager, Arc::clone(&transport)).await;
+        let dropped = Arc::clone(&transport.dropped);
+        let port = free_port();
+        let forward = rule("f-1", ForwardType::Local, i64::from(port));
+
+        manager
+            .acquire("t-1".into(), plan("s-1"), vec![forward])
+            .await;
+        wait_state(&manager, "f-1", ForwardState::Running).await;
+
+        let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        client.write_all(b"ping").await.unwrap();
+        let mut buffer = [0u8; 4];
+        client.read_exact(&mut buffer).await.unwrap();
+        assert_eq!(&buffer, b"ping");
+        drop(client);
+
+        manager.release("t-1").await;
+        assert!(manager.runtime().await.is_empty());
+        drop(transport);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !dropped.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("forward host must drop");
+
+        TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn socks5_forward_negotiates_and_echoes() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let transport = FakeTransport::new();
+        insert_host(&manager, transport).await;
+        let port = free_port();
+        let forward = rule("f-1", ForwardType::Socks5, i64::from(port));
+
+        manager
+            .acquire("t-1".into(), plan("s-1"), vec![forward])
+            .await;
+        wait_state(&manager, "f-1", ForwardState::Running).await;
+
+        let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        client.write_all(&[5, 1, 0]).await.unwrap();
+        let mut method = [0u8; 2];
+        client.read_exact(&mut method).await.unwrap();
+        assert_eq!(method, [5, 0]);
+
+        client.write_all(&[5, 1, 0, 3, 12]).await.unwrap();
+        client.write_all(b"echo.invalid").await.unwrap();
+        client.write_all(&22u16.to_be_bytes()).await.unwrap();
+        let mut reply = [0u8; 10];
+        client.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply[1], 0);
+
+        client.write_all(b"ping").await.unwrap();
+        let mut buffer = [0u8; 4];
+        client.read_exact(&mut buffer).await.unwrap();
+        assert_eq!(&buffer, b"ping");
+    }
+
+    #[tokio::test]
+    async fn second_lease_keeps_forwards_running_and_stop_releases_port() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let transport = FakeTransport::new();
+        insert_host(&manager, transport).await;
+        let port = free_port();
+        let forward = rule("f-1", ForwardType::Local, i64::from(port));
+
+        manager
+            .acquire("t-1".into(), plan("s-1"), vec![forward.clone()])
+            .await;
+        wait_state(&manager, "f-1", ForwardState::Running).await;
+        manager
+            .acquire("t-2".into(), plan("s-1"), vec![forward])
+            .await;
+        manager.release("t-1").await;
+        wait_state(&manager, "f-1", ForwardState::Running).await;
+
+        manager.stop("s-1", "f-1").await;
+        assert_eq!(
+            manager.runtime().await[0].forwards[0].state,
+            ForwardState::Stopped
+        );
+        TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reset_stops_rules_but_keeps_the_lease() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let transport = FakeTransport::new();
+        insert_host(&manager, transport).await;
+        let port = free_port();
+        manager
+            .acquire(
+                "t-1".into(),
+                plan("s-1"),
+                vec![rule("f-1", ForwardType::Local, i64::from(port))],
+            )
+            .await;
+        wait_state(&manager, "f-1", ForwardState::Running).await;
+
+        manager.reset("s-1").await;
+        let runtime = manager.runtime().await;
+        assert_eq!(runtime.len(), 1);
+        assert!(runtime[0].connected);
+        assert_eq!(runtime[0].forwards[0].state, ForwardState::Stopped);
+        TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn manual_stop_during_connect_prevents_a_late_auto_start() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let forward = rule("f-1", ForwardType::Local, i64::from(free_port()));
+        manager
+            .acquire("t-1".into(), plan("s-1"), vec![forward])
+            .await;
+        manager.stop("s-1", "f-1").await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            manager.runtime().await[0].forwards[0].state,
+            ForwardState::Stopped
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_failure_marks_enabled_rules_error() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let forward = rule("f-1", ForwardType::Local, i64::from(free_port()));
+        manager
+            .acquire("t-1".into(), plan("s-1"), vec![forward])
+            .await;
+        wait_state(&manager, "f-1", ForwardState::Error).await;
+    }
+
+    #[tokio::test]
+    async fn disabled_rules_stay_stopped() {
+        let manager = ForwardManager::new(Arc::new(Mutex::new(())));
+        let transport = FakeTransport::new();
+        insert_host(&manager, transport).await;
+        let mut forward = rule("f-1", ForwardType::Local, i64::from(free_port()));
+        forward.enabled = false;
+        manager
+            .acquire("t-1".into(), plan("s-1"), vec![forward])
+            .await;
+        assert_eq!(
+            manager.runtime().await[0].forwards[0].state,
+            ForwardState::Stopped
+        );
+    }
+}

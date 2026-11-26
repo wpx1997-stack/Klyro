@@ -4257,6 +4257,7 @@ dependencies = [
 name = "quickshell"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chrono",
  "dirs 6.0.0",
  "keyring",

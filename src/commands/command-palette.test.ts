@@ -113,7 +113,7 @@ describe("CommandPalette", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("closes on Escape, backdrop and Ctrl+K toggles", () => {
+  it("closes on Escape and the backdrop", () => {
     const { palette } = mount([command("a", "操作", "第一条")]);
 
     palette.open();
@@ -122,11 +122,6 @@ describe("CommandPalette", () => {
 
     palette.open();
     document.querySelector<HTMLElement>(".qs-palette-backdrop")!.click();
-    expect(document.querySelector(".qs-palette")).toBeNull();
-
-    keydown(document, "k", { ctrlKey: true });
-    expect(document.querySelector(".qs-palette")).not.toBeNull();
-    keydown(document, "k", { ctrlKey: true });
     expect(document.querySelector(".qs-palette")).toBeNull();
     palette.dispose();
   });

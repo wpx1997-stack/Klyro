@@ -25,6 +25,8 @@ import type { QuickCommand } from "./snippets/quick-command";
 import { sendSnippet } from "./snippets/send-snippet";
 import { SnippetPopover } from "./snippets/snippet-popover";
 import { SnippetStore } from "./snippets/snippet-store";
+import { ShortcutManager } from "./shortcuts/manager";
+import { nextTerminalTabId } from "./shortcuts/tab-cycle";
 import { AppStore } from "./store/app-store";
 import { needsTerminalSettingsUpdate } from "./terminal/settings-sync";
 import { TerminalController } from "./terminal/terminal-session";
@@ -339,6 +341,59 @@ async function boot(): Promise<void> {
       getSession: (sessionId) =>
         store.snapshot().sessions.find((session) => session.id === sessionId),
       createView: createTerminalView,
+    });
+
+    const activeTerminalTab = (): string | null => {
+      const activeTabId = workspaceStore.snapshot().activeTabId;
+      return activeTabId === HOME_TAB_ID ? null : activeTabId;
+    };
+    const cycleTab = (direction: 1 | -1): void => {
+      const ws = workspaceStore.snapshot();
+      const next = nextTerminalTabId(ws.tabs, ws.activeTabId, direction);
+      if (next) {
+        workspaceView.showTab(next);
+      }
+    };
+    const shortcutManager = new ShortcutManager({
+      getSettings: () => store.snapshot().settings,
+      actions: {
+        palette: () => commandPalette.open(),
+        nextTab: () => cycleTab(1),
+        previousTab: () => cycleTab(-1),
+        closeTab: () => {
+          const tabId = activeTerminalTab();
+          if (tabId) {
+            void controller?.closeTab(tabId);
+          }
+        },
+        toggleFiles: () => {
+          const tabId = activeTerminalTab();
+          if (tabId) {
+            workspaceView.setSftpCollapsed(
+              tabId,
+              !workspaceView.isSftpCollapsed(tabId),
+            );
+          }
+        },
+        transfers: () => openTransfersPanel(snippetPopover, transferPopover),
+        sessionLog: () => sessionLogDialog.open(),
+        splitRight: () => {
+          const tabId = activeTerminalTab();
+          if (tabId) {
+            void workspaceView.openSplitForTab(tabId, "vertical");
+          }
+        },
+        splitDown: () => {
+          const tabId = activeTerminalTab();
+          if (tabId) {
+            void workspaceView.openSplitForTab(tabId, "horizontal");
+          }
+        },
+      },
+    });
+    const uninstallShortcuts = shortcutManager.install();
+    window.addEventListener("beforeunload", () => uninstallShortcuts(), {
+      once: true,
     });
 
     // xterm cannot consume CSS variables: rebuild its theme after every

@@ -79,17 +79,6 @@ export class CommandPalette {
         event.preventDefault();
         event.stopPropagation();
         this.close();
-        return;
-      }
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "k"
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.toggle();
       }
     };
     document.addEventListener("keydown", this.onGlobalKeydown, true);

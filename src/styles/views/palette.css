@@ -1,0 +1,169 @@
+/*
+ * QuickShell — command palette overlay.
+ *
+ * Centered searchable command list with grouped results and keyboard hints.
+ * Only semantic theme variables are used here (tokens.css owns color literals).
+ */
+
+@layer views {
+  .qs-palette-layer {
+    position: fixed;
+    inset: 0;
+    z-index: var(--qs-z-palette);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 12vh 20px 20px;
+  }
+  .qs-palette-backdrop {
+    position: absolute;
+    inset: 0;
+    background: var(--qs-color-backdrop);
+    backdrop-filter: blur(4px);
+    animation: qs-fade-in 0.14s;
+  }
+  .qs-palette {
+    position: relative;
+    width: min(600px, 100%);
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--qs-color-surface);
+    border: 1px solid var(--qs-color-border-strong);
+    border-radius: var(--qs-radius-lg);
+    box-shadow: var(--qs-shadow-3);
+  }
+  .qs-palette-input-row {
+    flex: none;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-2);
+    padding: 0 var(--qs-space-3);
+    border-bottom: 1px solid var(--qs-color-border);
+  }
+  .qs-palette-input-row > .qs-icon {
+    flex: none;
+    width: 17px;
+    height: 17px;
+    color: var(--qs-color-text-faint);
+  }
+  .qs-palette-input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    background: transparent;
+    outline: none;
+    color: var(--qs-color-text);
+    font-size: var(--qs-fs-lg);
+  }
+  .qs-palette-input::placeholder {
+    color: var(--qs-color-text-faint);
+  }
+  .qs-palette-esc {
+    flex: none;
+  }
+  .qs-palette-results {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--qs-space-1);
+    scrollbar-width: thin;
+  }
+  .qs-palette-group {
+    padding: 7px 9px 3px;
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+  }
+  .qs-palette-item {
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-2);
+    min-height: 42px;
+    padding: 4px 9px;
+    border-radius: var(--qs-radius-sm);
+    color: var(--qs-color-text);
+    cursor: pointer;
+  }
+  .qs-palette-item:hover,
+  .qs-palette-item.is-active {
+    background: var(--qs-color-accent-soft);
+  }
+  .qs-palette-item-icon {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-surface-2);
+    color: var(--qs-color-text-faint);
+  }
+  .qs-palette-item.is-active .qs-palette-item-icon {
+    background: var(--qs-color-accent);
+    color: var(--qs-color-text-inverse);
+  }
+  .qs-palette-item-icon .qs-icon {
+    width: 15px;
+    height: 15px;
+  }
+  .qs-palette-item-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .qs-palette-item-title,
+  .qs-palette-item-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qs-palette-item-title {
+    font-size: var(--qs-fs-md);
+  }
+  .qs-palette-item-sub {
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-sm);
+  }
+  .qs-palette-shortcut {
+    flex: none;
+  }
+  .qs-palette-empty {
+    padding: var(--qs-space-6) var(--qs-space-5);
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-md);
+    text-align: center;
+  }
+  .qs-palette-empty .qs-icon {
+    width: 28px;
+    height: 28px;
+    margin: 0 auto var(--qs-space-2);
+    opacity: 0.5;
+  }
+  .qs-palette-empty-hint {
+    margin-top: var(--qs-space-1);
+    font-size: var(--qs-fs-sm);
+  }
+  .qs-palette-foot {
+    flex: none;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-3);
+    padding: 0 var(--qs-space-3);
+    border-top: 1px solid var(--qs-color-border);
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-sm);
+  }
+  .qs-palette-foot span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+}

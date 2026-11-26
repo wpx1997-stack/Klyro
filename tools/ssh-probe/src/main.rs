@@ -91,10 +91,13 @@ async fn main() -> ExitCode {
         port,
         user,
         auth,
+        proxy: None,
+        keepalive: None,
     };
     let known_hosts = KnownHosts {
         path: known_hosts.unwrap_or_else(default_known_hosts_path),
         trust_new: trust_new_host,
+        trusted: Vec::new(),
     };
 
     match run(config, known_hosts, command, sftp_list).await {

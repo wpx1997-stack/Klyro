@@ -1,12 +1,22 @@
 use crate::CoreError;
 use russh::keys::known_hosts::{check_known_hosts_path, learn_known_hosts_path};
 use russh::keys::PublicKey;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// A host key the user explicitly confirmed by exact SHA256 fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustedHostKey {
+    pub host: String,
+    pub port: u16,
+    pub fingerprint: String,
+}
 
 #[derive(Debug, Clone)]
 pub struct KnownHosts {
     pub path: PathBuf,
     pub trust_new: bool,
+    pub trusted: Vec<TrustedHostKey>,
 }
 
 impl KnownHosts {
@@ -18,11 +28,25 @@ impl KnownHosts {
                     .map_err(map_known_hosts_error)?;
                 Ok(())
             }
-            Ok(false) => Err(CoreError::UnknownHostKey {
-                host: host.to_owned(),
-                port,
-                fingerprint: fingerprint(key),
-            }),
+            Ok(false) => {
+                let fingerprint = fingerprint(key);
+                let explicitly_trusted = self.trusted.iter().any(|trusted| {
+                    trusted.host == host
+                        && trusted.port == port
+                        && trusted.fingerprint == fingerprint
+                });
+                if explicitly_trusted {
+                    learn_known_hosts_path(host, port, key, &self.path)
+                        .map_err(map_known_hosts_error)?;
+                    Ok(())
+                } else {
+                    Err(CoreError::UnknownHostKey {
+                        host: host.to_owned(),
+                        port,
+                        fingerprint,
+                    })
+                }
+            }
             Err(russh::keys::Error::KeyChanged { .. }) => Err(CoreError::HostKeyMismatch {
                 host: host.to_owned(),
                 port,
@@ -62,6 +86,7 @@ mod tests {
         KnownHosts {
             path: path.to_path_buf(),
             trust_new,
+            trusted: Vec::new(),
         }
     }
 
@@ -100,6 +125,39 @@ mod tests {
         assert!(written.contains("127.0.0.1"));
 
         store(&path_buf, false)
+            .verify("127.0.0.1", 22, &key)
+            .unwrap();
+    }
+
+    #[test]
+    fn trusted_fingerprint_learns_only_the_matching_key() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let key = test_public_key();
+        let other = test_public_key();
+
+        let wrong = KnownHosts {
+            path: path.clone(),
+            trust_new: false,
+            trusted: vec![TrustedHostKey {
+                host: "127.0.0.1".into(),
+                port: 22,
+                fingerprint: fingerprint(&other),
+            }],
+        };
+        assert!(wrong.verify("127.0.0.1", 22, &key).is_err());
+
+        let right = KnownHosts {
+            path,
+            trust_new: false,
+            trusted: vec![TrustedHostKey {
+                host: "127.0.0.1".into(),
+                port: 22,
+                fingerprint: fingerprint(&key),
+            }],
+        };
+        right.verify("127.0.0.1", 22, &key).unwrap();
+        store(dir.path().join("known_hosts").as_path(), false)
             .verify("127.0.0.1", 22, &key)
             .unwrap();
     }

@@ -9,9 +9,9 @@ pub mod sftp_transfer;
 pub mod ssh;
 mod terminal;
 
-pub use config::{AuthMethod, ConnectConfig, ProxyConfig, ProxyKind};
+pub use config::{AuthMethod, ConnectConfig, ConnectionChain, ProxyConfig, ProxyKind};
 pub use error::CoreError;
-pub use known_hosts::KnownHosts;
+pub use known_hosts::{KnownHosts, TrustedHostKey};
 pub use sftp::{
     is_safe_local_name, join_remote, temp_sibling, DirListing, RemoteEntry, RemoteEntryKind,
     SftpClient,

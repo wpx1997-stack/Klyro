@@ -63,6 +63,15 @@ impl CommandError {
             CoreError::Proxy(message) => {
                 CommandError::new("proxy", format!("代理连接失败：{message}"))
             }
+            CoreError::Jump {
+                index,
+                host,
+                source,
+            } => {
+                let mut mapped = CommandError::from_core(*source);
+                mapped.message = format!("跳板机 {index}（{host}）连接失败：{}", mapped.message);
+                mapped
+            }
             CoreError::Ssh(_) => CommandError::new("ssh", "SSH 连接错误"),
             CoreError::Sftp(_) => CommandError::new("sftp", "SFTP 操作失败"),
             CoreError::SftpPath(_) => CommandError::new("sftp_path", "路径无效"),
@@ -135,6 +144,22 @@ mod tests {
             CommandError::from(StoreError::Migration("x".into())).code,
             "database"
         );
+    }
+
+    #[test]
+    fn jump_errors_keep_structured_host_key_details() {
+        let error = CommandError::from(CoreError::Jump {
+            index: 2,
+            host: "jump-b".into(),
+            source: Box::new(CoreError::UnknownHostKey {
+                host: "jump-b".into(),
+                port: 2222,
+                fingerprint: "SHA256:abc".into(),
+            }),
+        });
+        assert_eq!(error.code, "unknown_host_key");
+        assert!(error.message.contains("跳板机 2"));
+        assert_eq!(error.details.unwrap()["fingerprint"], "SHA256:abc");
     }
 
     #[test]

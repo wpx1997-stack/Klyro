@@ -663,10 +663,13 @@ mod tests {
                 auth: AuthMethod::Password {
                     password: SecretString::from(password),
                 },
+                proxy: None,
+                keepalive: None,
             },
             KnownHosts {
                 path: state.paths.known_hosts.clone(),
                 trust_new: true,
+                trusted: Vec::new(),
             },
         )
         .await
@@ -1046,10 +1049,13 @@ mod tests {
                 auth: AuthMethod::Password {
                     password: SecretString::from(password),
                 },
+                proxy: None,
+                keepalive: None,
             },
             KnownHosts {
                 path: state.paths.known_hosts.clone(),
                 trust_new: true,
+                trusted: Vec::new(),
             },
         )
         .await

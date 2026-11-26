@@ -61,10 +61,13 @@ pub async fn test(
         port,
         user: user.clone(),
         auth,
+        proxy: None,
+        keepalive: None,
     };
     let known_hosts = KnownHosts {
         path: paths.known_hosts.clone(),
         trust_new: request.trust_new_host,
+        trusted: Vec::new(),
     };
 
     // The timeout only covers the network phase, after secret resolution.

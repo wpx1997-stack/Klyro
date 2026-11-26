@@ -89,10 +89,13 @@ pub async fn connect(
         port: session.port as u16,
         user: session.user.clone(),
         auth,
+        proxy: None,
+        keepalive: None,
     };
     let known_hosts = KnownHosts {
         path: paths.known_hosts,
         trust_new: request.trust_new_host,
+        trusted: Vec::new(),
     };
 
     let (client, terminal) = {

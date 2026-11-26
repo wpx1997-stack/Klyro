@@ -824,10 +824,13 @@ mod tests {
                 auth: AuthMethod::Password {
                     password: SecretString::from(password),
                 },
+                proxy: None,
+                keepalive: None,
             },
             KnownHosts {
                 path: known_hosts.path().join("known_hosts"),
                 trust_new: true,
+                trusted: Vec::new(),
             },
         )
         .await

@@ -1,12 +1,20 @@
 use crate::auth::load_private_key;
-use crate::config::{AuthMethod, ConnectConfig};
+use crate::config::{AuthMethod, ConnectConfig, ConnectionChain};
 use crate::known_hosts::KnownHosts;
+use crate::proxy::{negotiate_stream, raw_stream};
 use crate::CoreError;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::ChannelMsg;
 use secrecy::ExposeSecret;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
+
+/// A boxed bidirectional stream accepted by `russh::client::connect_stream`.
+pub(crate) trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncStream for T {}
+type BoxStream = Box<dyn AsyncStream>;
 
 const AUTH_REJECTED: &str = "服务器拒绝了认证请求，请检查用户名、密码或密钥";
 
@@ -48,6 +56,9 @@ impl EofGrace {
 /// A connected SSH session. Dropping it closes the connection.
 pub struct SshClient {
     handle: russh::client::Handle<ClientHandler>,
+    /// The jump connection carrying this client's transport. It must stay
+    /// alive for as long as `handle` is used.
+    _upstream: Option<Box<SshClient>>,
 }
 
 impl std::fmt::Debug for SshClient {
@@ -189,47 +200,42 @@ impl russh::client::Handler for ClientHandler {
     }
 }
 
+/// Builds a russh client config with the session keepalive interval.
+pub(crate) fn client_config(keepalive: Option<Duration>) -> russh::client::Config {
+    let mut config = russh::client::Config::default();
+    config.keepalive_interval = keepalive;
+    config
+}
+
 impl SshClient {
     pub async fn connect(
         config: &ConnectConfig,
         known_hosts: KnownHosts,
     ) -> Result<Self, CoreError> {
-        config.validate()?;
+        connect_hop(config, None, known_hosts).await
+    }
 
-        let handler = ClientHandler {
-            host: config.host.clone(),
-            port: config.port,
-            known_hosts,
-        };
-
-        let mut handle = russh::client::connect(
-            Arc::new(russh::client::Config::default()),
-            (config.host.as_str(), config.port),
-            handler,
-        )
-        .await?;
-
-        let auth = match &config.auth {
-            AuthMethod::Password { password } => {
-                handle
-                    .authenticate_password(&config.user, password.expose_secret())
-                    .await?
-            }
-            AuthMethod::PublicKey {
-                key_path,
-                passphrase,
-            } => {
-                let key = load_private_key(key_path, passphrase.as_ref())?;
-                let key = PrivateKeyWithHashAlg::new(Arc::new(key), Some(HashAlg::Sha256));
-                handle.authenticate_publickey(&config.user, key).await?
-            }
-        };
-
-        if !auth.success() {
-            return Err(CoreError::Auth(AUTH_REJECTED.into()));
+    /// Connects through an ordered chain of jump hosts.
+    ///
+    /// Every hop validates and authenticates with its own configuration. A hop
+    /// after the first is carried by a `direct-tcpip` channel on the previous
+    /// hop, and its own proxy (if any) is negotiated over that channel.
+    pub async fn connect_chain(
+        chain: &ConnectionChain,
+        known_hosts: KnownHosts,
+    ) -> Result<Self, CoreError> {
+        let mut previous: Option<SshClient> = None;
+        for (index, hop) in chain.jumps.iter().enumerate() {
+            let next = connect_hop(hop, previous, known_hosts.clone())
+                .await
+                .map_err(|source| CoreError::Jump {
+                    index: index + 1,
+                    host: hop.host.clone(),
+                    source: Box::new(source),
+                })?;
+            previous = Some(next);
         }
-
-        Ok(Self { handle })
+        connect_hop(&chain.target, previous, known_hosts).await
     }
 
     pub(crate) async fn open_session(
@@ -273,5 +279,94 @@ impl SshClient {
         }
 
         Ok(output)
+    }
+}
+
+async fn connect_hop(
+    config: &ConnectConfig,
+    previous: Option<SshClient>,
+    known_hosts: KnownHosts,
+) -> Result<SshClient, CoreError> {
+    config.validate()?;
+
+    let destination_host = config
+        .proxy
+        .as_ref()
+        .map(|proxy| proxy.host.as_str())
+        .unwrap_or(config.host.as_str());
+    let destination_port = config
+        .proxy
+        .as_ref()
+        .map(|proxy| proxy.port)
+        .unwrap_or(config.port);
+
+    let stream: BoxStream = match &previous {
+        Some(previous) => Box::new(
+            previous
+                .handle
+                .channel_open_direct_tcpip(
+                    destination_host,
+                    u32::from(destination_port),
+                    "127.0.0.1",
+                    0,
+                )
+                .await?
+                .into_stream(),
+        ),
+        None => Box::new(TcpStream::connect((destination_host, destination_port)).await?),
+    };
+    let stream = match &config.proxy {
+        Some(proxy) => negotiate_stream(stream, proxy, &config.host, config.port).await?,
+        None => raw_stream(stream),
+    };
+
+    let handler = ClientHandler {
+        host: config.host.clone(),
+        port: config.port,
+        known_hosts,
+    };
+    let mut handle =
+        russh::client::connect_stream(Arc::new(client_config(config.keepalive)), stream, handler)
+            .await?;
+
+    let auth = match &config.auth {
+        AuthMethod::Password { password } => {
+            handle
+                .authenticate_password(&config.user, password.expose_secret())
+                .await?
+        }
+        AuthMethod::PublicKey {
+            key_path,
+            passphrase,
+        } => {
+            let key = load_private_key(key_path, passphrase.as_ref())?;
+            let key = PrivateKeyWithHashAlg::new(Arc::new(key), Some(HashAlg::Sha256));
+            handle.authenticate_publickey(&config.user, key).await?
+        }
+    };
+
+    if !auth.success() {
+        return Err(CoreError::Auth(AUTH_REJECTED.into()));
+    }
+
+    Ok(SshClient {
+        handle,
+        _upstream: previous.map(Box::new),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::client_config;
+    use std::time::Duration;
+
+    #[test]
+    fn keepalive_is_applied_to_russh_config() {
+        let config = client_config(Some(Duration::from_secs(30)));
+        assert_eq!(config.keepalive_interval, Some(Duration::from_secs(30)));
+        assert_eq!(config.keepalive_max, 3);
+
+        let config = client_config(None);
+        assert_eq!(config.keepalive_interval, None);
     }
 }

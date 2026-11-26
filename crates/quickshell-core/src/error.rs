@@ -22,6 +22,13 @@ pub enum CoreError {
     #[error("代理错误：{0}")]
     Proxy(String),
 
+    #[error("跳板机 {index}（{host}）连接失败：{source}")]
+    Jump {
+        index: usize,
+        host: String,
+        source: Box<CoreError>,
+    },
+
     #[error("SSH 错误：{0}")]
     Ssh(#[from] russh::Error),
 

@@ -1,7 +1,7 @@
 use quickshell_core::{
-    encode_text, join_remote, AuthMethod, CommandOutput, ConnectConfig, CoreError, KnownHosts,
-    ProgressFn, RemoteEntryKind, SshClient, TerminalOutput, TerminalReader, TextEncoding,
-    TransferCancel, MAX_TEXT_BYTES,
+    encode_text, join_remote, AuthMethod, CommandOutput, ConnectConfig, ConnectionChain, CoreError,
+    KnownHosts, ProgressFn, RemoteEntryKind, SshClient, TerminalOutput, TerminalReader,
+    TextEncoding, TransferCancel, MAX_TEXT_BYTES,
 };
 use secrecy::SecretString;
 use std::path::{Path, PathBuf};
@@ -26,6 +26,8 @@ fn password_config(password: &str) -> ConnectConfig {
         auth: AuthMethod::Password {
             password: SecretString::from(password.to_owned()),
         },
+        proxy: None,
+        keepalive: None,
     }
 }
 
@@ -33,6 +35,7 @@ fn known_hosts(dir: &TempDir) -> KnownHosts {
     KnownHosts {
         path: dir.path().join("known_hosts"),
         trust_new: true,
+        trusted: Vec::new(),
     }
 }
 
@@ -92,6 +95,28 @@ async fn password_login_executes_command() {
 
 #[tokio::test]
 #[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn jump_chain_connects_and_runs_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = password_config(&env("QS_TEST_SSH_PASSWORD"));
+    let jump = password_config(&env("QS_TEST_SSH_PASSWORD"));
+    let chain = ConnectionChain {
+        jumps: vec![jump, password_config(&env("QS_TEST_SSH_PASSWORD"))],
+        target,
+    };
+
+    let mut client = SshClient::connect_chain(&chain, known_hosts(&dir))
+        .await
+        .expect("jump chain should connect");
+    let output = client
+        .exec("printf 'chain-ok'")
+        .await
+        .expect("exec through the chain should succeed");
+    assert_eq!(output.stdout, b"chain-ok");
+    assert_eq!(output.exit_status, Some(0));
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
 async fn bad_password_returns_auth_error() {
     let dir = tempfile::tempdir().unwrap();
     let config = password_config("definitely-not-the-right-password");
@@ -123,6 +148,8 @@ async fn key_login_executes_command() {
             key_path,
             passphrase,
         },
+        proxy: None,
+        keepalive: None,
     };
 
     let mut client = SshClient::connect(&config, known_hosts(&dir))

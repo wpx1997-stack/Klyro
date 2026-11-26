@@ -1,6 +1,7 @@
 use crate::CoreError;
 use secrecy::{ExposeSecret, SecretString};
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[derive(Debug)]
 pub enum AuthMethod {
@@ -39,12 +40,39 @@ impl std::fmt::Debug for ProxyConfig {
     }
 }
 
+impl ProxyConfig {
+    fn validate(&self) -> Result<(), CoreError> {
+        if self.host.trim().is_empty() {
+            return Err(CoreError::InvalidConfig("proxy host is required".into()));
+        }
+        if self.port == 0 {
+            return Err(CoreError::InvalidConfig(
+                "proxy port must be between 1 and 65535".into(),
+            ));
+        }
+        if self.username.is_none() && self.password.is_some() {
+            return Err(CoreError::InvalidConfig(
+                "proxy password requires a proxy username".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 pub struct ConnectConfig {
     pub host: String,
     pub port: u16,
     pub user: String,
     pub auth: AuthMethod,
+    pub proxy: Option<ProxyConfig>,
+    pub keepalive: Option<Duration>,
+}
+
+#[derive(Debug)]
+pub struct ConnectionChain {
+    pub jumps: Vec<ConnectConfig>,
+    pub target: ConnectConfig,
 }
 
 impl ConnectConfig {
@@ -59,6 +87,14 @@ impl ConnectConfig {
         }
         if self.user.trim().is_empty() {
             return Err(CoreError::InvalidConfig("user is required".into()));
+        }
+        if self.keepalive == Some(Duration::ZERO) {
+            return Err(CoreError::InvalidConfig(
+                "keepalive must be greater than zero".into(),
+            ));
+        }
+        if let Some(proxy) = &self.proxy {
+            proxy.validate()?;
         }
 
         match &self.auth {
@@ -85,6 +121,8 @@ mod tests {
             auth: AuthMethod::Password {
                 password: SecretString::from("test".to_owned()),
             },
+            proxy: None,
+            keepalive: None,
         }
     }
 
@@ -145,5 +183,41 @@ mod tests {
             !rendered.contains("test"),
             "secret leaked in Debug: {rendered}"
         );
+    }
+
+    #[test]
+    fn debug_output_does_not_leak_proxy_password() {
+        let cfg = ConnectConfig {
+            proxy: Some(ProxyConfig {
+                kind: ProxyKind::Http,
+                host: "proxy.local".into(),
+                port: 3128,
+                username: Some("user".into()),
+                password: Some(SecretString::from("proxy-secret".to_owned())),
+            }),
+            ..valid()
+        };
+        let rendered = format!("{cfg:?}");
+        assert!(
+            !rendered.contains("proxy-secret"),
+            "secret leaked in Debug: {rendered}"
+        );
+    }
+
+    #[test]
+    fn rejects_zero_keepalive_and_invalid_proxy() {
+        let mut cfg = valid();
+        cfg.keepalive = Some(Duration::ZERO);
+        assert!(matches!(cfg.validate(), Err(CoreError::InvalidConfig(_))));
+
+        let mut cfg = valid();
+        cfg.proxy = Some(ProxyConfig {
+            kind: ProxyKind::Socks5,
+            host: " ".into(),
+            port: 1080,
+            username: None,
+            password: None,
+        });
+        assert!(matches!(cfg.validate(), Err(CoreError::InvalidConfig(_))));
     }
 }

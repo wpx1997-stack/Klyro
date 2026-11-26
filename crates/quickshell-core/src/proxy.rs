@@ -34,6 +34,10 @@ impl<S> std::fmt::Debug for ProxyStream<S> {
     }
 }
 
+pub(crate) fn raw_stream<S>(stream: S) -> ProxyStream<S> {
+    ProxyStream::raw(stream)
+}
+
 impl<S> ProxyStream<S> {
     fn raw(inner: S) -> Self {
         ProxyStream {

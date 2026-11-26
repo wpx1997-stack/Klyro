@@ -10,7 +10,7 @@ import { createField } from "../components/field";
 import { openDialog } from "../components/dialog";
 import { el } from "../lib/dom";
 
-const CONTROL_CHARACTER = /[\u0000-\u001F\u007F]/;
+const CONTROL_CHARACTER = /[\u0000-\u001F\u007F-\u009F]/;
 
 /** Returns an inline error message for an invalid split log path. */
 export function validateSplitPath(value: string): string | null {

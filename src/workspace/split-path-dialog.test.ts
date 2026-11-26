@@ -31,6 +31,7 @@ describe("validateSplitPath", () => {
     expect(validateSplitPath("/var/log/a\nb.log")).not.toBeNull();
     expect(validateSplitPath("/var/log/a\u0000b.log")).not.toBeNull();
     expect(validateSplitPath("/var/log/a\tb.log")).not.toBeNull();
+    expect(validateSplitPath("/var/log/a\u0085b.log")).not.toBeNull();
   });
 });
 

@@ -61,6 +61,7 @@ export class SplitLogPane {
   private paused = false;
   private visible = true;
   private followTail = true;
+  private hiddenScrollTop = 0;
   private errorMessage: string | null = null;
   private closedReason: string | null = null;
   private disposed = false;
@@ -194,14 +195,24 @@ export class SplitLogPane {
 
   /**
    * Mirrors the workspace pane's visibility. Hidden panes measure 0×0, so
-   * auto-scroll is deferred until the pane is shown again.
+   * auto-scroll is deferred until the pane is shown again; a reader who had
+   * scrolled up keeps their previous position.
    */
   setActive(visible: boolean): void {
     const becameVisible = visible && !this.visible;
+    const becameHidden = !visible && this.visible;
     this.visible = visible;
-    if (becameVisible && this.followTail) {
-      this.body.scrollTop = this.body.scrollHeight;
+
+    if (becameHidden) {
+      this.hiddenScrollTop = this.body.scrollTop;
+      return;
     }
+    if (!becameVisible) {
+      return;
+    }
+    this.body.scrollTop = this.followTail
+      ? this.body.scrollHeight
+      : this.hiddenScrollTop;
   }
 
   /**

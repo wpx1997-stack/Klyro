@@ -70,7 +70,8 @@ impl CommandReader {
 ```
 
 - `start_command` 打开 session channel，`exec(true, command)`。
-- `next_output` 读取 `ChannelMsg::Data/ExtendedData/ExitStatus`，EOF 返回 `None`。
+- `next_output` 读取 `ChannelMsg::Data/ExtendedData/ExitStatus`；EOF 进入有界宽限期等待 `exit-status`/`Close`，`Failure`/`Close`/超时返回 `None`。
+- 读取器 `Drop` 兜底发送 `CHANNEL_CLOSE`，避免任务取消时泄漏远端命令。
 - 不暴露 russh 类型给 Tauri。
 
 ### 5.2 命令构造

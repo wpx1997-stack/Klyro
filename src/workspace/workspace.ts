@@ -941,7 +941,10 @@ export class WorkspaceView {
         const terminalId = tab.terminalId;
         const connected = tab.status === "connected" && terminalId !== null;
         split.setConnection(connected ? terminalId : null, connected);
-        split.setActive(tab.id === activeTabId);
+        // Capture the scroll position before the pane is hidden below.
+        if (tab.id !== activeTabId) {
+          split.setActive(false);
+        }
       }
     }
 
@@ -955,6 +958,8 @@ export class WorkspaceView {
       }
       pane.hidden = id !== activeTabId;
     }
+    // Activate after the active pane is visible: hidden panes measure 0×0.
+    this.splitPanes.get(activeTabId)?.setActive(true);
   }
 
   /** Creates the flex row: [SFTP panel][resizer][terminal slot]. */

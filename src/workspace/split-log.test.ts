@@ -176,6 +176,31 @@ describe("SplitLogPane", () => {
     expect(body.scrollTop).toBe(1000);
   });
 
+  it("restores a scrolled-up position after the tab is shown again", async () => {
+    const ctx = setup();
+    await ctx.pane.start("term-1", "/var/log/a.log");
+    await flush();
+    const body = ctx.pane.element.querySelector<HTMLElement>(
+      ".qs-split-log-body",
+    )!;
+    Object.defineProperty(body, "scrollHeight", {
+      value: 1000,
+      configurable: true,
+    });
+    Object.defineProperty(body, "clientHeight", {
+      value: 100,
+      configurable: true,
+    });
+
+    body.scrollTop = 200;
+    body.dispatchEvent(new Event("scroll"));
+    ctx.pane.setActive(false);
+    ctx.emit({ type: "lines", payload: { lines: ["hidden"] } });
+    ctx.pane.setActive(true);
+
+    expect(body.scrollTop).toBe(200);
+  });
+
   it("buffers lines while paused and flushes them on resume", async () => {
     const ctx = setup();
     await ctx.pane.start("term-1", "/var/log/a.log");

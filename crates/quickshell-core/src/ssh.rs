@@ -94,10 +94,10 @@ impl CommandReader {
                 return Ok(None);
             }
             let deadline = self.eof_grace.deadline();
-            let channel = self
-                .channel
-                .as_mut()
-                .expect("CommandReader is not polled after close");
+            let channel = match self.channel.as_mut() {
+                Some(channel) => channel,
+                None => return Ok(None),
+            };
 
             let message = match deadline {
                 Some(deadline) => match tokio::time::timeout_at(deadline, channel.wait()).await {
@@ -119,11 +119,13 @@ impl CommandReader {
                 }
                 Some(ChannelMsg::ExitStatus { exit_status }) => {
                     // The process is gone; bound the wait for the final close.
-                    self.eof_grace.observe_eof(now);
+                    self.eof_grace.observe_eof(tokio::time::Instant::now());
                     return Ok(Some(CommandOutput::ExitStatus(exit_status)));
                 }
                 // OpenSSH sends EOF before `exit-status` and `close`.
-                Some(ChannelMsg::Eof) => self.eof_grace.observe_eof(now),
+                Some(ChannelMsg::Eof) => {
+                    self.eof_grace.observe_eof(tokio::time::Instant::now());
+                }
                 Some(ChannelMsg::Close | ChannelMsg::Failure) | None => {
                     self.eof_grace.clear();
                     return Ok(None);
@@ -134,10 +136,16 @@ impl CommandReader {
     }
 
     /// Requests a remote close and releases the channel.
+    ///
+    /// The channel stays owned by `self` until the close completes, so a
+    /// cancelled/timed-out close still leaves the Drop backstop something to
+    /// close.
     pub async fn close(&mut self) {
-        if let Some(channel) = self.channel.take() {
-            let _ = channel.close().await;
-        }
+        let Some(channel) = self.channel.as_ref() else {
+            return;
+        };
+        let _ = channel.close().await;
+        self.channel = None;
     }
 }
 

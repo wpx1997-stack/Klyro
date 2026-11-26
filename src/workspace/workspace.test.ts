@@ -875,7 +875,15 @@ function mountWithSplit(
           element,
           start: vi.fn(async () => undefined),
           setDirection: vi.fn(),
-          setActive: vi.fn(),
+          setActive: vi.fn((visible: boolean) => {
+            if (visible) {
+              expect(
+                element
+                  .closest(".qs-workspace-pane")
+                  ?.hasAttribute("hidden"),
+              ).toBe(false);
+            }
+          }),
           setConnection: vi.fn(),
           close: vi.fn(),
           dispose: vi.fn(() => element.remove()),

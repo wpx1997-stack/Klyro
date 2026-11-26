@@ -17,7 +17,20 @@ export type TerminalSettings = Pick<
   | "terminalCursorBlink"
   | "scrollback"
   | "confirmRiskyPaste"
+  | "shortcuts"
 >;
+
+function shortcutMapsEqual(
+  a: Record<string, string>,
+  b: Record<string, string>,
+): boolean {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  return (
+    aKeys.length === bKeys.length &&
+    aKeys.every((key) => a[key] === b[key])
+  );
+}
 
 /** True when both snapshots exist and every terminal option matches. */
 export function terminalSettingsEqual(
@@ -34,7 +47,8 @@ export function terminalSettingsEqual(
     previous.terminalCursor === next.terminalCursor &&
     previous.terminalCursorBlink === next.terminalCursorBlink &&
     previous.scrollback === next.scrollback &&
-    previous.confirmRiskyPaste === next.confirmRiskyPaste
+    previous.confirmRiskyPaste === next.confirmRiskyPaste &&
+    shortcutMapsEqual(previous.shortcuts, next.shortcuts)
   );
 }
 

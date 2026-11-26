@@ -14,11 +14,9 @@ import {
 import { confirmPasteRisk } from "./paste-dialog";
 import {
   createTerminalSearch,
-  isCopyShortcut,
-  isPasteShortcut,
-  isSearchShortcut,
   type SearchDecorationOptions,
 } from "./search";
+import { chordFromEvent, resolveShortcuts } from "../shortcuts/keymap";
 import { buildTerminalTheme } from "./terminal-theme";
 import { terminalOptions } from "./xterm-options";
 import { preserveClearScreen } from "./scrollback-clear";
@@ -86,6 +84,7 @@ export function createTerminalView(
   settings: AppSettings,
 ): TerminalView {
   let currentSettings = settings;
+  let shortcuts = resolveShortcuts(settings.shortcuts);
   const clipboardGuard = {
     guardPaste: currentSettings.confirmRiskyPaste,
     confirmPaste: confirmPasteRisk,
@@ -117,7 +116,8 @@ export function createTerminalView(
   });
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (isSearchShortcut(event)) {
+    const chord = chordFromEvent(event);
+    if (chord !== null && chord === shortcuts.search) {
       event.preventDefault();
       event.stopPropagation();
       search.open();
@@ -127,13 +127,13 @@ export function createTerminalView(
     if (search.containsTarget(event.target)) {
       return;
     }
-    if (isCopyShortcut(event)) {
+    if (chord !== null && chord === shortcuts.copy) {
       event.preventDefault();
       event.stopPropagation();
       void copyTerminalSelection(terminal);
       return;
     }
-    if (isPasteShortcut(event)) {
+    if (chord !== null && chord === shortcuts.paste) {
       event.preventDefault();
       event.stopPropagation();
       void pasteTerminalClipboard(terminal, clipboardGuard);
@@ -227,6 +227,7 @@ export function createTerminalView(
     },
     setSettings(next: AppSettings): void {
       currentSettings = next;
+      shortcuts = resolveShortcuts(next.shortcuts);
       clipboardGuard.guardPaste = next.confirmRiskyPaste;
       terminal.options = terminalOptions(next);
     },

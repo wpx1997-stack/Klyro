@@ -59,37 +59,6 @@ export interface TerminalSearch {
   dispose(): void;
 }
 
-function modifierPressed(event: KeyboardEvent): boolean {
-  return (event.ctrlKey || event.metaKey) && !event.altKey;
-}
-
-/** Ctrl+F / ⌘F. */
-export function isSearchShortcut(event: KeyboardEvent): boolean {
-  return modifierPressed(event) && event.key.toLowerCase() === "f";
-}
-
-/** Ctrl+Shift+C / ⌘⇧C. Plain Ctrl+C is not intercepted. */
-export function isCopyShortcut(event: KeyboardEvent): boolean {
-  return (
-    modifierPressed(event) &&
-    event.shiftKey &&
-    event.key.toLowerCase() === "c"
-  );
-}
-
-/** Ctrl+Shift+V / ⌘⇧V. */
-export function isPasteShortcut(event: KeyboardEvent): boolean {
-  return (
-    modifierPressed(event) &&
-    event.shiftKey &&
-    event.key.toLowerCase() === "v"
-  );
-}
-
-/**
- * Builds the per-terminal search overlay. It is hidden until `open()` and is
- * removed by `dispose()` (the terminal view calls this on teardown).
- */
 export function createTerminalSearch(
   options: TerminalSearchOptions,
 ): TerminalSearch {

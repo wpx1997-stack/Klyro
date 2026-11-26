@@ -40,6 +40,24 @@ describe("terminalSettingsEqual", () => {
     expect(terminalSettingsEqual(null, settings())).toBe(false);
     expect(terminalSettingsEqual(settings(), undefined)).toBe(false);
   });
+
+  it("detects shortcut overrides without treating unknown fields as changes", () => {
+    expect(
+      terminalSettingsEqual(
+        DEFAULT_SETTINGS,
+        settings({ shortcuts: { palette: "Mod+Shift+P" } }),
+      ),
+    ).toBe(false);
+    expect(
+      terminalSettingsEqual(
+        settings({ shortcuts: { palette: "Mod+Shift+P" } }),
+        settings({ shortcuts: { palette: "Mod+Shift+P" } }),
+      ),
+    ).toBe(true);
+    expect(
+      terminalSettingsEqual(DEFAULT_SETTINGS, settings({ shortcuts: {} })),
+    ).toBe(true);
+  });
 });
 
 describe("needsTerminalSettingsUpdate", () => {

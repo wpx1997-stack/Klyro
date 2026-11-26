@@ -1,25 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createTerminalSearch,
-  isCopyShortcut,
-  isPasteShortcut,
-  isSearchShortcut,
   type SearchAddonLike,
 } from "./search";
-
-type KeyInit = Partial<KeyboardEvent>;
-
-/** Builds the minimal key event shape the pure helpers read. */
-function key(keyValue: string, init: KeyInit = {}): KeyboardEvent {
-  return {
-    key: keyValue,
-    ctrlKey: false,
-    shiftKey: false,
-    altKey: false,
-    metaKey: false,
-    ...init,
-  } as KeyboardEvent;
-}
 
 function fakeAddon() {
   const calls: Array<{ direction: "next" | "previous"; term: string }> = [];
@@ -70,46 +53,6 @@ function fakeAddonWithResults() {
 
 afterEach(() => {
   document.body.replaceChildren();
-});
-
-describe("terminal keyboard shortcuts", () => {
-  it("recognizes Ctrl+Shift+C/V without hijacking Ctrl+C", () => {
-    const copy = key("C", { ctrlKey: true, shiftKey: true });
-    const plainC = key("c", { ctrlKey: true });
-    const paste = key("V", { ctrlKey: true, shiftKey: true });
-
-    expect(isCopyShortcut(copy)).toBe(true);
-    expect(isCopyShortcut(plainC)).toBe(false);
-    expect(isPasteShortcut(paste)).toBe(true);
-  });
-
-  it("recognizes Ctrl+F case-insensitively", () => {
-    expect(isSearchShortcut(key("f", { ctrlKey: true }))).toBe(true);
-    expect(isSearchShortcut(key("F", { ctrlKey: true }))).toBe(true);
-    expect(isSearchShortcut(key("f"))).toBe(false);
-  });
-
-  it("supports Meta for macOS", () => {
-    expect(isSearchShortcut(key("f", { metaKey: true }))).toBe(true);
-    expect(isCopyShortcut(key("c", { metaKey: true, shiftKey: true }))).toBe(
-      true,
-    );
-    expect(isPasteShortcut(key("v", { metaKey: true, shiftKey: true }))).toBe(
-      true,
-    );
-  });
-
-  it("ignores Alt combinations", () => {
-    expect(
-      isSearchShortcut(key("f", { ctrlKey: true, altKey: true })),
-    ).toBe(false);
-    expect(
-      isCopyShortcut(key("c", { ctrlKey: true, shiftKey: true, altKey: true })),
-    ).toBe(false);
-    expect(
-      isPasteShortcut(key("v", { ctrlKey: true, shiftKey: true, altKey: true })),
-    ).toBe(false);
-  });
 });
 
 describe("createTerminalSearch", () => {

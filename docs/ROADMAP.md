@@ -199,19 +199,24 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 ## M6 · 打包、性能与 macOS
 
-**状态：** 计划中（功能稳定后启动）。
+**状态：** 设计/计划已写（2026-11-27），待实现；首个可分发版本 0.2.0。
 
 **目标：** 可分发、可长期使用。
 
 **范围：**
-- Windows NSIS / MSI + 便携 zip
-- 启动 / 内存 / 终端吞吐性能验收
-- 日志轮转、错误上报本地化
-- macOS 构建（WKWebView / Keychain / 字体 / 快捷键 / 安装包）
-- 签名与公证（按需）
+- Windows NSIS / MSI + 便携 zip；版本、发布者、图标元数据统一
+- 启动 / 内存 / 终端吞吐 / SFTP 5000 项 / 100+ 文件性能验收（release 构建）
+- 应用日志轮转、错误本地化；SFTP 列表虚拟滚动
+- 前端 bundle 拆分
+- macOS 构建（WKWebView / Keychain / 字体 / 快捷键 / 安装包）静态准备与 smoke 清单
+- 签名与公证（当前无证书，0.2.0 不阻塞）
 - 自动更新（后续）
 
-**验收：** 在干净 Windows 机器上安装即用；macOS 上核心功能通过 smoke test。
+**设计：** `docs/superpowers/specs/2026-11-27-m6-packaging-design.md`
+
+**计划：** `docs/superpowers/plans/2026-11-27-m6-packaging.md`
+
+**验收：** 在干净 Windows 机器上安装即用；release 性能数据写入 `docs/PERF_NOTES.md`；macOS 配置与代码准备完成、实机 smoke 结果如实标注。
 
 ---
 

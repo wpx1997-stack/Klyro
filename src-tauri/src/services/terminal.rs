@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use quickshell_core::{
-    KnownHosts, TerminalOutput, TerminalReader, TerminalWriter, normalize_terminal_size,
+    CWD_WATCH_COMMAND, CommandOutput, CommandReader, CwdParser, KnownHosts, TerminalOutput,
+    TerminalReader, TerminalWriter, normalize_terminal_size,
 };
 use quickshell_store::{Session, Store};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -87,6 +88,20 @@ pub async fn connect(
         Err(_) => return Err(CommandError::new("timeout", "连接超时")),
     };
 
+    // A second exec channel on the same connection observes the interactive
+    // shell's /proc cwd on Linux. It is best-effort: non-Linux hosts reject
+    // the command, and OSC 7 remains the fallback. A zero-cost failure must
+    // never block the terminal itself.
+    let cwd_watch = match tokio::time::timeout(
+        Duration::from_secs(1),
+        client.start_command(CWD_WATCH_COMMAND),
+    )
+    .await
+    {
+        Ok(Ok(reader)) => Some(reader),
+        _ => None,
+    };
+
     let terminal_id = uuid::Uuid::new_v4().to_string();
     let (control, command_rx) = TerminalControl::channel();
     let user_closed = control.user_closed();
@@ -141,6 +156,10 @@ pub async fn connect(
         return Err(CommandError::internal("无法发送终端事件"));
     }
 
+    if let Some(reader) = cwd_watch {
+        tokio::spawn(run_cwd_watch(reader, on_event));
+    }
+
     Ok(ConnectSessionResult {
         terminal_id,
         session_id: request.session_id,
@@ -174,6 +193,29 @@ fn send_raw(on_data: &Channel<InvokeResponseBody>, bytes: Vec<u8>) -> bool {
         return true;
     }
     on_data.send(InvokeResponseBody::Raw(bytes)).is_ok()
+}
+
+/// Streams the shell cwd from the extra exec channel to the webview.
+///
+/// Output is NUL-delimited so paths containing spaces or newlines survive.
+/// Invalid UTF-8, relative paths and over-long entries are dropped by the
+/// core parser; a closed channel ends the task.
+async fn run_cwd_watch(mut reader: CommandReader, on_event: Channel<TerminalEvent>) {
+    let mut parser = CwdParser::default();
+    loop {
+        match reader.next_output().await {
+            Ok(Some(CommandOutput::Data(data))) => {
+                for path in parser.push(&data) {
+                    if on_event.send(TerminalEvent::Cwd { path }).is_err() {
+                        return;
+                    }
+                }
+            }
+            Ok(Some(CommandOutput::Stderr(_))) => {}
+            Ok(Some(CommandOutput::ExitStatus(_))) => {}
+            Ok(None) | Err(_) => return,
+        }
+    }
 }
 
 /// Reads terminal output, batches it (16 KB or 8 ms), and reports the close.
@@ -383,10 +425,23 @@ mod tests {
             .unwrap_or(2222);
         let user = std::env::var("QS_TEST_SSH_USER").unwrap_or_else(|_| "qs".into());
         let password = std::env::var("QS_TEST_SSH_PASSWORD").unwrap_or_else(|_| "qs-test".into());
+        // A disposable live server has no entry in the fresh known_hosts made
+        // below. Supplying its exact fingerprint keeps the normal trust check
+        // active without weakening it.
+        let trusted_hosts = std::env::var("QS_TEST_SSH_FINGERPRINT")
+            .ok()
+            .map(|fingerprint| {
+                vec![quickshell_core::TrustedHostKey {
+                    host: host.clone(),
+                    port,
+                    fingerprint,
+                }]
+            })
+            .unwrap_or_default();
 
         let mut store = Store::open_in_memory().unwrap();
         let session = store
-            .create_session("live-1", &live_input(host, port, user))
+            .create_session("live-1", &live_input(host, i64::from(port), user))
             .unwrap();
         let store = Arc::new(Mutex::new(store));
 
@@ -441,7 +496,7 @@ mod tests {
                 session_id: session.id.clone(),
                 cols: 0,
                 rows: 999,
-                trusted_hosts: Vec::new(),
+                trusted_hosts,
                 log_override: None,
             },
             on_data,
@@ -474,6 +529,27 @@ mod tests {
             || String::from_utf8_lossy(&data.lock().unwrap()).contains("terminal-ok"),
             Duration::from_secs(10),
             "echo output",
+        )
+        .await;
+
+        // The extra exec channel should report the interactive shell's cwd.
+        terminals
+            .send(
+                &result.terminal_id,
+                TerminalCommand::Write(b"cd /tmp\r".to_vec()),
+            )
+            .await
+            .unwrap();
+        wait_until(
+            || {
+                events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|event| event["type"] == "cwd" && event["payload"]["path"] == "/tmp")
+            },
+            Duration::from_secs(10),
+            "cwd event after cd /tmp",
         )
         .await;
 

@@ -1,8 +1,9 @@
 use base64::Engine;
 use quickshell_core::{
     encode_text, join_remote, AuthMethod, CommandOutput, ConnectConfig, ConnectionChain, CoreError,
-    KnownHosts, ProgressFn, ProxyConfig, ProxyKind, RemoteEntryKind, SshClient, TerminalOutput,
-    TerminalReader, TextEncoding, TransferCancel, MAX_TEXT_BYTES,
+    CwdParser, KnownHosts, ProgressFn, ProxyConfig, ProxyKind, RemoteEntryKind, SshClient,
+    TerminalOutput, TerminalReader, TextEncoding, TransferCancel, CWD_WATCH_COMMAND,
+    MAX_TEXT_BYTES,
 };
 use secrecy::SecretString;
 use std::path::{Path, PathBuf};
@@ -1704,4 +1705,67 @@ async fn command_reader_streams_stdout() {
     assert!(text.contains("one"), "unexpected stdout: {text:?}");
     assert!(text.contains("two"), "unexpected stdout: {text:?}");
     assert_eq!(exit, Some(0));
+}
+
+async fn read_watch_path(
+    watch: &mut quickshell_core::CommandReader,
+    parser: &mut CwdParser,
+    predicate: impl Fn(&str) -> bool,
+) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let next = tokio::time::timeout(remaining, watch.next_output())
+            .await
+            .expect("cwd watch should produce output before timeout")
+            .expect("cwd watch read");
+        match next {
+            Some(CommandOutput::Data(chunk)) => {
+                for path in parser.push(&chunk) {
+                    if predicate(&path) {
+                        return path;
+                    }
+                }
+            }
+            Some(CommandOutput::Stderr(_)) => {}
+            Some(CommandOutput::ExitStatus(status)) => {
+                panic!("cwd watch exited early: {status}");
+            }
+            None => panic!("cwd watch closed early"),
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SSH server and QS_TEST_SSH_* env vars"]
+async fn terminal_cwd_watch_tracks_shell_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = password_config(&env("QS_TEST_SSH_PASSWORD"));
+    let client = SshClient::connect(&config, known_hosts(&dir))
+        .await
+        .expect("password login should succeed");
+    let session = client
+        .open_terminal(80, 24)
+        .await
+        .expect("terminal should open");
+    let (_reader, writer) = session.split();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    let mut watch = client
+        .start_command(CWD_WATCH_COMMAND)
+        .await
+        .expect("cwd watch should start");
+    let mut parser = CwdParser::default();
+    let initial = read_watch_path(&mut watch, &mut parser, |path| path.starts_with('/')).await;
+    assert!(
+        initial.starts_with('/'),
+        "initial cwd should be absolute: {initial:?}"
+    );
+
+    writer
+        .write(b"cd /tmp\r".to_vec())
+        .await
+        .expect("terminal write should succeed");
+    let changed = read_watch_path(&mut watch, &mut parser, |path| path == "/tmp").await;
+    assert_eq!(changed, "/tmp");
 }

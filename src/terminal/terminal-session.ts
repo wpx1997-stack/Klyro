@@ -892,6 +892,13 @@ export class TerminalController {
       return;
     }
 
+    if (event.type === "cwd") {
+      if (bridge.tabId !== null) {
+        this.sftp?.followTabCwd?.(bridge.tabId, event.payload.path);
+      }
+      return;
+    }
+
     if (event.type === "connected") {
       bridge.connectedSize = {
         cols: event.payload.cols,

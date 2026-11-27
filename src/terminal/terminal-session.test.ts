@@ -1100,4 +1100,22 @@ describe("TerminalController sftp lifecycle", () => {
       api.calls[0].onData(buffer("\x1b]7;file://host/srv/app\x07")),
     ).not.toThrow();
   });
+
+  it("forwards backend cwd events to the tab's file panel", async () => {
+    const followTabCwd = vi.fn();
+    const { controller, workspaceStore, api } = setup({
+      sftp: {
+        bindTabSftp: vi.fn(),
+        unbindTabSftp: vi.fn(),
+        followTabCwd,
+      },
+    });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+
+    api.calls[0].onEvent({ type: "cwd", payload: { path: "/srv/app" } });
+    expect(followTabCwd).toHaveBeenCalledWith(tabId, "/srv/app");
+  });
 });

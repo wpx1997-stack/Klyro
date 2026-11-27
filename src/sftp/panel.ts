@@ -253,8 +253,11 @@ export class SftpPanel {
       el("span", "qs-sftp-follow-label", ["跟随"]),
     ]);
     this.followButton.type = "button";
-    this.followButton.title = "跟随终端目录（OSC 7）";
-    this.followButton.setAttribute("aria-label", "跟随终端目录（OSC 7）");
+    this.followButton.title = "跟随终端目录（OSC 7 或 Linux /proc）";
+    this.followButton.setAttribute(
+      "aria-label",
+      "跟随终端目录（OSC 7 或 Linux /proc）",
+    );
     this.followButton.addEventListener("click", () => {
       this.store.setFollow(!this.store.snapshot().follow);
     });

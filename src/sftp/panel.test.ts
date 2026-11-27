@@ -471,6 +471,7 @@ describe("SftpPanel", () => {
 
     expect(follow.disabled).toBe(false);
     expect(follow.title).toContain("OSC 7");
+    expect(follow.title).toContain("/proc");
     expect(follow.getAttribute("aria-pressed")).toBe("true");
 
     follow.click();

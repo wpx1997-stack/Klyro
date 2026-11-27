@@ -1,5 +1,6 @@
 mod auth;
 pub mod config;
+pub mod cwd;
 pub mod error;
 pub mod known_hosts;
 mod proxy;
@@ -11,6 +12,7 @@ pub mod ssh;
 mod terminal;
 
 pub use config::{AuthMethod, ConnectConfig, ConnectionChain, ProxyConfig, ProxyKind};
+pub use cwd::{CwdParser, CWD_WATCH_COMMAND};
 pub use error::CoreError;
 pub use known_hosts::{KnownHosts, TrustedHostKey};
 pub use sftp::{

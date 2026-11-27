@@ -126,8 +126,9 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 - 文本编辑器：独立模态、UTF-8/GBK、≤2MB、Ctrl+S、未保存/关闭确认、BOM/换行保留、
   外部修改冲突“重新加载/覆盖/取消”。
 - 文件操作：新建文件/文件夹、重命名、递归删除、3×3 权限复选框（文件夹可递归）。
-- 跟随终端目录：OSC 7（BEL/ST）增量解析、默认开启、手动导航不关闭；路径不存在时静默
-  保留当前目录；shell 不发送 OSC 7 时不影响手动浏览。
+- 跟随终端目录：OSC 7（BEL/ST）增量解析；Linux 远端额外通过同一 SSH 连接的
+  `/proc/<shell>/cwd` 观察交互 shell（不写入远端 shell 或配置），默认开启、手动导航不关闭；
+  路径不存在时静默保留当前目录；两种来源都不可用时不影响手动浏览。
 - 非 UTF-8 文件名隐藏并提示；符号链接显示但不可进入/下载/递归。
 
 **已知限制（不阻塞 M3）：**
@@ -135,8 +136,10 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
   Tauri 拖放事件之后的坐标命中、上传、冲突与取消链路。
 - 5000 项目录的桌面首屏耗时尚未实测；jsdom DOM 构建数据见 `docs/PERF_NOTES.md`，
   不作为帧率或“<150 ms”桌面目标结论。
-- 100+ 文件的实际桌面吞吐基准与 OSC 7 shell 实机跟随待最终桌面验收；传输取消数据
+- 100+ 文件的实际桌面吞吐基准与跟随目录实机跟随待最终桌面验收；传输取消数据
   来自 Task 7 的 debug App live smoke。
+- 非 Linux、无 `/proc`、受限权限或 tmux/sudo -i/docker exec 等嵌套 shell 场景仍只依赖
+  shell 发送 OSC 7；后台子 shell 的 cwd 变化不会跟随。
 - 非 UTF-8 文件名仍按设计隐藏；不跟随本地/远端符号链接。
 
 **计划：** `docs/superpowers/plans/2026-11-25-m3-sftp.md`
@@ -145,7 +148,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 样式检查与生产构建通过；`cargo test --workspace` 通过；WSL OpenSSH live 测试
 （core 17 项、Tauri 6 项，需 `QS_TEST_SSH_KEY_PATH`）通过；5000 项目录可在 jsdom
 中完整渲染并过滤，数据见 `docs/PERF_NOTES.md`。桌面原生拖拽/选择器、5000 项实机首屏、
-100+ 文件吞吐与 OSC 7 跟随按 `tools/test-ssh/README.md` 做最终人工验收。
+100+ 文件吞吐与跟随目录按 `tools/test-ssh/README.md` 做最终人工验收。
 
 ---
 

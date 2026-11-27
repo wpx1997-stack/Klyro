@@ -226,6 +226,7 @@ export type TerminalCloseCause = "user" | "remote_exit" | "network" | "unknown";
  */
 export type TerminalEvent =
   | { type: "connected"; payload: { cols: number; rows: number } }
+  | { type: "cwd"; payload: { path: string } }
   | {
       type: "closed";
       payload: {

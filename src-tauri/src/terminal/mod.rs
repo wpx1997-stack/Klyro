@@ -44,6 +44,9 @@ pub enum TerminalEvent {
         cols: u32,
         rows: u32,
     },
+    Cwd {
+        path: String,
+    },
     Closed {
         cause: TerminalCloseCause,
         exit_status: Option<u32>,
@@ -104,6 +107,13 @@ mod tests {
         assert_eq!(connected["type"], "connected");
         assert_eq!(connected["payload"]["cols"], 120);
         assert_eq!(connected["payload"]["rows"], 40);
+
+        let cwd = serde_json::to_value(TerminalEvent::Cwd {
+            path: "/srv/app".into(),
+        })
+        .unwrap();
+        assert_eq!(cwd["type"], "cwd");
+        assert_eq!(cwd["payload"]["path"], "/srv/app");
 
         let closed = serde_json::to_value(TerminalEvent::Closed {
             cause: TerminalCloseCause::Network,

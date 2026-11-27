@@ -30,6 +30,20 @@ describe("renderShell", () => {
     expect(actions.querySelector("[aria-label='设置']")).not.toBeNull();
   });
 
+  it("shows the shipped version in the brand badge", () => {
+    const root = el("div", "qs-app");
+    document.body.append(root);
+    const view = {
+      element: el("div", "fake-workspace"),
+    } as unknown as WorkspaceView;
+
+    renderShell(root, el("div", "fake-home"), view, new AppStore(), new WorkspaceStore());
+
+    expect(root.querySelector(".qs-brand-badge")?.textContent).toMatch(
+      /^v\d+\.\d+\.\d+$/,
+    );
+  });
+
   it("opens the command palette from the topbar search trigger", () => {
     const root = el("div", "qs-app");
     document.body.append(root);

@@ -27,7 +27,10 @@ function buildTopbar(
 ): HTMLElement {
   const brand = el("div", "qs-brand", [
     el("div", "qs-brand-mark", ["Q"]),
-    el("div", "qs-brand-name", ["QuickShell", el("span", "qs-brand-badge", ["M2"])]),
+    el("div", "qs-brand-name", [
+      "QuickShell",
+      el("span", "qs-brand-badge", [`v${__APP_VERSION__}`]),
+    ]),
   ]);
 
   const commandTrigger = el("button", "qs-command-trigger", [

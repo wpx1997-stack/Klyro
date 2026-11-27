@@ -61,7 +61,7 @@ export function confirmWindowClose(): Promise<boolean> {
   return confirmDialog({
     title: "退出 QuickShell",
     message: "仍有终端连接处于活动状态，确定退出？",
-    detail: "退出后所有终端连接将断开，M2 不会恢复会话。",
+    detail: "退出后所有终端连接将断开，未保存的终端状态不会保留。",
     confirmLabel: "退出",
     danger: true,
     iconId: "i-alert-triangle",

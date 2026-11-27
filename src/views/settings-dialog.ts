@@ -493,7 +493,7 @@ export function openSettingsDialog(store: AppStore): void {
       el("div", "qs-settings-about__mark", ["Q"]),
       el("div", "qs-settings-about__brand-text", [
         el("div", "qs-settings-about__name", ["QuickShell"]),
-        el("div", "qs-settings-about__sub", ["本地优先的 SSH 客户端 · M2"]),
+        el("div", "qs-settings-about__sub", ["本地优先的 SSH 客户端"]),
       ]),
     ]),
     el("div", "qs-settings-about__rows", [

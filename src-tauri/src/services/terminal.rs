@@ -460,6 +460,7 @@ mod tests {
             known_hosts: dir.path().join("known_hosts"),
             app_data: dir.path().to_path_buf(),
             logs: dir.path().join("logs"),
+            app_log_dir: dir.path().join("app-logs"),
         };
 
         let data = Arc::new(Mutex::new(Vec::<u8>::new()));

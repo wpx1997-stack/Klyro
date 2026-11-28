@@ -91,6 +91,8 @@ function makeApi(overrides: Partial<AppApi> = {}): AppApi {
     duplicateSession: vi.fn(),
     updateSettings: vi.fn(),
     getAppInfo: vi.fn(),
+    logFrontend: vi.fn(),
+    openAppLogsFolder: vi.fn(),
     listSnippets: vi.fn(async () => []),
     createSnippet: vi.fn(),
     updateSnippet: vi.fn(),
@@ -537,6 +539,7 @@ describe("AppStore", () => {
     const info = {
       version: "1.2.3",
       appDataDir: "C:\\Users\\test\\AppData\\Roaming\\quickshell",
+      appLogDir: "C:\\Users\\test\\AppData\\Local\\quickshell\\logs",
     };
     const getAppInfo = vi.fn(async () => info);
     const store = new AppStore(makeApi({ getAppInfo }));

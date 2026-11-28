@@ -246,6 +246,15 @@ export class AppStore {
     }
   }
 
+  /** Opens the rotating application log directory in the OS file manager. */
+  async openAppLogsFolder(): Promise<void> {
+    try {
+      await this.api.openAppLogsFolder();
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
   /**
    * Toggles a session's favorite flag optimistically. The submitted form is a
    * full `SessionForm` with only `favorite` changed and blank secrets, so the

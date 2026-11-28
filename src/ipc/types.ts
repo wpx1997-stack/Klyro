@@ -183,6 +183,7 @@ export interface AppSettings extends AppearanceSettings {
 export interface AppInfo {
   version: string;
   appDataDir: string;
+  appLogDir: string;
 }
 
 export interface TrustedHostKey {

@@ -20,6 +20,7 @@ pub async fn test_connection(
         known_hosts: app.paths.known_hosts.clone(),
         app_data: app.paths.app_data.clone(),
         logs: app.paths.logs.clone(),
+        app_log_dir: app.paths.app_log_dir.clone(),
     };
     connection::test(
         Arc::clone(&app.store),

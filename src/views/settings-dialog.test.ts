@@ -24,6 +24,7 @@ const defaultSettings: AppSettings = {
 const appInfo: AppInfo = {
   version: "0.2.0",
   appDataDir: "C:\\Users\\test\\AppData\\Roaming\\com.quickshell.desktop",
+  appLogDir: "C:\\Users\\test\\AppData\\Local\\com.quickshell.desktop\\logs",
 };
 
 function makeApi(overrides: Partial<AppApi> = {}): AppApi {
@@ -40,6 +41,8 @@ function makeApi(overrides: Partial<AppApi> = {}): AppApi {
     duplicateSession: vi.fn(),
     updateSettings: vi.fn(async (settings: AppSettings) => settings),
     getAppInfo: vi.fn(async () => appInfo),
+    logFrontend: vi.fn(async () => undefined),
+    openAppLogsFolder: vi.fn(async () => undefined),
     listSnippets: vi.fn(async () => []),
     createSnippet: vi.fn(),
     updateSnippet: vi.fn(),
@@ -307,5 +310,22 @@ describe("settings dialog", () => {
     await settle();
 
     expect(key().textContent).toBe("Ctrl+K");
+  });
+
+  it("shows the app log directory and opens it from the about tab", async () => {
+    const { api, store } = await makeStore();
+    openSettingsDialog(store);
+
+    tab("关于").click();
+    await settle();
+
+    const path = dialog().querySelector<HTMLButtonElement>(
+      ".qs-settings-about__path--action",
+    )!;
+    expect(path.textContent).toBe(appInfo.appLogDir);
+    path.click();
+    await settle();
+
+    expect(api.openAppLogsFolder).toHaveBeenCalledOnce();
   });
 });

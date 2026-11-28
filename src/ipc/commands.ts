@@ -112,6 +112,12 @@ export interface AppApi {
   duplicateSession(id: string): Promise<Session>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
   getAppInfo(): Promise<AppInfo>;
+  logFrontend(
+    level: "trace" | "debug" | "info" | "warn" | "error",
+    message: string,
+    context?: string,
+  ): Promise<void>;
+  openAppLogsFolder(): Promise<void>;
   listSnippets(): Promise<Snippet[]>;
   createSnippet(form: SnippetForm): Promise<Snippet>;
   updateSnippet(id: string, form: SnippetForm): Promise<Snippet>;
@@ -184,6 +190,9 @@ export const api: AppApi & SftpApi = {
   duplicateSession: (id) => call<Session>("duplicate_session", { id }),
   updateSettings: (settings) => call<AppSettings>("update_settings", { settings }),
   getAppInfo: () => call<AppInfo>("get_app_info"),
+  logFrontend: (level, message, context) =>
+    call<void>("log_frontend", { level, message, context }),
+  openAppLogsFolder: () => call<void>("open_app_logs_folder"),
   listSnippets: () => call<Snippet[]>("list_snippets"),
   createSnippet: (form) => call<Snippet>("create_snippet", { form }),
   updateSnippet: (id, form) => call<Snippet>("update_snippet", { id, form }),

@@ -440,6 +440,17 @@
     overflow-wrap: anywhere;
     user-select: text;
   }
+  .qs-settings-about__path--action {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+  .qs-settings-about__path--action:hover {
+    color: var(--qs-color-accent);
+    text-decoration: underline;
+  }
 
   /* ---- Footer ---- */
   .qs-settings-foot {

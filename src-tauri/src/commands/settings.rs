@@ -28,5 +28,6 @@ pub fn get_app_info(state: State<'_, AppState>) -> AppInfoDto {
     AppInfoDto {
         version: env!("CARGO_PKG_VERSION").to_string(),
         app_data_dir: state.paths.app_data.to_string_lossy().into_owned(),
+        app_log_dir: state.paths.app_log_dir.to_string_lossy().into_owned(),
     }
 }

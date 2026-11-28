@@ -334,6 +334,7 @@ pub type AppSettingsDto = quickshell_store::AppSettings;
 pub struct AppInfoDto {
     pub version: String,
     pub app_data_dir: String,
+    pub app_log_dir: String,
 }
 
 /// A connection-test request.

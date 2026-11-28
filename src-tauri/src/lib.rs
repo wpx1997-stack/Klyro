@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod dto;
 pub mod error;
+pub mod logging;
 pub mod secrets;
 pub mod services;
 pub mod sftp;
@@ -23,7 +24,20 @@ use crate::vault::CredentialStore;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .target(tauri_plugin_log::Target::new(
+                    tauri_plugin_log::TargetKind::LogDir {
+                        file_name: Some("quickshell".to_string()),
+                    },
+                ))
+                .max_file_size(5 * 1024 * 1024)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
+                .level(logging::log_level_from_env())
+                .build(),
+        )
         .setup(|app| {
+            logging::install_panic_hook();
             let paths = match resolve_paths(app) {
                 Ok(paths) => paths,
                 Err(message) => {
@@ -39,6 +53,20 @@ pub fn run() {
                     return Ok(());
                 }
             };
+
+            log::info!(
+                "QuickShell {} starting on {}-{}; app_data={}; session_logs={}; app_logs={}",
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                paths.app_data.display(),
+                paths.logs.display(),
+                paths.app_log_dir.display(),
+            );
+            match store.schema_version() {
+                Ok(version) => log::info!("database schema version: {version}"),
+                Err(error) => log::warn!("could not read database schema version: {error}"),
+            }
 
             let vault: Arc<dyn CredentialStore> = Arc::new(crate::vault::KeyringStore::new());
             app.manage(AppState::new(store, vault, paths));
@@ -76,6 +104,8 @@ pub fn run() {
             commands::session_logs::session_log_status,
             commands::session_logs::stop_all_session_logs,
             commands::session_logs::open_session_logs_folder,
+            commands::app_logs::log_frontend,
+            commands::app_logs::open_app_logs_folder,
             commands::tail::start_log_tail,
             commands::tail::stop_log_tail,
             commands::tail::stop_all_log_tails,
@@ -119,11 +149,18 @@ fn resolve_paths(app: &tauri::App) -> Result<AppPaths, String> {
     let logs = app_data.join("logs");
     std::fs::create_dir_all(&logs)
         .map_err(|e| format!("无法创建日志目录 {}：{e}", logs.display()))?;
+    let app_log_dir = app
+        .path()
+        .app_log_dir()
+        .map_err(|e| format!("无法确定应用日志目录：{e}"))?;
+    std::fs::create_dir_all(&app_log_dir)
+        .map_err(|e| format!("无法创建应用日志目录 {}：{e}", app_log_dir.display()))?;
     Ok(AppPaths {
         db: app_data.join("quickshell.db"),
         known_hosts: app_data.join("known_hosts"),
         logs,
         app_data,
+        app_log_dir,
     })
 }
 

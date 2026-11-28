@@ -25,6 +25,7 @@ pub async fn connect_session(
         known_hosts: app.paths.known_hosts.clone(),
         app_data: app.paths.app_data.clone(),
         logs: app.paths.logs.clone(),
+        app_log_dir: app.paths.app_log_dir.clone(),
     };
     terminal_service::connect(
         Arc::clone(&app.store),

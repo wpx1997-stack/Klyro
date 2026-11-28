@@ -487,6 +487,16 @@ export function openSettingsDialog(store: AppStore): void {
   const versionValue = el("span", "qs-settings-about__value", ["读取中…"]);
   const pathValue = el("code", "qs-settings-about__path", ["读取中…"]);
   const appDataRow = aboutRow("数据目录", pathValue);
+  const appLogPathValue = el("button", "qs-settings-about__path qs-settings-about__path--action", [
+    "读取中…",
+  ]);
+  appLogPathValue.type = "button";
+  appLogPathValue.title = "打开应用日志目录";
+  appLogPathValue.addEventListener("click", () => {
+    void store.openAppLogsFolder().catch((error) => {
+      showToast("error", "打开日志目录失败", toIpcError(error).message);
+    });
+  });
 
   const aboutPanel = el("div", "qs-settings__panel", [
     el("div", "qs-settings-about__brand", [
@@ -499,6 +509,7 @@ export function openSettingsDialog(store: AppStore): void {
     el("div", "qs-settings-about__rows", [
       aboutRow("版本", versionValue),
       appDataRow,
+      aboutRow("应用日志", appLogPathValue),
       aboutRow(
         "遥测",
         el("span", "qs-settings-about__value", ["不使用遥测，不会上传任何使用数据。"]),
@@ -686,6 +697,8 @@ export function openSettingsDialog(store: AppStore): void {
       versionValue.textContent = info.version;
       pathValue.textContent = info.appDataDir;
       pathValue.title = info.appDataDir;
+      appLogPathValue.textContent = info.appLogDir;
+      appLogPathValue.title = `打开 ${info.appLogDir}`;
     } catch (error) {
       if (!isOpen) {
         return;
@@ -694,6 +707,8 @@ export function openSettingsDialog(store: AppStore): void {
       versionValue.textContent = "不可用";
       pathValue.textContent = message;
       pathValue.title = message;
+      appLogPathValue.textContent = "不可用";
+      appLogPathValue.title = message;
     }
   }
 

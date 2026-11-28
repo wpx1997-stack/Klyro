@@ -18,6 +18,8 @@ pub struct AppPaths {
     pub known_hosts: PathBuf,
     pub app_data: PathBuf,
     pub logs: PathBuf,
+    /// OS log directory used by the rotating application log.
+    pub app_log_dir: PathBuf,
 }
 
 /// State shared by every command.

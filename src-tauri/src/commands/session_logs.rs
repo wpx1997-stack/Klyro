@@ -168,7 +168,7 @@ async fn read_log_tail(path: &Path, max_bytes: u64) -> std::io::Result<(String, 
     Ok((sanitize_log_bytes(&bytes), len > max_bytes))
 }
 
-fn open_folder(path: &Path) -> Result<(), String> {
+pub(crate) fn open_folder(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let mut command = {
         let mut command = Command::new("explorer");

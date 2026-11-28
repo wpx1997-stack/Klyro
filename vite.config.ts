@@ -15,6 +15,27 @@ export default defineConfig(() => ({
     __APP_VERSION__: JSON.stringify(tauriConfig.version),
   },
 
+  build: {
+    rolldownOptions: {
+      output: {
+        // xterm and its addons dominate the bundle; keeping each in its own
+        // chunk keeps every output file under the 500 kB warning threshold.
+        codeSplitting: {
+          groups: [
+            {
+              name: "xterm",
+              test: /[\\/]node_modules[\\/]@xterm[\\/]xterm[\\/]/,
+            },
+            {
+              name: "xterm-addons",
+              test: /[\\/]node_modules[\\/]@xterm[\\/]addon-/,
+            },
+          ],
+        },
+      },
+    },
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

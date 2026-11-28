@@ -287,8 +287,15 @@ known_hosts 沿用 OpenSSH 格式文件（不存 SQLite）
 - 终端搜索使用 SearchAddon decorations 触发结果事件；高亮背景由 accent 与终端背景混合成不透明 `#RRGGBB`（xterm decoration 不接受半透明/color-mix），计数上限显示 `1000+`。
 
 - 窗口：v1 使用系统原生标题栏；自定义标题栏和 macOS traffic lights 放到后续。
-- 安装包：Windows NSIS/MSI 先行；macOS `.app` / `.dmg` 后续，签名和公证单独规划。
+- 安装包：Windows NSIS/MSI 先行；macOS `.app` / `.dmg` 配置已准备，签名和公证单独规划。
 - WebView：Windows WebView2、macOS WKWebView；避免依赖 Windows 专属 CSS/JS 行为。
+
+### 8.2 平台配置与打包（M6）
+
+- 共享配置 `src-tauri/tauri.conf.json`；Windows 用 `tauri.windows.conf.json`（NSIS `installMode=currentUser`、中英 MSI、WebView2 bootstrapper），macOS 用 `tauri.macos.conf.json`（`app` + `dmg`，最低 11.0，0.2.0 只构建 `aarch64-apple-darwin`）。
+- Windows 产物由 `scripts/package-windows.ps1` 生成 NSIS/MSI/便携 zip，`scripts/verify-artifacts.ps1` 校验并写 `SHA256SUMS.txt`；版本事实源是 `tauri.conf.json`，`scripts/check-versions.mjs` 保证三处一致。
+- 凭据：`keyring` 4 的默认特性 `v1` 已包含 `apple-native-keyring-store/keychain`，macOS 走 Keychain、Windows 走 Credential Manager，无需额外 feature。
+- macOS 构建：`scripts/build-macos.sh`（可选签名/公证环境变量，不在仓库保存证书）；未实机验收前不得声明已支持，smoke 清单见 `docs/superpowers/specs/2026-11-27-m6-packaging-design.md` §9.3。
 
 ## 9. 性能与测试
 

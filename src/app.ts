@@ -9,6 +9,7 @@
  */
 
 import { el, icon, showToast } from "./lib/dom";
+import { formatChord } from "./shortcuts/keymap";
 import type { AppStore } from "./store/app-store";
 import { openSettingsDialog } from "./views/settings-dialog";
 import { HOME_TAB_ID, type WorkspaceStore } from "./workspace/store";
@@ -36,7 +37,7 @@ function buildTopbar(
   const commandTrigger = el("button", "qs-command-trigger", [
     icon("i-search"),
     el("span", "qs-command-label", ["搜索会话、命令…"]),
-    el("span", "qs-kbd", ["Ctrl K"]),
+    el("span", "qs-kbd", [formatChord("Mod+K")]),
   ]);
   commandTrigger.type = "button";
   commandTrigger.addEventListener("click", () => {

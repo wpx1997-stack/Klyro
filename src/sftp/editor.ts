@@ -24,6 +24,7 @@ import type {
   SftpWriteTextRequest,
 } from "../ipc/types";
 import { el, showToast } from "../lib/dom";
+import { formatChord } from "../shortcuts/keymap";
 
 /** The two commands the editor needs; tests inject a small fake. */
 export type EditorApi = Pick<SftpApi, "sftpReadText" | "sftpWriteText">;
@@ -218,7 +219,7 @@ function createEditor(
   const body = el("div", "qs-editor", [bar, errorBox, textarea]);
 
   const footer = el("div", "qs-dialog-foot qs-editor-foot", [
-    el("span", "qs-editor-hint", ["Ctrl+S 保存"]),
+    el("span", "qs-editor-hint", [`${formatChord("Mod+S")} 保存`]),
   ]);
 
   const dialog = openDialog({

@@ -217,6 +217,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 - 干净 Windows 11 VM 上的 NSIS/MSI/便携 zip 安装、0.1.0→0.2.0 升级、卸载与 SmartScreen 行为。
 - 10 会话内存：空载基线 389.2 MB 已超 SPEC 的 250 MB 目标，待产品决定修订目标或后续优化。
 - 终端 10 MB/s 吞吐、SFTP 5000 项 release 首屏、100+ 文件传输吞吐：本轮无可用 SSH 环境，未测。
+- macOS：`tauri.macos.conf.json`、`scripts/build-macos.sh`、字体回退与 `⌘` 文案已就绪；WKWebView、Keychain、拖拽/文件对话框、dmg 安装、签名与公证均未实机验证（清单见设计 §9.3）。
 
 **数据：** `docs/PERF_NOTES.md` 的 M6 段。**设计：** `docs/superpowers/specs/2026-11-27-m6-packaging-design.md`；**计划：** `docs/superpowers/plans/2026-11-27-m6-packaging.md`。
 

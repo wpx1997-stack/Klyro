@@ -11,8 +11,8 @@
     /* ---- Typography ---- */
     --qs-font-ui: "Segoe UI Variable", "Segoe UI", "MiSans", "HarmonyOS Sans SC",
       "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
-    --qs-font-mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas,
-      "Liberation Mono", monospace;
+    --qs-font-mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Menlo,
+      Monaco, Consolas, "Liberation Mono", monospace;
 
     --qs-fs-xs: 9px;
     --qs-fs-sm: 10px;

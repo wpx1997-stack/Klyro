@@ -14,6 +14,7 @@ import { toIpcError } from "../ipc/errors";
 import type { AppSettings, CursorStyle } from "../ipc/types";
 import { el, icon, showToast } from "../lib/dom";
 import { DEFAULT_SETTINGS, SettingsDraft } from "../lib/settings-draft";
+import { formatChord } from "../shortcuts/keymap";
 import { resolveTabNavigation } from "../lib/tab-navigation";
 import { createShortcutEditor } from "./shortcuts-section";
 import {
@@ -478,7 +479,9 @@ export function openSettingsDialog(store: AppStore): void {
     settingsSection("应用快捷键", [shortcutEditor.element]),
     settingsNote(
       "i-info",
-      "点击快捷键后按下新的组合键；Esc 取消。Ctrl+C / Ctrl+D / Ctrl+Z 保留给终端，Ctrl+V 保留给文件区上传。",
+      `点击快捷键后按下新的组合键；Esc 取消。Ctrl+C / Ctrl+D / Ctrl+Z 保留给终端，${formatChord(
+        "Mod+V",
+      )} 保留给文件区上传。`,
     ),
   ]);
   shortcutsPanel.id = "qs-settings-panel-shortcuts";

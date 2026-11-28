@@ -1,4 +1,4 @@
-# QuickShell 内存采集
+﻿# QuickShell 内存采集
 #
 # 在应用打开并稳定运行后执行：
 #   powershell -ExecutionPolicy Bypass -File tools/perf/memory.ps1
@@ -6,7 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools/perf/memory.ps1 -ProcessName quickshell
 #
 # 输出主进程、WebView2 渲染/GPU 子进程及合计工作集（MB）；口径为工作集
-# （WorkingSet64），不是私有字节。任务管理器“内存”列与此口径接近但不完全相同。
+# （WorkingSet64），不是私有字节。任务管理器「内存」列与此口径接近但不完全相同。
 
 param([string]$ProcessName = "QuickShell")
 

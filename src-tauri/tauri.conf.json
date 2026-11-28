@@ -30,6 +30,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "QuickShell",
+    "copyright": "Copyright © 2026 QuickShell",
+    "category": "DeveloperTool",
+    "shortDescription": "Fast, modern SSH and SFTP desktop client",
+    "longDescription": "QuickShell is a local-first SSH/SFTP desktop client with a real terminal, SFTP workspace, port forwarding and jump hosts.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

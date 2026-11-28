@@ -1,0 +1,40 @@
+name: ci
+displayName: QuickShell CI
+triggers:
+  push:
+    branches:
+      include:
+        - master
+  pr:
+    branches:
+      include:
+        - master
+stages:
+  - stage:
+    name: frontend
+    displayName: 前端门禁
+    trigger: auto
+    strategy: fast
+    steps:
+      - step: build@nodejs
+        name: frontend_gates
+        displayName: 测试与构建
+        nodeVersion: "22"
+        commands:
+          - npm ci
+          - npm test
+          - npx tsc --noEmit
+          - npm run check:styles
+          - npm run build
+  - stage:
+    name: windows
+    displayName: Windows 打包
+    trigger: manual
+    strategy: fast
+    steps:
+      - step: shell@agent
+        name: package_windows
+        displayName: NSIS/MSI/portable
+        hostGroupID: quickshell-windows
+        script:
+          - powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1

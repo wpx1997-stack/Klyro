@@ -297,6 +297,13 @@ known_hosts 沿用 OpenSSH 格式文件（不存 SQLite）
 - 凭据：`keyring` 4 的默认特性 `v1` 已包含 `apple-native-keyring-store/keychain`，macOS 走 Keychain、Windows 走 Credential Manager，无需额外 feature。
 - macOS 构建：`scripts/build-macos.sh`（可选签名/公证环境变量，不在仓库保存证书）；未实机验收前不得声明已支持，smoke 清单见 `docs/superpowers/specs/2026-11-27-m6-packaging-design.md` §9.3。
 
+### 8.3 应用日志与可诊断性（M6）
+
+- `tauri-plugin-log` 写入 `app_log_dir/quickshell.log`，5 MB × 5 轮转；会话日志仍是独立的 20 MB × 10 轮转。
+- 前端未捕获错误经 `log_frontend` 写入同一日志（级别白名单、消息截断、无秘密）；未分类的 `CommandError` 显示“发生未知错误，请查看应用日志”。
+- 启动记录版本/平台/数据目录，panic hook 与数据库 schema 版本入日志；终端关闭记录输出字节数、时长与平均 KiB/s。
+- SFTP 列表为固定 23px 行高虚拟滚动，仅渲染视口 + 8 行 overscan；窗口计算在 `src/sftp/virtual-window.ts`，jsdom 无布局时以 600px 兜底。
+
 ## 9. 性能与测试
 
 ### 性能 gate

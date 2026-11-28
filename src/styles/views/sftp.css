@@ -203,7 +203,9 @@
     align-items: center;
     gap: var(--qs-space-1);
     padding: 2px var(--qs-space-2);
+    height: 23px;
     min-height: 23px;
+    box-sizing: border-box;
     cursor: default;
     user-select: none;
     color: var(--qs-color-text-muted);

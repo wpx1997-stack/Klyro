@@ -76,7 +76,7 @@ describe.skipIf(!ENABLED)(
   () => {
     it("measures render/update timings (jsdom, no paint)", async () => {
       const timings = await sample();
-      expect(timings.rows).toBe(COUNT);
+      expect(timings.rows).toBeLessThan(100);
       console.log("sample", JSON.stringify(timings));
     }, 120_000);
   },

@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteEntry } from "../ipc/types";
 import { SftpPanel, formatModified } from "./panel";
+import { visibleEntries } from "./store";
 import { TransferStore, type TransferApi } from "./transfer-store";
 
 const sftpCss = readFileSync(
@@ -94,6 +95,44 @@ function keydown(target: HTMLElement, key: string): KeyboardEvent {
   return event;
 }
 
+/** 5000-entry listing used by the windowing tests. */
+function largeEntries(count = 5000): RemoteEntry[] {
+  return Array.from({ length: count }, (_, index) => {
+    const isDir = index % 10 === 0;
+    const name = `${isDir ? "dir" : "file"}-${String(index).padStart(
+      4,
+      "0",
+    )}${isDir ? "" : ".txt"}`;
+    return entry({
+      path: `/big/${name}`,
+      name,
+      kind: isDir ? "dir" : "file",
+      size: isDir ? 4096 : index * 17,
+      modified: 1_700_000_000 + index,
+      mode: isDir ? 0o755 : 0o644,
+    });
+  });
+}
+
+function largePanelApi(count = 5000) {
+  const entries = largeEntries(count);
+  const { api } = fakeApi({
+    sftpList: vi.fn(async () => ({ entries, hiddenNonUtf8: 0 })),
+  });
+  return { api, entries };
+}
+
+/** Waits for the panel's coalesced scroll render (rAF or its fallback). */
+async function nextFrame(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 20);
+    }
+  });
+}
+
 afterEach(() => {
   document.body.replaceChildren();
 });
@@ -179,6 +218,117 @@ describe("SftpPanel", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].dataset.path).toBe("/home/qs/README.md");
     expect(sftpList).not.toHaveBeenCalled();
+  });
+
+  it("renders only a windowed slice of a large directory", async () => {
+    const { api, entries } = largePanelApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/big");
+
+    const list = panel.element.querySelector<HTMLElement>(".qs-sftp-list")!;
+    const rows = panel.element.querySelectorAll<HTMLElement>(".qs-sftp-row");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(100);
+    expect(list.style.paddingTop).toBe("0px");
+    expect(list.style.paddingBottom).toBe(
+      `${(entries.length - rows.length) * 23}px`,
+    );
+    expect(rows[0].getAttribute("aria-setsize")).toBe("5000");
+    expect(rows[0].getAttribute("aria-posinset")).toBe("1");
+  });
+
+  it("renders the scrolled window with absolute row positions", async () => {
+    const { api } = largePanelApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/big");
+
+    const list = panel.element.querySelector<HTMLElement>(".qs-sftp-list")!;
+    list.scrollTop = 2300;
+    list.dispatchEvent(new Event("scroll"));
+    await nextFrame();
+
+    const rows = Array.from(
+      list.querySelectorAll<HTMLElement>(".qs-sftp-row"),
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(100);
+    expect(list.style.paddingTop).toBe(`${92 * 23}px`);
+    expect(rows[0].getAttribute("aria-posinset")).toBe("93");
+
+    rows[2].click();
+    expect(rows[2].getAttribute("aria-selected")).toBe("true");
+    expect(panel.store.snapshot().selection).toBe(rows[2].dataset.path);
+  });
+
+  it("windows a filtered result and returns to the top when cleared", async () => {
+    const { api } = largePanelApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/big");
+
+    const list = panel.element.querySelector<HTMLElement>(".qs-sftp-list")!;
+    list.scrollTop = 46000;
+    list.dispatchEvent(new Event("scroll"));
+    await nextFrame();
+    expect(list.style.paddingTop).not.toBe("0px");
+
+    const input = panel.element.querySelector<HTMLInputElement>(
+      ".qs-sftp-filter-input",
+    )!;
+    input.value = "file-4999";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+
+    let rows = list.querySelectorAll<HTMLElement>(".qs-sftp-row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].dataset.path).toBe("/big/file-4999.txt");
+    expect(list.style.paddingTop).toBe("0px");
+    expect(list.style.paddingBottom).toBe("0px");
+
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+
+    expect(list.scrollTop).toBe(0);
+    rows = list.querySelectorAll<HTMLElement>(".qs-sftp-row");
+    expect(rows.length).toBeLessThan(100);
+    expect(rows[0].getAttribute("aria-posinset")).toBe("1");
+  });
+
+  it("scrolls keyboard-selected rows into the window", async () => {
+    const { api, entries } = largePanelApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/big");
+
+    const list = panel.element.querySelector<HTMLElement>(".qs-sftp-list")!;
+    const sorted = visibleEntries(entries, "");
+    list.focus();
+
+    keydown(list, "End");
+    expect(panel.store.snapshot().selection).toBe(
+      sorted[sorted.length - 1].path,
+    );
+    const selected = list.querySelector<HTMLElement>(
+      ".qs-sftp-row.is-selected",
+    )!;
+    expect(selected).not.toBeNull();
+    expect(selected.getAttribute("aria-posinset")).toBe("5000");
+    expect(list.getAttribute("aria-activedescendant")).toBe(selected.id);
+    expect(list.style.paddingTop).not.toBe("0px");
+
+    keydown(list, "Home");
+    expect(panel.store.snapshot().selection).toBe(sorted[0].path);
+    expect(list.scrollTop).toBe(0);
+    const first = list.querySelector<HTMLElement>(".qs-sftp-row")!;
+    expect(first.getAttribute("aria-selected")).toBe("true");
+    expect(list.getAttribute("aria-activedescendant")).toBe(first.id);
+
+    keydown(list, "PageDown");
+    expect(panel.store.snapshot().selection).toBe(sorted[25].path);
+    expect(
+      list.querySelector<HTMLElement>(".qs-sftp-row.is-selected"),
+    ).not.toBeNull();
   });
 
   it("shows empty and filtered-empty states", async () => {

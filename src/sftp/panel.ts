@@ -32,6 +32,7 @@ import {
 import type { SftpPlacement } from "./placement";
 import { confirmTransferSummary } from "./transfer-panel";
 import type { TransferStore } from "./transfer-store";
+import { SFTP_ROW_HEIGHT, rowWindow } from "./virtual-window";
 import type { SplitDirection } from "../workspace/split-log";
 
 /** The browse API surface the panel needs (tests inject a small fake). */
@@ -208,6 +209,18 @@ export class SftpPanel {
   private placementValue: SftpPlacement = "left";
   /** Avoids rebuilding rows when only the selection changed. */
   private renderedRowKey = "";
+  /** Path/filter/loading identity the current scroll position belongs to. */
+  private scrollResetKey = "";
+  /** Coalesces scroll-driven window renders into one animation frame. */
+  private scrollFrame: number | null = null;
+  private scrollFrameIsRaf = false;
+  private readonly resizeObserver: ResizeObserver | null;
+  /** Sorted+filtered listing reused across selection-only renders. */
+  private visibleCache: {
+    entries: ReadonlyArray<RemoteEntry>;
+    filter: string;
+    visible: RemoteEntry[];
+  } | null = null;
   private dropRow: HTMLElement | null = null;
   /** Prevents a double-click from opening two native dialogs/plans. */
   private picking = false;
@@ -334,6 +347,12 @@ export class SftpPanel {
     this.list.addEventListener("keydown", (event) =>
       this.handleListKeydown(event),
     );
+    this.list.addEventListener("scroll", () => this.scheduleWindowRender());
+    this.resizeObserver =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(() => this.scheduleWindowRender())
+        : null;
+    this.resizeObserver?.observe(this.list);
 
     this.state = el("div", "qs-sftp-state");
     this.state.hidden = true;
@@ -793,6 +812,8 @@ export class SftpPanel {
   }
 
   dispose(): void {
+    this.cancelWindowRender();
+    this.resizeObserver?.disconnect();
     this.unsubscribe();
     this.transferUnsubscribe?.();
     this.element.remove();
@@ -1201,42 +1222,8 @@ export class SftpPanel {
   }
 
   private renderList(state: Readonly<SftpState>): void {
-    const entries = visibleEntries(state.entries, state.filter);
-    const rowKey = entries
-      .map((entry) =>
-        [
-          entry.path,
-          entry.name,
-          entry.kind,
-          entry.size,
-          entry.modified ?? "",
-          entry.mode ?? "",
-        ].join("\u0000"),
-      )
-      .join("\u0001");
-
-    if (rowKey !== this.renderedRowKey) {
-      this.renderedRowKey = rowKey;
-      this.list.replaceChildren(
-        ...entries.map((entry, index) => this.createRow(entry, index)),
-      );
-    }
-    for (const row of this.list.querySelectorAll<HTMLElement>(".qs-sftp-row")) {
-      const selected = row.dataset.path === state.selection;
-      row.setAttribute("aria-selected", String(selected));
-      row.classList.toggle("is-selected", selected);
-    }
-    const activeIndex = entries.findIndex(
-      (entry) => entry.path === state.selection,
-    );
-    if (activeIndex >= 0) {
-      this.list.setAttribute(
-        "aria-activedescendant",
-        this.optionId(activeIndex),
-      );
-    } else {
-      this.list.removeAttribute("aria-activedescendant");
-    }
+    const entries = this.visibleFor(state);
+    this.resetRowScroll(state);
 
     if (state.loading) {
       this.list.hidden = true;
@@ -1293,9 +1280,149 @@ export class SftpPanel {
 
     this.state.hidden = true;
     this.list.hidden = false;
+
+    // jsdom has no layout, so the fallback keeps the window deterministic.
+    const viewport = this.list.clientHeight || 600;
+    const { start, end } = rowWindow(
+      this.list.scrollTop,
+      viewport,
+      entries.length,
+    );
+    const windowEntries = entries.slice(start, end);
+    const rowKey = [
+      String(start),
+      String(end),
+      ...windowEntries.map((entry) =>
+        [
+          entry.path,
+          entry.name,
+          entry.kind,
+          entry.size,
+          entry.modified ?? "",
+          entry.mode ?? "",
+        ].join("\u0000"),
+      ),
+    ].join("\u0001");
+
+    if (rowKey !== this.renderedRowKey) {
+      this.renderedRowKey = rowKey;
+      this.list.style.paddingTop = `${start * SFTP_ROW_HEIGHT}px`;
+      this.list.style.paddingBottom = `${
+        (entries.length - end) * SFTP_ROW_HEIGHT
+      }px`;
+      this.list.replaceChildren(
+        ...windowEntries.map((entry, index) =>
+          this.createRow(entry, start + index, entries.length),
+        ),
+      );
+    }
+    for (const row of this.list.querySelectorAll<HTMLElement>(".qs-sftp-row")) {
+      const selected = row.dataset.path === state.selection;
+      row.setAttribute("aria-selected", String(selected));
+      row.classList.toggle("is-selected", selected);
+    }
+    const activeIndex = entries.findIndex(
+      (entry) => entry.path === state.selection,
+    );
+    if (activeIndex >= start && activeIndex < end) {
+      this.list.setAttribute(
+        "aria-activedescendant",
+        this.optionId(activeIndex),
+      );
+    } else {
+      this.list.removeAttribute("aria-activedescendant");
+    }
   }
 
-  private createRow(entry: RemoteEntry, index: number): HTMLElement {
+  /** Sorted + filtered rows, reused while the listing and filter are stable. */
+  private visibleFor(state: Readonly<SftpState>): RemoteEntry[] {
+    const cached = this.visibleCache;
+    if (
+      cached &&
+      cached.entries === state.entries &&
+      cached.filter === state.filter
+    ) {
+      return cached.visible;
+    }
+    const visible = visibleEntries(state.entries, state.filter);
+    this.visibleCache = {
+      entries: state.entries,
+      filter: state.filter,
+      visible,
+    };
+    return visible;
+  }
+
+  /**
+   * Navigation, refresh and filtering start at the top; plain selection and
+   * scrolling keep the current offset.
+   */
+  private resetRowScroll(state: Readonly<SftpState>): void {
+    const key = [
+      state.path ?? "",
+      state.filter,
+      state.loading ? "loading" : "ready",
+    ].join("\u0000");
+    if (key === this.scrollResetKey) {
+      return;
+    }
+    this.scrollResetKey = key;
+    this.list.scrollTop = 0;
+  }
+
+  /** Re-renders the window on scroll/resize, at most once per frame. */
+  private scheduleWindowRender(): void {
+    if (this.scrollFrame !== null) {
+      return;
+    }
+    const run = (): void => {
+      this.scrollFrame = null;
+      this.renderList(this.store.snapshot());
+    };
+    if (typeof requestAnimationFrame === "function") {
+      this.scrollFrameIsRaf = true;
+      this.scrollFrame = requestAnimationFrame(run);
+    } else {
+      this.scrollFrameIsRaf = false;
+      this.scrollFrame = window.setTimeout(run, 16);
+    }
+  }
+
+  private cancelWindowRender(): void {
+    if (this.scrollFrame === null) {
+      return;
+    }
+    if (this.scrollFrameIsRaf) {
+      cancelAnimationFrame(this.scrollFrame);
+    } else {
+      clearTimeout(this.scrollFrame);
+    }
+    this.scrollFrame = null;
+  }
+
+  /** Scrolls just enough to make `index` visible, then re-renders the window. */
+  private revealRow(index: number): void {
+    if (index < 0) {
+      return;
+    }
+    const viewport = this.list.clientHeight || 600;
+    const rowTop = index * SFTP_ROW_HEIGHT;
+    const rowBottom = rowTop + SFTP_ROW_HEIGHT;
+    const viewTop = this.list.scrollTop;
+    const viewBottom = viewTop + viewport;
+    if (rowTop < viewTop) {
+      this.list.scrollTop = rowTop;
+    } else if (rowBottom > viewBottom) {
+      this.list.scrollTop = rowBottom - viewport;
+    }
+    this.renderList(this.store.snapshot());
+  }
+
+  private createRow(
+    entry: RemoteEntry,
+    index: number,
+    total: number,
+  ): HTMLElement {
     const compact = this.placementValue === "left";
     const permissions = formatPermissions(entry.mode);
     const row = el("div", `qs-sftp-row is-${entry.kind}`, [
@@ -1314,6 +1441,7 @@ export class SftpPanel {
     row.dataset.kind = entry.kind;
     row.setAttribute("role", "option");
     row.setAttribute("aria-selected", "false");
+    row.setAttribute("aria-setsize", String(total));
     row.setAttribute("aria-posinset", String(index + 1));
     const details = [
       entry.name,
@@ -1345,7 +1473,7 @@ export class SftpPanel {
 
   private handleListKeydown(event: KeyboardEvent): void {
     const state = this.store.snapshot();
-    const entries = visibleEntries(state.entries, state.filter);
+    const entries = this.visibleFor(state);
     const index = entries.findIndex((entry) => entry.path === state.selection);
 
     if (
@@ -1357,6 +1485,7 @@ export class SftpPanel {
       }
       event.preventDefault();
       if (index >= 0) {
+        this.revealRow(index);
         const entry = entries[index];
         this.openRowMenu(entry, {
           anchor: this.rowElement(entry.path) ?? this.list,
@@ -1385,6 +1514,18 @@ export class SftpPanel {
       case "End":
         next = entries.length - 1;
         break;
+      case "PageDown":
+        next =
+          index < 0
+            ? 0
+            : Math.min(entries.length - 1, index + this.pageSize());
+        break;
+      case "PageUp":
+        next =
+          index < 0
+            ? entries.length - 1
+            : Math.max(0, index - this.pageSize());
+        break;
       case "Enter":
         event.preventDefault();
         if (index >= 0) {
@@ -1393,6 +1534,7 @@ export class SftpPanel {
         return;
       case " ":
         event.preventDefault();
+        this.revealRow(index < 0 ? 0 : index);
         this.store.select(entries[index < 0 ? 0 : index].path);
         return;
       default:
@@ -1400,7 +1542,14 @@ export class SftpPanel {
     }
 
     event.preventDefault();
+    this.revealRow(next);
     this.store.select(entries[next].path);
+  }
+
+  /** Rows moved by PageUp/PageDown, leaving one row of context. */
+  private pageSize(): number {
+    const viewport = this.list.clientHeight || 600;
+    return Math.max(1, Math.floor(viewport / SFTP_ROW_HEIGHT) - 1);
   }
 
   private optionId(index: number): string {

@@ -210,12 +210,12 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 - SFTP 5000 项固定行高虚拟滚动（DOM 约 35 行），保留键盘导航、ARIA 与过滤。
 - Windows 分发：NSIS（currentUser，不触发 UAC）+ 中英 MSI + 便携 zip + `SHA256SUMS.txt`；
   元数据、图标与版本齐全，产物在 `dist/0.2.0/`（已被 git 忽略）。
-- 性能测量脚本：`tools/perf/startup.mjs`、`marks.mjs`、`memory.ps1`；release 启动中位数 369.2 ms。
+- 性能测量脚本：`tools/perf/startup.mjs`、`marks.mjs`、`memory.ps1`；release 启动中位数 345.4 ms。
 - macOS 平台配置、字体回退、平台化快捷键文案与构建脚本已准备（未实机验证）。
 
 **未验收（不得写成“通过”）：**
 - 干净 Windows 11 VM 上的 NSIS/MSI/便携 zip 安装、0.1.0→0.2.0 升级、卸载与 SmartScreen 行为。
-- 10 会话内存：空载基线 389.2 MB 已超 SPEC 的 250 MB 目标，待产品决定修订目标或后续优化。
+- 10 会话内存：空载基线 393.1 MB 已超 SPEC 的 250 MB 目标，待产品决定修订目标或后续优化。
 - 终端 10 MB/s 吞吐、SFTP 5000 项 release 首屏、100+ 文件传输吞吐：本轮无可用 SSH 环境，未测。
 - macOS：`tauri.macos.conf.json`、`scripts/build-macos.sh`、字体回退与 `⌘` 文案已就绪；WKWebView、Keychain、拖拽/文件对话框、dmg 安装、签名与公证均未实机验证（清单见设计 §9.3）。
 

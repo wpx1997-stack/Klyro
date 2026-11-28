@@ -142,11 +142,12 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 
 | 指标 | 结果 |
 | --- | --- |
-| 进程创建 → 首屏可交互（秒表 + `qs:boot:interactive`） | 344.7 / 356.3 / 369.2 / 393.1 / 407.9 ms |
-| 中位数 | **369.2 ms**（SPEC 目标 ≤ 1 s，达标） |
-| 范围 | 344.7–407.9 ms |
+| 进程创建 → 首屏可交互（秒表 + `qs:boot:interactive`） | 340.8 / 342.9 / 345.4 / 347.3 / 376.3 ms |
+| 中位数 | **345.4 ms**（SPEC 目标 ≤ 1 s，达标） |
+| 范围 | 340.8–376.3 ms |
 
 复现命令：`node tools/perf/startup.mjs target/release/quickshell.exe --runs 5`。
+数据来自最终 release 产物（含独立审查修复）。
 
 ### 安装包（0.2.0）
 
@@ -168,14 +169,18 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 
 | 指标 | 结果 |
 | --- | --- |
-| QuickShell 主进程工作集 | 27.8 MB |
-| WebView2 子进程合计（6 个） | 361.4 MB |
-| 总计 | **389.2 MB** |
+| QuickShell 主进程工作集 | 27.5 MB |
+| WebView2 子进程合计（6 个） | 365.6 MB |
+| 总计 | **393.1 MB** |
 
 **结论：** SPEC 的“10 个已连接会话 ≤ 250 MB”本轮**未测**（没有可用的 SSH 环境），
-且空载基线已达 389.2 MB，其中 WebView2 固定多进程开销占 361.4 MB，与 M1/M2 的
+且空载基线已达 393.1 MB，其中 WebView2 固定多进程开销占 365.6 MB，与 M1/M2 的
 debug 空载量级一致（约 391–397 MB）。按设计 §4.3，不使用 `--single-process`
 凑数字；建议产品决定“修订 SPEC 内存目标”还是“投入后续优化”，M6 不宣称内存达标。
+
+**日志核对：** 修复 `tauri-plugin-log` 默认目标与自定义 `LogDir` 目标在 Windows
+上写同一文件的问题后，最终构建连续启动 5 次，每条启动日志只出现一次；本机历史
+文件名为 `QuickShell.log`（修复前创建），全新机器的文件名为 `quickshell.log`。
 
 ### 未测项（环境限制）
 

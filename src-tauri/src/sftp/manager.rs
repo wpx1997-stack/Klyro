@@ -442,7 +442,7 @@ impl SftpManager {
     /// the task later succeeds, fails or is cancelled. A terminal explicitly
     /// closed by `sftp_close` is tombstoned and refuses new tasks.
     pub async fn start(&self, plan_id: &str, events: EventSink) -> Result<String, CommandError> {
-        let (direction, total_files, total_bytes, task_id, start_now) = {
+        let (direction, total_files, total_bytes, task_id, start_now, terminal_id) = {
             // Keep the closed check and queue insertion under one lock so a
             // concurrent close cannot remove the queue between them.
             let closed = self.transfers.closed.lock().await;
@@ -478,7 +478,7 @@ impl SftpManager {
 
                 let mut queues = self.transfers.queues.lock().await;
                 let start_now = queues
-                    .entry(terminal_id)
+                    .entry(terminal_id.clone())
                     .or_default()
                     .enqueue(task_id.clone());
                 if start_now && let Some(control) = tasks.get_mut(&task_id) {
@@ -487,9 +487,24 @@ impl SftpManager {
                 start_now
             };
 
-            (direction, total_files, total_bytes, task_id, start_now)
+            (
+                direction,
+                total_files,
+                total_bytes,
+                task_id,
+                start_now,
+                terminal_id,
+            )
         };
 
+        log::info!(
+            "sftp transfer queued: task={} terminal={} direction={:?} files={} bytes={}",
+            task_id,
+            terminal_id,
+            direction,
+            total_files,
+            total_bytes
+        );
         events(TransferEvent::TaskQueued {
             task_id: task_id.clone(),
             direction,
@@ -526,6 +541,7 @@ impl SftpManager {
             match control.state {
                 TaskState::Running => {
                     control.cancel.cancel();
+                    log::info!("sftp transfer cancel requested: task={task_id}");
                     return true;
                 }
                 TaskState::Queued => {
@@ -541,6 +557,7 @@ impl SftpManager {
         };
 
         if let Some(events) = cancelled_queued {
+            log::info!("sftp transfer cancelled: task={task_id}");
             events(TransferEvent::TaskCancelled {
                 task_id: task_id.to_owned(),
             });
@@ -691,9 +708,11 @@ impl SftpManager {
             return;
         };
 
+        let started = Instant::now();
         // A close can cancel a task after it was scheduled but before its
         // worker got polled. Do not open a network channel for it.
         if control.cancel.is_cancelled() {
+            log::debug!("sftp transfer cancelled before start: task={task_id}");
             self.finish_task(&task_id, &control, TaskOutcome::Cancelled)
                 .await;
             return;
@@ -704,6 +723,16 @@ impl SftpManager {
         });
 
         let outcome = self.execute_task(&task_id, &control).await;
+        log::info!(
+            "sftp transfer finished: task={} terminal={} direction={:?} files={} bytes={} elapsed_ms={} outcome={:?}",
+            task_id,
+            control.plan.terminal_id,
+            control.plan.direction(),
+            control.plan.total_files,
+            control.plan.total_bytes,
+            started.elapsed().as_millis(),
+            outcome
+        );
         self.finish_task(&task_id, &control, outcome).await;
     }
 

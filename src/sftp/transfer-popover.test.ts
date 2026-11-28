@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { IpcError } from "../ipc/errors";
 import type { TransferEvent } from "../ipc/types";
 import { TransferPopover } from "./transfer-popover";
 import { TransferStore, type TransferApi } from "./transfer-store";
@@ -192,7 +193,7 @@ describe("TransferPopover", () => {
     const { popover, t1 } = mount({
       onError,
       cancelFile: async () => {
-        throw new Error("网络错误");
+        throw new IpcError("network", "网络错误");
       },
     });
     t1.applyEvent(queued("task-1"));

@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use quickshell_core::SshClient;
 use tokio::sync::{Mutex, mpsc};
@@ -14,6 +16,51 @@ use crate::terminal::TerminalCommand;
 /// quickly; the bound only keeps a stalled writer from buffering input
 /// without limit.
 pub const CONTROL_QUEUE_CAPACITY: usize = 64;
+
+/// Output volume and timing for one terminal, used for the close log line.
+///
+/// The window runs from the first to the last output chunk, so a terminal
+/// that sat idle at a prompt reports the throughput of the burst it actually
+/// produced instead of averaging over its whole lifetime.
+#[derive(Debug, Default)]
+pub struct OutputStats {
+    bytes: u64,
+    first_output: Option<Instant>,
+    last_output: Option<Instant>,
+}
+
+impl OutputStats {
+    /// Records one output chunk observed at `now`.
+    pub fn record_at(&mut self, bytes: usize, now: Instant) {
+        self.bytes = self.bytes.saturating_add(bytes as u64);
+        self.first_output.get_or_insert(now);
+        self.last_output = Some(now);
+    }
+
+    /// Records one output chunk at the current instant.
+    pub fn record(&mut self, bytes: usize) {
+        self.record_at(bytes, Instant::now());
+    }
+
+    /// Returns `(bytes, duration_ms, avg_kib_s)`.
+    ///
+    /// A terminal without output, or with a single chunk, reports a zero
+    /// duration and zero throughput instead of dividing by zero.
+    pub fn summary(&self) -> (u64, u64, u64) {
+        let Some(first) = self.first_output else {
+            return (0, 0, 0);
+        };
+        let last = self.last_output.unwrap_or(first);
+        let elapsed = last.saturating_duration_since(first);
+        let seconds = elapsed.as_secs_f64();
+        let avg_kib_s = if seconds > 0.0 {
+            (self.bytes as f64 / 1024.0 / seconds).round() as u64
+        } else {
+            0
+        };
+        (self.bytes, elapsed.as_millis() as u64, avg_kib_s)
+    }
+}
 
 /// A live terminal whose SSH connection stays registered until the tab closes.
 #[derive(Debug)]
@@ -80,6 +127,9 @@ struct Entry {
     /// where an `SshClient` cannot be constructed without a server.
     client: Option<Arc<SshClient>>,
     control: TerminalControl,
+    /// Shared with the reader task so counters stay current without locking
+    /// the registry for every output chunk.
+    stats: Arc<StdMutex<OutputStats>>,
 }
 
 /// Registry of live terminals keyed by `terminalId`.
@@ -109,6 +159,7 @@ impl TerminalManager {
             Entry {
                 client: Some(client),
                 control,
+                stats: Arc::new(StdMutex::new(OutputStats::default())),
             },
         );
         Ok(())
@@ -155,6 +206,17 @@ impl TerminalManager {
             .get(terminal_id)
             .and_then(|entry| entry.client.as_ref())
             .cloned()
+    }
+
+    /// Returns the shared output counters for a live terminal.
+    ///
+    /// The reader task keeps the handle for the terminal's lifetime, so the
+    /// counters survive the terminal's removal and can be logged on close.
+    pub async fn output_stats(&self, terminal_id: &str) -> Option<Arc<StdMutex<OutputStats>>> {
+        let terminals = self.terminals.lock().await;
+        terminals
+            .get(terminal_id)
+            .map(|entry| Arc::clone(&entry.stats))
     }
 
     /// Asks a terminal to close as a user-initiated action.
@@ -208,6 +270,7 @@ impl TerminalManager {
             Entry {
                 client: None,
                 control,
+                stats: Arc::new(StdMutex::new(OutputStats::default())),
             },
         );
     }
@@ -216,9 +279,23 @@ impl TerminalManager {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
 
-    use super::{TerminalControl, TerminalManager};
+    use super::{OutputStats, TerminalControl, TerminalManager};
     use crate::terminal::TerminalCommand;
+
+    #[test]
+    fn output_stats_track_first_and_last_chunk() {
+        let mut stats = OutputStats::default();
+        assert_eq!(stats.summary(), (0, 0, 0), "no output reports zeros");
+
+        let start = Instant::now();
+        stats.record_at(1024, start);
+        assert_eq!(stats.summary(), (1024, 0, 0), "one chunk has no window");
+
+        stats.record_at(1024 * 1023, start + Duration::from_secs(1));
+        assert_eq!(stats.summary(), (1024 * 1024, 1000, 1024));
+    }
 
     #[tokio::test]
     async fn empty_manager_reports_no_terminals() {

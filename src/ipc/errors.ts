@@ -26,6 +26,9 @@ function isCommandError(value: unknown): value is CommandError {
   return typeof record.code === "string" && typeof record.message === "string";
 }
 
+/** User-facing text for failures that carry no structured command error. */
+const UNKNOWN_ERROR_MESSAGE = "发生未知错误，请查看应用日志";
+
 /** Converts an arbitrary rejection value into a typed `IpcError`. */
 export function toIpcError(error: unknown): IpcError {
   if (error instanceof IpcError) {
@@ -34,6 +37,8 @@ export function toIpcError(error: unknown): IpcError {
   if (isCommandError(error)) {
     return new IpcError(error.code, error.message, error.details);
   }
-  const message = error instanceof Error ? error.message : String(error);
-  return new IpcError("internal", message);
+  // The raw text is kept in `details` for diagnostics only; it may contain
+  // technical wording that is not suitable for a toast or dialog.
+  const raw = error instanceof Error ? error.message : String(error);
+  return new IpcError("internal", UNKNOWN_ERROR_MESSAGE, raw);
 }

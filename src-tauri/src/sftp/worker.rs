@@ -380,13 +380,15 @@ async fn run_upload_files(
             }
             Err(error) => {
                 failed += 1;
+                let message = CommandError::from(error).message;
+                log::warn!("sftp file failed: task={task_id} reason={message}");
                 emit(
                     events,
                     TransferEvent::FileFailed {
                         task_id: task_id.to_owned(),
                         file_id: file.file_id.clone(),
                         name: file.name.clone(),
-                        message: CommandError::from(error).message,
+                        message,
                     },
                 );
             }
@@ -510,13 +512,15 @@ async fn run_download_files(
             }
             Err(error) => {
                 failed += 1;
+                let message = CommandError::from(error).message;
+                log::warn!("sftp file failed: task={task_id} reason={message}");
                 emit(
                     events,
                     TransferEvent::FileFailed {
                         task_id: task_id.to_owned(),
                         file_id: file.file_id.clone(),
                         name: file.name.clone(),
-                        message: CommandError::from(error).message,
+                        message,
                     },
                 );
             }

@@ -305,6 +305,7 @@ impl ForwardManager {
         plan: Arc<ConnectionPlan>,
     ) -> Result<(), CommandError> {
         let forward_id = forward.id.clone();
+        let forward_type = forward.r#type;
         let mut spawn_connect = false;
         let mut direct_start = None;
         let mut stale_runnings = Vec::new();
@@ -380,6 +381,12 @@ impl ForwardManager {
             }
         }
 
+        log::info!(
+            "forward {} starting: session={} type={:?}",
+            forward_id,
+            session_id,
+            forward_type
+        );
         stop_runnings(stale_runnings).await;
         drop(stale_transport);
         if spawn_connect {
@@ -425,6 +432,8 @@ impl ForwardManager {
             {
                 rule.state = ForwardState::Stopped;
             }
+            drop(hosts);
+            log::info!("forward {} stopped: session={}", forward_id, session_id);
         }
     }
 
@@ -552,6 +561,7 @@ impl ForwardManager {
                 Ok(transport) => {
                     host.transport = Some(Arc::clone(&transport));
                     host.client_error = None;
+                    log::info!("forward host connected: session={session_id}");
                     let manager = self.clone();
                     let watcher = Arc::clone(&transport);
                     let session = session_id.clone();
@@ -578,6 +588,11 @@ impl ForwardManager {
                     }
                 }
                 Err(error) => {
+                    log::warn!(
+                        "forward host connect failed: session={} code={}",
+                        session_id,
+                        error.code
+                    );
                     host.client_error = Some(error.message.clone());
                     host.connect_task = None;
                     for rule in host.rules.values_mut() {
@@ -956,6 +971,7 @@ impl ForwardManager {
             stop_running(running).await;
             return Err(CommandError::new("not_found", "转发规则已取消"));
         }
+        log::info!("forward {} running: session={}", forward_id, session_id);
         Ok(())
     }
 
@@ -971,6 +987,12 @@ impl ForwardManager {
             && host.host_id == host_id
             && let Some(rule) = host.rules.get_mut(forward_id)
         {
+            log::warn!(
+                "forward {} error: session={} reason={}",
+                forward_id,
+                session_id,
+                crate::logging::sanitize_log_field(&message, 512)
+            );
             rule.state = ForwardState::Error;
             rule.message = Some(message);
         }

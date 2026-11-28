@@ -63,29 +63,89 @@ pub async fn connect(
 ) -> Result<ConnectSessionResult, CommandError> {
     let (cols, rows) = clamp_size(request.cols, request.rows);
     let logs_root = paths.logs.clone();
-    let session = load_session(Arc::clone(&store), request.session_id.clone()).await?;
+    let session = match load_session(Arc::clone(&store), request.session_id.clone()).await {
+        Ok(session) => session,
+        Err(error) => {
+            log::warn!(
+                "terminal connect failed: session={} code={} stage=load",
+                request.session_id,
+                error.code
+            );
+            return Err(error);
+        }
+    };
+    log::info!(
+        "terminal connect starting: session={} target={}:{}",
+        session.id,
+        session.host,
+        session.port
+    );
 
     let known_hosts = KnownHosts {
         path: paths.known_hosts,
         trust_new: false,
         trusted: request.trusted_hosts.clone(),
     };
-    let plan = resolve_saved_plan(
+    let plan = match resolve_saved_plan(
         Arc::clone(&store),
         Arc::clone(&vault),
         session.id.clone(),
         known_hosts,
     )
-    .await?;
+    .await
+    {
+        Ok(plan) => plan,
+        Err(error) => {
+            log::warn!(
+                "terminal connect failed: session={} code={} stage=plan",
+                session.id,
+                error.code
+            );
+            return Err(error);
+        }
+    };
     let timeout = Duration::from_secs(plan.timeout_seconds);
     let started = std::time::Instant::now();
     let plan = Arc::new(plan);
-    let client = connect_plan(&plan, known_hosts_lock).await?;
+    let client = match connect_plan(&plan, known_hosts_lock).await {
+        Ok(client) => client,
+        Err(error) => {
+            log::warn!(
+                "terminal connect failed: session={} target={}:{} code={} stage=transport elapsed_ms={}",
+                session.id,
+                session.host,
+                session.port,
+                error.code,
+                started.elapsed().as_millis()
+            );
+            return Err(error);
+        }
+    };
     let remaining = timeout.saturating_sub(started.elapsed());
     let terminal = match tokio::time::timeout(remaining, client.open_terminal(cols, rows)).await {
         Ok(Ok(terminal)) => terminal,
-        Ok(Err(error)) => return Err(CommandError::from_core(error)),
-        Err(_) => return Err(CommandError::new("timeout", "连接超时")),
+        Ok(Err(error)) => {
+            let error = CommandError::from_core(error);
+            log::warn!(
+                "terminal connect failed: session={} target={}:{} code={} stage=terminal elapsed_ms={}",
+                session.id,
+                session.host,
+                session.port,
+                error.code,
+                started.elapsed().as_millis()
+            );
+            return Err(error);
+        }
+        Err(_) => {
+            log::warn!(
+                "terminal connect failed: session={} target={}:{} code=timeout stage=terminal elapsed_ms={}",
+                session.id,
+                session.host,
+                session.port,
+                started.elapsed().as_millis()
+            );
+            return Err(CommandError::new("timeout", "连接超时"));
+        }
     };
 
     // A second exec channel on the same connection observes the interactive
@@ -114,6 +174,14 @@ pub async fn connect(
             },
         )
         .await?;
+    log::info!(
+        "terminal {} connected: session={} target={}:{} elapsed_ms={}",
+        terminal_id,
+        session.id,
+        session.host,
+        session.port,
+        started.elapsed().as_millis()
+    );
 
     forwards
         .acquire(
@@ -231,6 +299,7 @@ async fn run_reader(
     terminal_id: String,
     user_closed: Arc<AtomicBool>,
 ) {
+    let stats = terminals.output_stats(&terminal_id).await;
     let mut batch = BatchBuffer::new();
     let mut ticker = tokio::time::interval(Duration::from_millis(FLUSH_INTERVAL_MS));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -242,6 +311,12 @@ async fn run_reader(
             output = reader.next_output() => match output {
                 Ok(Some(TerminalOutput::Data(bytes))) => {
                     session_logs.write(&terminal_id, &bytes);
+                    if let Some(stats) = &stats {
+                        stats
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .record(bytes.len());
+                    }
                     if let Some(flushed) = batch.push(&bytes)
                         && !send_raw(&on_data, flushed)
                     {
@@ -280,6 +355,24 @@ async fn run_reader(
     session_logs.finish(&terminal_id).await;
 
     let cause = classify_close(user_closed.load(Ordering::SeqCst), exit_status);
+    let (bytes, duration_ms, avg_kib_s) = stats
+        .as_ref()
+        .map(|stats| {
+            stats
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .summary()
+        })
+        .unwrap_or((0, 0, 0));
+    log::info!(
+        "terminal {} closed: reason={:?}, exit_status={:?}, bytes={}, duration_ms={}, avg_kib_s={}",
+        terminal_id,
+        cause,
+        exit_status,
+        bytes,
+        duration_ms,
+        avg_kib_s
+    );
     let reason = match cause {
         TerminalCloseCause::Network => Some("连接已断开".to_owned()),
         _ => None,

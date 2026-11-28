@@ -6,6 +6,7 @@ import { buildAppCommands } from "./commands/app-commands";
 import { CommandPalette } from "./commands/command-palette";
 import { api } from "./ipc/commands";
 import { toIpcError } from "./ipc/errors";
+import { installGlobalErrorLogging } from "./lib/app-log";
 import { showToast } from "./lib/dom";
 import {
   applyAppearance,
@@ -499,4 +500,6 @@ async function boot(): Promise<void> {
   }
 }
 
+// Uncaught errors must reach the application log before boot can fail.
+installGlobalErrorLogging();
 void boot();

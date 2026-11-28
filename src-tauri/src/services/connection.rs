@@ -54,9 +54,29 @@ pub async fn test(
     let port = plan.chain.target.port;
 
     let started = Instant::now();
-    let mut client = connect_plan(&plan, lock).await?;
-    client.exec("true").await?;
+    log::info!("connection test starting: target={host}:{port}");
+    let mut client = match connect_plan(&plan, lock).await {
+        Ok(client) => client,
+        Err(error) => {
+            log::warn!(
+                "connection test failed: target={host}:{port} code={} elapsed_ms={}",
+                error.code,
+                started.elapsed().as_millis()
+            );
+            return Err(error);
+        }
+    };
+    if let Err(error) = client.exec("true").await {
+        let error = CommandError::from(error);
+        log::warn!(
+            "connection test failed: target={host}:{port} code={} elapsed_ms={}",
+            error.code,
+            started.elapsed().as_millis()
+        );
+        return Err(error);
+    }
     let latency_ms = started.elapsed().as_millis();
+    log::info!("connection test succeeded: target={host}:{port} latency_ms={latency_ms}");
 
     if let Some(session_id) = request.session_id {
         touch_last_connected(Arc::clone(&store), session_id).await;

@@ -5,7 +5,8 @@
 #     -Version 0.2.0 -Directory dist/0.2.0
 
 param(
-    [string]$Version = "0.2.0",
+    [Parameter(Mandatory = $true)]
+    [string]$Version,
     [string]$Directory = "dist/0.2.0"
 )
 

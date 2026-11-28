@@ -80,8 +80,8 @@ try {
     $nsisDir = Join-Path $bundleRoot "nsis"
     $msiDir = Join-Path $bundleRoot "msi"
 
-    # only current-version installers; bundle dirs may hold older builds
-    $nsisFiles = @(Get-ChildItem -Path $nsisDir -File -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Name.Contains($version) })
+    # only current-version x64 installers; bundle dirs may hold older builds
+    $nsisFiles = @(Get-ChildItem -Path $nsisDir -File -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Name.Contains($version) -and $_.Name.Contains("x64") })
     if ($nsisFiles.Count -eq 0) {
         throw "未找到 NSIS 安装包：$nsisDir"
     }
@@ -89,7 +89,7 @@ try {
         Copy-Item -Path $file.FullName -Destination (Join-Path $outDir $file.Name) -Force
     }
 
-    $msiFiles = @(Get-ChildItem -Path $msiDir -File -Filter "*.msi" -ErrorAction SilentlyContinue | Where-Object { $_.Name.Contains($version) })
+    $msiFiles = @(Get-ChildItem -Path $msiDir -File -Filter "*.msi" -ErrorAction SilentlyContinue | Where-Object { $_.Name.Contains($version) -and $_.Name.Contains("x64") })
     if ($msiFiles.Count -eq 0) {
         throw "未找到 MSI 安装包：$msiDir"
     }

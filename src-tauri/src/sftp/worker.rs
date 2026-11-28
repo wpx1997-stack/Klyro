@@ -381,7 +381,10 @@ async fn run_upload_files(
             Err(error) => {
                 failed += 1;
                 let message = CommandError::from(error).message;
-                log::warn!("sftp file failed: task={task_id} reason={message}");
+                log::warn!(
+                    "sftp file failed: task={task_id} reason={}",
+                    crate::logging::sanitize_log_field(&message, 512)
+                );
                 emit(
                     events,
                     TransferEvent::FileFailed {
@@ -513,7 +516,10 @@ async fn run_download_files(
             Err(error) => {
                 failed += 1;
                 let message = CommandError::from(error).message;
-                log::warn!("sftp file failed: task={task_id} reason={message}");
+                log::warn!(
+                    "sftp file failed: task={task_id} reason={}",
+                    crate::logging::sanitize_log_field(&message, 512)
+                );
                 emit(
                     events,
                     TransferEvent::FileFailed {

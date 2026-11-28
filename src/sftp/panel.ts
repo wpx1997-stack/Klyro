@@ -1313,6 +1313,7 @@ export class SftpPanel {
     );
     const windowEntries = entries.slice(start, end);
     const rowKey = [
+      String(entries.length),
       String(start),
       String(end),
       ...windowEntries.map((entry) =>

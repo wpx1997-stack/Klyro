@@ -26,11 +26,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_log::Builder::new()
-                .target(tauri_plugin_log::Target::new(
+                // Replace the default targets: on Windows the default
+                // `QuickShell.log` and `quickshell.log` are the same file.
+                .targets([tauri_plugin_log::Target::new(
                     tauri_plugin_log::TargetKind::LogDir {
                         file_name: Some("quickshell".to_string()),
                     },
-                ))
+                )])
                 .max_file_size(5 * 1024 * 1024)
                 .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
                 .level(logging::log_level_from_env())

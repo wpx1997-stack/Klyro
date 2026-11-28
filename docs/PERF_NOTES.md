@@ -183,7 +183,7 @@ debug 空载量级一致（约 391–397 MB）。按设计 §4.3，不使用 `--
 | --- | --- | --- |
 | 10 会话内存 | 未测 | 需要可用 SSH 服务器与 10 个真实会话；本轮 WSL `sudo` 需交互密码，无法启动 sshd |
 | 终端 10 MB/s 吞吐 | 未测 | 同上；M2 的 debug + WSL 数据（约 9 MB/s 端到端）仅作对照 |
-| SFTP 5000 项 release 首屏 | 未测 | 同上；jsdom 对照：虚拟滚动后首屏 86–105 ms、DOM 行数 35（见 Task 5 基准） |
+| SFTP 5000 项 release 首屏 | 未测 | 同上；jsdom 对照：虚拟滚动后首屏 86–105 ms、DOM 行数 35（命令 `$env:QS_PERF="1"; npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose`，仅供量级对照） |
 | 100+ 文件传输吞吐 | 未测 | 同上；M3 的 debug 数据仅作对照 |
 | 干净机安装 / 升级 / 卸载 | 未验收 | 无干净 Windows 11 VM；SmartScreen、bootstrapper、数据保留均未实测 |
 

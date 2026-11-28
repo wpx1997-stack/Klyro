@@ -329,6 +329,61 @@ describe("SftpPanel", () => {
     expect(
       list.querySelector<HTMLElement>(".qs-sftp-row.is-selected"),
     ).not.toBeNull();
+
+    keydown(list, "PageUp");
+    expect(panel.store.snapshot().selection).toBe(sorted[0].path);
+  });
+
+  it("updates the scroll extent when the entry count changes in place", async () => {
+    const initial = largeEntries(5000);
+    const reduced = largeEntries(3000);
+    const sftpList = vi.fn();
+    sftpList.mockResolvedValueOnce({ entries: initial, hiddenNonUtf8: 0 });
+    sftpList.mockResolvedValueOnce({ entries: reduced, hiddenNonUtf8: 0 });
+    const { api } = fakeApi({ sftpList });
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/big");
+
+    const list = panel.element.querySelector<HTMLElement>(".qs-sftp-list")!;
+    const rowsBefore = list.querySelectorAll<HTMLElement>(".qs-sftp-row").length;
+    expect(rowsBefore).toBeLessThan(100);
+    const paddingBefore = list.style.paddingBottom;
+
+    await panel.store.refresh();
+
+    const rows = list.querySelectorAll<HTMLElement>(".qs-sftp-row");
+    expect(rows.length).toBe(rowsBefore);
+    expect(list.style.paddingBottom).toBe(
+      `${(reduced.length - rows.length) * 23}px`,
+    );
+    expect(list.style.paddingBottom).not.toBe(paddingBefore);
+    expect(rows[0].getAttribute("aria-setsize")).toBe("3000");
+  });
+
+  it("drops aria-activedescendant while the selection is outside the window", async () => {
+    const { api } = largePanelApi();
+    const panel = new SftpPanel({ api });
+    document.body.append(panel.element);
+    await panel.open("term-1", "/big");
+
+    const list = panel.element.querySelector<HTMLElement>(".qs-sftp-list")!;
+    const first = list.querySelector<HTMLElement>(".qs-sftp-row")!;
+    first.click();
+    expect(list.getAttribute("aria-activedescendant")).toBe(first.id);
+
+    list.scrollTop = 50000;
+    list.dispatchEvent(new Event("scroll"));
+    await nextFrame();
+    expect(list.getAttribute("aria-activedescendant")).toBeNull();
+    expect(list.querySelector(".qs-sftp-row.is-selected")).toBeNull();
+
+    list.scrollTop = 0;
+    list.dispatchEvent(new Event("scroll"));
+    await nextFrame();
+    const restored = list.querySelector<HTMLElement>(".qs-sftp-row.is-selected");
+    expect(restored).not.toBeNull();
+    expect(list.getAttribute("aria-activedescendant")).toBe(restored!.id);
   });
 
   it("shows empty and filtered-empty states", async () => {

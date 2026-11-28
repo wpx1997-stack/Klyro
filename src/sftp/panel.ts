@@ -419,6 +419,23 @@ export class SftpPanel {
     terminalId: string,
     initialPath: string | null = null,
   ): Promise<void> {
+    const startedAt = performance.now();
+    let firstRenderMeasured = false;
+    const measureFirstRender = (): void => {
+      if (firstRenderMeasured) {
+        return;
+      }
+      firstRenderMeasured = true;
+      try {
+        performance.measure("qs:sftp:first-render", {
+          start: startedAt,
+          end: performance.now(),
+        });
+      } catch {
+        // User Timing is unavailable in some embedded/test environments.
+      }
+    };
+
     const previous = this.terminalIdValue;
     if (previous && previous !== terminalId) {
       void this.api.sftpClose(previous).catch(() => undefined);
@@ -437,6 +454,9 @@ export class SftpPanel {
     if (explicit) {
       const loadToken = this.store.loadToken;
       const listed = await this.store.load(explicit);
+      if (listed && generation === this.generation) {
+        measureFirstRender();
+      }
       if (listed || generation !== this.generation) {
         return;
       }
@@ -458,7 +478,10 @@ export class SftpPanel {
       ) {
         return;
       }
-      await this.store.load(path);
+      const listed = await this.store.load(path);
+      if (listed && generation === this.generation) {
+        measureFirstRender();
+      }
     } catch (error) {
       if (
         generation !== this.generation ||

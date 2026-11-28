@@ -462,6 +462,13 @@ async function boot(): Promise<void> {
       networkPopover.element,
     );
 
+    // Release probe: tools/perf/startup.mjs reads this mark over CDP.
+    try {
+      performance.mark("qs:boot:interactive");
+    } catch {
+      // User Timing is unavailable in some embedded/test environments.
+    }
+
     // M2 keeps terminal state in memory; ask before discarding live sessions.
     // A confirmed exit only disposes the controller and destroys the window,
     // without waiting for backend disconnects (process teardown closes them).

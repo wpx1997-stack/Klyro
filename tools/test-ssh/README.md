@@ -213,3 +213,24 @@ cargo test -p quickshell services::forwards::tests::live_ -- --ignored --nocaptu
 
 代理测试会在 `127.0.0.1` 启动一次性 HTTP CONNECT / SOCKS5 代理并验证认证；远程转发测试要求 WSL localhost 转发可用（必要时改用 `wsl hostname -I`）。
 
+## 9. 性能测试数据（M6）
+
+release 性能验收需要固定的远端数据集，在 WSL 中执行：
+
+```bash
+# 5000 个空文件：SFTP 列表首屏与滚动
+mkdir -p /tmp/qs-5000
+cd /tmp/qs-5000
+for i in $(seq 1 5000); do : > "file-$i.txt"; done
+
+# 120 个文件 + 1 个 150 MB 文件：传输吞吐
+mkdir -p /tmp/qs-transfer
+cd /tmp/qs-transfer
+for i in $(seq 1 120); do dd if=/dev/urandom of="file-$i.bin" bs=1M count=1 status=none; done
+dd if=/dev/zero of="big-150mb.bin" bs=1M count=150 status=none
+```
+
+在 App 中打开 `/tmp/qs-5000` 后可用 `node tools/perf/marks.mjs` 读取
+`qs:sftp:first-render`；对 `/tmp/qs-transfer` 执行 100+ 文件上传/下载。原始数据
+（构建类型、机器、进程口径）记录到 `docs/PERF_NOTES.md`，jsdom/debug 数据只能作对照。
+

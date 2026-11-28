@@ -153,7 +153,7 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 
 | 产物 | 大小 |
 | --- | --- |
-| `QuickShell_1.0.0_x64-setup.exe`（NSIS，currentUser） | 4.0 MB（4,215,251 B） |
+| `QuickShell_1.0.0_x64-setup.exe`（NSIS，currentUser） | 4.0 MB（4,217,231 B） |
 | `QuickShell_1.0.0_x64_zh-CN.msi` | 5.6 MB（5,844,992 B） |
 | `QuickShell_1.0.0_x64_en-US.msi` | 5.6 MB（5,849,088 B） |
 | `QuickShell_1.0.0_portable_x64.zip` | 5.3 MB（5,525,624 B） |

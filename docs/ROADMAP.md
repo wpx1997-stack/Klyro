@@ -209,7 +209,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 - 前端 bundle 拆分（xterm 独立 chunk），构建不再有 >500 kB 警告。
 - SFTP 5000 项固定行高虚拟滚动（DOM 约 35 行），保留键盘导航、ARIA 与过滤。
 - Windows 分发：NSIS（currentUser，不触发 UAC）+ 中英 MSI + 便携 zip + `SHA256SUMS.txt`；
-  元数据、图标与版本齐全，产物在 `dist/1.0.0/`（已被 git 忽略）。
+  元数据、图标与版本齐全，产物在 `release/1.0.0/`（已被 git 忽略）。
 - 性能测量脚本：`tools/perf/startup.mjs`、`marks.mjs`、`memory.ps1`；release 启动中位数 384.5 ms。
 - macOS 平台配置、字体回退、平台化快捷键文案与构建脚本已准备（未实机验证）。
 

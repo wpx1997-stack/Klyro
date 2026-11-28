@@ -3,6 +3,7 @@
 /node_modules
 **/node_modules
 /dist
+/release
 /src-tauri/gen
 /.tmp
 **/.tmp

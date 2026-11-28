@@ -1,6 +1,6 @@
 ﻿# 生成 QuickShell Windows 分发产物。
 #
-# 产物（dist/<version>/）：
+# 产物（release/<version>/）：
 #   QuickShell_<version>_x64-setup.exe   NSIS，当前用户安装，不触发 UAC
 #   QuickShell_<version>_x64_<lang>.msi  MSI，按机器安装，需要管理员
 #   QuickShell_<version>_portable_x64.zip 免安装 zip（仍依赖系统 WebView2）
@@ -43,7 +43,7 @@ try {
     }
 
     if (-not $OutputDir) {
-        $OutputDir = "dist/$version"
+        $OutputDir = "release/$version"
     }
     if ([System.IO.Path]::IsPathRooted($OutputDir)) {
         $outDir = $OutputDir

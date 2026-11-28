@@ -2,12 +2,12 @@
 #
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File scripts/verify-artifacts.ps1 `
-#     -Version 1.0.0 -Directory dist/1.0.0
+#     -Version 1.0.0 -Directory release/1.0.0
 
 param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
-    [string]$Directory = "dist/1.0.0"
+    [string]$Directory = "release/1.0.0"
 )
 
 $ErrorActionPreference = "Stop"

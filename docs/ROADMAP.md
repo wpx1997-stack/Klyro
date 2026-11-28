@@ -199,22 +199,26 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 ## M6 · 打包、性能与 macOS
 
-**状态：** 设计/计划已写（2026-11-27），待实现；首个可分发版本 0.2.0。
+**状态：** 实现完成，0.2.0 发布候选已生成（2026-11-28）；干净机安装与 live 性能验收未执行，macOS 未实机验证。
 
-**目标：** 可分发、可长期使用。
+**0.2.0 边界：** 不做代码签名、不含自动更新、不声明 macOS 实机支持。
 
-**范围：**
-- Windows NSIS / MSI + 便携 zip；版本、发布者、图标元数据统一
-- 启动 / 内存 / 终端吞吐 / SFTP 5000 项 / 100+ 文件性能验收（release 构建）
-- 应用日志轮转、错误本地化；SFTP 列表虚拟滚动
-- 前端 bundle 拆分
-- macOS 构建（WKWebView / Keychain / 字体 / 快捷键 / 安装包）静态准备与 smoke 清单
-- 签名与公证（当前无证书，0.2.0 不阻塞）
-- 自动更新（后续）
+**已交付：**
+- 版本统一为 0.2.0（三个 manifest + lockfile 校验脚本），移除用户可见的 M2 标识。
+- 应用日志 5 MB × 5 轮转；前端未捕获错误写入同一日志；连接/终端/转发/SFTP 关键路径埋点与终端输出吞吐日志。
+- 前端 bundle 拆分（xterm 独立 chunk），构建不再有 >500 kB 警告。
+- SFTP 5000 项固定行高虚拟滚动（DOM 约 35 行），保留键盘导航、ARIA 与过滤。
+- Windows 分发：NSIS（currentUser，不触发 UAC）+ 中英 MSI + 便携 zip + `SHA256SUMS.txt`；
+  元数据、图标与版本齐全，产物在 `dist/0.2.0/`（已被 git 忽略）。
+- 性能测量脚本：`tools/perf/startup.mjs`、`marks.mjs`、`memory.ps1`；release 启动中位数 369.2 ms。
+- macOS 平台配置、字体回退、平台化快捷键文案与构建脚本已准备（未实机验证）。
 
-**设计：** `docs/superpowers/specs/2026-11-27-m6-packaging-design.md`
+**未验收（不得写成“通过”）：**
+- 干净 Windows 11 VM 上的 NSIS/MSI/便携 zip 安装、0.1.0→0.2.0 升级、卸载与 SmartScreen 行为。
+- 10 会话内存：空载基线 389.2 MB 已超 SPEC 的 250 MB 目标，待产品决定修订目标或后续优化。
+- 终端 10 MB/s 吞吐、SFTP 5000 项 release 首屏、100+ 文件传输吞吐：本轮无可用 SSH 环境，未测。
 
-**计划：** `docs/superpowers/plans/2026-11-27-m6-packaging.md`
+**数据：** `docs/PERF_NOTES.md` 的 M6 段。**设计：** `docs/superpowers/specs/2026-11-27-m6-packaging-design.md`；**计划：** `docs/superpowers/plans/2026-11-27-m6-packaging.md`。
 
 **验收：** 在干净 Windows 机器上安装即用；release 性能数据写入 `docs/PERF_NOTES.md`；macOS 配置与代码准备完成、实机 smoke 结果如实标注。
 

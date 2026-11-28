@@ -130,3 +130,61 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
   显示“已取消”，远端只保留已完成文件。
 - 本轮没有重新做 100+ 文件桌面吞吐基准；M3 的 100+ 文件上传/下载与最终速度数据
   待最终桌面验收时补齐。
+
+## M6 · 打包与 release 性能（2026-11-28，部分）
+
+**环境：** Intel Core i7-1360P / 31.6 GB RAM；Windows 11 家庭版 build 26300
+（开发机，非干净 VM）；WebView2 Runtime 158.0.4370.45；release 构建（0.2.0）。
+启动测量直接运行 `target/release/quickshell.exe`（未安装），通过 CDP 读取
+`qs:boot:interactive`；安装包由 `scripts/package-windows.ps1` 生成。
+
+### 启动（5 次）
+
+| 指标 | 结果 |
+| --- | --- |
+| 进程创建 → 首屏可交互（秒表 + `qs:boot:interactive`） | 344.7 / 356.3 / 369.2 / 393.1 / 407.9 ms |
+| 中位数 | **369.2 ms**（SPEC 目标 ≤ 1 s，达标） |
+| 范围 | 344.7–407.9 ms |
+
+复现命令：`node tools/perf/startup.mjs target/release/quickshell.exe --runs 5`。
+
+### 安装包（0.2.0）
+
+| 产物 | 大小 |
+| --- | --- |
+| `QuickShell_0.2.0_x64-setup.exe`（NSIS，currentUser） | 4.0 MB（4,214,668 B） |
+| `QuickShell_0.2.0_x64_zh-CN.msi` | 5.6 MB（5,844,992 B） |
+| `QuickShell_0.2.0_x64_en-US.msi` | 5.6 MB（5,849,088 B） |
+| `QuickShell_0.2.0_portable_x64.zip` | 5.3 MB（5,526,653 B） |
+
+静态核对：生成的 `installer.nsi` 中 `INSTALLMODE "currentUser"` 对应
+`RequestExecutionLevel user`（不触发 UAC），版本资源为 `0.2.0`；便携 zip 内含
+`QuickShell.exe` 与 `便携版说明.txt`；同目录 `SHA256SUMS.txt` 由
+`scripts/verify-artifacts.ps1` 生成。
+
+### 内存（空载基线，非验收）
+
+启动后空闲 10 秒、未建立任何会话：
+
+| 指标 | 结果 |
+| --- | --- |
+| QuickShell 主进程工作集 | 27.8 MB |
+| WebView2 子进程合计（6 个） | 361.4 MB |
+| 总计 | **389.2 MB** |
+
+**结论：** SPEC 的“10 个已连接会话 ≤ 250 MB”本轮**未测**（没有可用的 SSH 环境），
+且空载基线已达 389.2 MB，其中 WebView2 固定多进程开销占 361.4 MB，与 M1/M2 的
+debug 空载量级一致（约 391–397 MB）。按设计 §4.3，不使用 `--single-process`
+凑数字；建议产品决定“修订 SPEC 内存目标”还是“投入后续优化”，M6 不宣称内存达标。
+
+### 未测项（环境限制）
+
+| 项目 | 状态 | 原因 |
+| --- | --- | --- |
+| 10 会话内存 | 未测 | 需要可用 SSH 服务器与 10 个真实会话；本轮 WSL `sudo` 需交互密码，无法启动 sshd |
+| 终端 10 MB/s 吞吐 | 未测 | 同上；M2 的 debug + WSL 数据（约 9 MB/s 端到端）仅作对照 |
+| SFTP 5000 项 release 首屏 | 未测 | 同上；jsdom 对照：虚拟滚动后首屏 86–105 ms、DOM 行数 35（见 Task 5 基准） |
+| 100+ 文件传输吞吐 | 未测 | 同上；M3 的 debug 数据仅作对照 |
+| 干净机安装 / 升级 / 卸载 | 未验收 | 无干净 Windows 11 VM；SmartScreen、bootstrapper、数据保留均未实测 |
+
+以上“未测/未验收”项目不得在发布说明中写成“通过”。

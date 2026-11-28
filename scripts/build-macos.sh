@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# QuickShell macOS 构建脚本。仅在 macOS 上运行；0.2.0 只构建 Apple Silicon。
+# QuickShell macOS 构建脚本。仅在 macOS 上运行；1.0.0 只构建 Apple Silicon。
 #
 # 未签名构建（默认）：
 #   ./scripts/build-macos.sh

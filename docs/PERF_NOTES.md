@@ -134,7 +134,7 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 ## M6 · 打包与 release 性能（2026-11-28，部分）
 
 **环境：** Intel Core i7-1360P / 31.6 GB RAM；Windows 11 家庭版 build 26300
-（开发机，非干净 VM）；WebView2 Runtime 158.0.4370.45；release 构建（0.2.0）。
+（开发机，非干净 VM）；WebView2 Runtime 158.0.4370.45；release 构建（1.0.0 RC）。
 启动测量直接运行 `target/release/quickshell.exe`（未安装），通过 CDP 读取
 `qs:boot:interactive`；安装包由 `scripts/package-windows.ps1` 生成。
 
@@ -142,24 +142,24 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 
 | 指标 | 结果 |
 | --- | --- |
-| 进程创建 → 首屏可交互（秒表 + `qs:boot:interactive`） | 340.8 / 342.9 / 345.4 / 347.3 / 376.3 ms |
-| 中位数 | **345.4 ms**（SPEC 目标 ≤ 1 s，达标） |
-| 范围 | 340.8–376.3 ms |
+| 进程创建 → 首屏可交互（秒表 + `qs:boot:interactive`） | 362.0 / 373.2 / 384.5 / 386.5 / 387.3 ms |
+| 中位数 | **384.5 ms**（SPEC 目标 ≤ 1 s，达标） |
+| 范围 | 362.0–387.3 ms |
 
 复现命令：`node tools/perf/startup.mjs target/release/quickshell.exe --runs 5`。
-数据来自最终 release 产物（含独立审查修复）。
+数据来自最终 1.0.0 RC release 产物（含独立审查修复）。
 
-### 安装包（0.2.0）
+### 安装包（1.0.0 RC）
 
 | 产物 | 大小 |
 | --- | --- |
-| `QuickShell_0.2.0_x64-setup.exe`（NSIS，currentUser） | 4.0 MB（4,214,668 B） |
-| `QuickShell_0.2.0_x64_zh-CN.msi` | 5.6 MB（5,844,992 B） |
-| `QuickShell_0.2.0_x64_en-US.msi` | 5.6 MB（5,849,088 B） |
-| `QuickShell_0.2.0_portable_x64.zip` | 5.3 MB（5,526,653 B） |
+| `QuickShell_1.0.0_x64-setup.exe`（NSIS，currentUser） | 4.0 MB（4,215,251 B） |
+| `QuickShell_1.0.0_x64_zh-CN.msi` | 5.6 MB（5,844,992 B） |
+| `QuickShell_1.0.0_x64_en-US.msi` | 5.6 MB（5,849,088 B） |
+| `QuickShell_1.0.0_portable_x64.zip` | 5.3 MB（5,525,624 B） |
 
 静态核对：生成的 `installer.nsi` 中 `INSTALLMODE "currentUser"` 对应
-`RequestExecutionLevel user`（不触发 UAC），版本资源为 `0.2.0`；便携 zip 内含
+`RequestExecutionLevel user`（不触发 UAC），版本资源为 `1.0.0`；便携 zip 内含
 `QuickShell.exe` 与 `便携版说明.txt`；同目录 `SHA256SUMS.txt` 由
 `scripts/verify-artifacts.ps1` 生成。
 
@@ -169,12 +169,12 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 
 | 指标 | 结果 |
 | --- | --- |
-| QuickShell 主进程工作集 | 27.5 MB |
-| WebView2 子进程合计（6 个） | 365.6 MB |
-| 总计 | **393.1 MB** |
+| QuickShell 主进程工作集 | 29.8 MB |
+| WebView2 子进程合计（6 个） | 360.1 MB |
+| 总计 | **389.9 MB** |
 
 **结论：** 产品决定保留 SPEC 的 250 MB 目标，并明确记录为**未达标**；10 会话内存
-本轮不做 live 验收。空载基线已达 393.1 MB，其中 WebView2 固定多进程开销占 365.6 MB，
+本轮不做 live 验收。空载基线已达 389.9 MB，其中 WebView2 固定多进程开销占 360.1 MB，
 与 M1/M2 的 debug 空载量级一致（约 391–397 MB）。按设计 §4.3，不使用
 `--single-process` 凑数字；优化另行规划。
 

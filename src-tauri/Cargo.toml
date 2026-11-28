@@ -1,6 +1,6 @@
 [package]
 name = "quickshell"
-version = "0.2.0"
+version = "1.0.0"
 description = "QuickShell — a fast, modern SSH GUI client"
 authors = ["QuickShell"]
 edition = "2024"

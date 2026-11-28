@@ -22,7 +22,7 @@ const defaultSettings: AppSettings = {
 };
 
 const appInfo: AppInfo = {
-  version: "0.2.0",
+  version: "1.0.0",
   appDataDir: "C:\\Users\\test\\AppData\\Roaming\\com.quickshell.desktop",
   appLogDir: "C:\\Users\\test\\AppData\\Local\\com.quickshell.desktop\\logs",
 };

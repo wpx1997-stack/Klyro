@@ -5,10 +5,12 @@ triggers:
     branches:
       include:
         - master
+        - release/1.0
   pr:
     branches:
       include:
         - master
+        - release/1.0
 stages:
   - stage:
     name: frontend

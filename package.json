@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:2.0": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "build": "npm run check:styles && tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",

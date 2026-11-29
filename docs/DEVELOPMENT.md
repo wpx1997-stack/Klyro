@@ -128,6 +128,7 @@ powershell -File tools/perf/memory.ps1   # 进程内存
 - [产品与技术规格](SPEC.md)
 - [架构设计](ARCHITECTURE.md)
 - [实施路线](ROADMAP.md)
+- [分支与发版流程](RELEASING.md)
 - [性能记录](PERF_NOTES.md)
 - 设计与实施计划：[docs/superpowers/](superpowers/)
 

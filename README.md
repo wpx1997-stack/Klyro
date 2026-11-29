@@ -68,7 +68,7 @@ Ctrl+K 命令面板可搜索会话、标签页和常用动作；快捷命令支�
 
 ## 下载与安装
 
-安装包发布在 [Releases](https://gitee.com/wangpengxiang/Klyro/releases)。Windows 10 / 11 x64；setup 与便携包为当前用户级安装，不触发 UAC。
+安装包发布在 [GitHub Releases](https://github.com/wpx1997-stack/Klyro/releases)，国内访问可用 [Gitee Releases](https://gitee.com/wangpengxiang/Klyro/releases) 镜像。Windows 10 / 11 x64；setup 与便携包为当前用户级安装，不触发 UAC。
 
 | 包 | 适用场景 |
 | --- | --- |

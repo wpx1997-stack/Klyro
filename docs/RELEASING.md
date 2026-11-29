@@ -12,6 +12,18 @@
 
 不设 `develop` 分支：两条长期分支已经能隔离发布节奏，再加一层只会增加合并成本。
 
+## 远端
+
+| 远端 | 地址 | 角色 |
+| --- | --- | --- |
+| `origin` | `gitee.com/wangpengxiang/Klyro` | 主库，日常推送与 CI |
+| `github` | `github.com/wpx1997-stack/Klyro` | 国际镜像，分支与标签保持一致 |
+
+- 代码只有一个写入点：本地仓库。不要在 Gitee 或 GitHub 的网页端直接改文件、合并 PR，否则两个远端会分叉。
+- 每次推送都补推镜像：长期分支与标签推两边，临时分支只推 Gitee。标签同步用 `git push github <branch> --follow-tags`。
+- GitHub 首次推送用 HTTPS + PAT（Settings → Developer settings → Personal access tokens，`repo` 权限）；本机没有 SSH 密钥。
+- GitHub 的默认分支与保护规则要与 Gitee 对齐。
+
 ## 日常开发（2.0）
 
 ```powershell
@@ -66,6 +78,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
 git commit -am "chore(release): v1.0.2"
 git tag v1.0.2
 git push origin release/1.0 --follow-tags
+git push github release/1.0 --follow-tags
 ```
 
 然后在 Gitee Releases 用该标签发布，附件取自 `release/<version>/`：
@@ -86,6 +99,7 @@ git switch master
 node scripts/check-versions.mjs
 git tag v2.0.0-alpha.1
 git push origin master --follow-tags
+git push github master --follow-tags
 ```
 
 `alpha` 可以只出便携包；进入 `beta` 后补齐 NSIS 与 MSI。正式版按 1.0.x 的完整产物发布。

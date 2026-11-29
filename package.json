@@ -1,7 +1,7 @@
 {
   "name": "klyro",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Klyro — a fast, modern SSH GUI client",
   "type": "module",
   "scripts": {

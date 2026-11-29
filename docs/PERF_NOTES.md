@@ -134,7 +134,7 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 ## M6 · 打包与 release 性能（2026-11-28，部分）
 
 **环境：** Intel Core i7-1360P / 31.6 GB RAM；Windows 11 家庭版 build 26300
-（开发机，非干净 VM）；WebView2 Runtime 158.0.4370.45；release 构建（1.0.0）。
+（开发机，非干净 VM）；WebView2 Runtime 158.0.4370.45；release 构建（1.0.1）。
 启动测量直接运行 `target/release/klyro.exe`（未安装），通过 CDP 读取
 `qs:boot:interactive`；安装包由 `scripts/package-windows.ps1` 生成。
 
@@ -142,24 +142,24 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 
 | 指标 | 结果 |
 | --- | --- |
-| 进程创建 → 首屏可交互（秒表 + `qs:boot:interactive`） | 368.2 / 373.2 / 373.6 / 401.5 / 434.1 ms |
-| 中位数 | **373.6 ms**（SPEC 目标 ≤ 1 s，达标） |
-| 范围 | 368.2–434.1 ms |
+| 进程创建 → 首屏可交互（秒表 + `qs:boot:interactive`） | 365.2 / 369.2 / 375.3 / 387.0 / 398.9 ms |
+| 中位数 | **375.3 ms**（SPEC 目标 ≤ 1 s，达标） |
+| 范围 | 365.2–398.9 ms |
 
 复现命令：`node tools/perf/startup.mjs target/release/klyro.exe --runs 5`。
-数据来自最终 1.0.0 release 产物（含独立审查修复与 Klyro 品牌切换）。
+数据来自最终 1.0.1 release 产物（含独立审查修复、Klyro 品牌切换与 logo 修订）。
 
-### 安装包（1.0.0）
+### 安装包（1.0.1）
 
 | 产物 | 大小 |
 | --- | --- |
-| `Klyro_1.0.0_x64-setup.exe`（NSIS，currentUser） | 4.0 MB（4,208,102 B） |
-| `Klyro_1.0.0_x64_zh-CN.msi` | 5.6 MB（5,832,704 B） |
-| `Klyro_1.0.0_x64_en-US.msi` | 5.6 MB（5,836,800 B） |
-| `Klyro_1.0.0_portable_x64.zip` | 5.3 MB（5,519,816 B） |
+| `Klyro_1.0.1_x64-setup.exe`（NSIS，currentUser） | 4.3 MB（4,470,126 B） |
+| `Klyro_1.0.1_x64_zh-CN.msi` | 5.8 MB（6,103,040 B） |
+| `Klyro_1.0.1_x64_en-US.msi` | 5.8 MB（6,107,136 B） |
+| `Klyro_1.0.1_portable_x64.zip` | 5.5 MB（5,778,588 B） |
 
 静态核对：生成的 `installer.nsi` 中 `INSTALLMODE "currentUser"` 对应
-`RequestExecutionLevel user`（不触发 UAC），版本资源为 `1.0.0`；便携 zip 内含
+`RequestExecutionLevel user`（不触发 UAC），版本资源为 `1.0.1`；便携 zip 内含
 `Klyro.exe` 与 `便携版说明.txt`；同目录 `SHA256SUMS.txt` 由
 `scripts/verify-artifacts.ps1` 生成。
 
@@ -169,12 +169,12 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 
 | 指标 | 结果 |
 | --- | --- |
-| Klyro 主进程工作集 | 27.2 MB |
-| WebView2 子进程合计（6 个） | 380.4 MB |
-| 总计 | **407.5 MB** |
+| Klyro 主进程工作集 | 29.6 MB |
+| WebView2 子进程合计（6 个） | 356.8 MB |
+| 总计 | **386.5 MB** |
 
 **结论：** 产品决定保留 SPEC 的 250 MB 目标，并明确记录为**未达标**；10 会话内存
-本轮不做 live 验收。空载基线已达 407.5 MB，其中 WebView2 固定多进程开销占 380.4 MB，
+本轮不做 live 验收。空载基线已达 386.5 MB，其中 WebView2 固定多进程开销占 356.8 MB，
 与 M1/M2 的 debug 空载量级一致（约 391–397 MB）。按设计 §4.3，不使用
 `--single-process` 凑数字；优化另行规划。
 

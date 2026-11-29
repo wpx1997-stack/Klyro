@@ -8,7 +8,7 @@
  * the same "保存" action (M2).
  */
 
-import aboutIconUrl from "../assets/klyro-icon.svg";
+import aboutIconUrl from "../assets/klyro-icon.png";
 import { openDialog } from "../components/dialog";
 import { createField } from "../components/field";
 import { toIpcError } from "../ipc/errors";

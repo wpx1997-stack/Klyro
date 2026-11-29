@@ -8,7 +8,7 @@
  * that land in later milestones surface a "将在下一步接入" toast.
  */
 
-import brandIconUrl from "./assets/klyro-icon.svg";
+import brandIconUrl from "./assets/klyro-icon.png";
 import { el, icon, showToast } from "./lib/dom";
 import { formatChord } from "./shortcuts/keymap";
 import type { AppStore } from "./store/app-store";

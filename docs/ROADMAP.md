@@ -199,27 +199,27 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 ## M6 · 打包、性能与 macOS
 
-**状态：** 实现完成，**Klyro 1.0.0 正式版**已生成（2026-11-29）；干净机安装、live 性能与 macOS 实机验收按产品决定不做；内存目标未达标，相关限制保持记录。
+**状态：** 实现完成，**Klyro 1.0.1（logo 修订版）**已生成（2026-11-29）；干净机安装、live 性能与 macOS 实机验收按产品决定不做；内存目标未达标，相关限制保持记录。
 
-**1.0.0 边界：** 不做代码签名、不含自动更新、不声明 macOS 实机支持；设计与计划文档写于 QuickShell/0.2.0 时期，作为历史保留。
+**1.0.x 边界：** 不做代码签名、不含自动更新、不声明 macOS 实机支持；设计与计划文档写于 QuickShell/0.2.0 时期，作为历史保留。
 
 **已交付：**
 - 品牌切换：产品名 Klyro、identifier `com.klyro.desktop`、Klyro 图标与新版 logo；首次启动从旧 QuickShell 数据目录迁移会话与 known_hosts（密码需重输）。
-- 版本统一为 1.0.0（三个 manifest + lockfile 校验脚本），移除用户可见的 M2 标识。
+- 版本统一为 1.0.1（三个 manifest + lockfile 校验脚本），移除用户可见的 M2 标识；1.0.1 按用户新设计替换 logo，功能不变。
 - 应用日志 5 MB × 5 轮转；前端未捕获错误写入同一日志；连接/终端/转发/SFTP 关键路径埋点与终端输出吞吐日志。
 - 前端 bundle 拆分（xterm 独立 chunk），构建不再有 >500 kB 警告。
 - SFTP 5000 项固定行高虚拟滚动（DOM 约 35 行），保留键盘导航、ARIA 与过滤。
 - Windows 分发：NSIS（currentUser，不触发 UAC）+ 中英 MSI + 便携 zip + `SHA256SUMS.txt`；
-  元数据、图标与版本齐全，产物在 `release/1.0.0/`（已被 git 忽略）。
-- 性能测量脚本：`tools/perf/startup.mjs`、`marks.mjs`、`memory.ps1`；release 启动中位数 373.6 ms。
+  元数据、图标与版本齐全，产物在 `release/1.0.1/`（已被 git 忽略）。
+- 性能测量脚本：`tools/perf/startup.mjs`、`marks.mjs`、`memory.ps1`；release 启动中位数 375.3 ms。
 - macOS 平台配置、字体回退、平台化快捷键文案与构建脚本已准备（未实机验证）。
 
 **按产品决定不验收（2026-11-28，不得写成“通过”）：**
-- 干净 Windows 11 VM 上的 NSIS/MSI/便携 zip 安装、0.1.0→1.0.0 升级、卸载与 SmartScreen 行为。
+- 干净 Windows 11 VM 上的 NSIS/MSI/便携 zip 安装、0.1.0→1.0.1 升级、卸载与 SmartScreen 行为。
 - 终端 10 MB/s 吞吐、SFTP 5000 项 release 首屏、100+ 文件传输吞吐、10 会话内存：本轮无可用 SSH 环境，不做 live 验收。
 - macOS：`tauri.macos.conf.json`、`scripts/build-macos.sh`、字体回退与 `⌘` 文案已就绪；WKWebView、Keychain、拖拽/文件对话框、dmg 安装、签名与公证不做实机验证（清单见设计 §9.3）。
 
-**未达标：** SPEC 的“10 个已连接会话 ≤ 250 MB”目标保留；空载基线已达 407.5 MB（主进程 27.2 MB + WebView2 380.4 MB，6 进程），差距主要来自 WebView2 固定多进程开销，优化另行规划。
+**未达标：** SPEC 的“10 个已连接会话 ≤ 250 MB”目标保留；空载基线已达 386.5 MB（主进程 29.6 MB + WebView2 356.8 MB，6 进程），差距主要来自 WebView2 固定多进程开销，优化另行规划。
 
 **数据：** `docs/PERF_NOTES.md` 的 M6 段。**设计：** `docs/superpowers/specs/2026-11-27-m6-packaging-design.md`；**计划：** `docs/superpowers/plans/2026-11-27-m6-packaging.md`。
 

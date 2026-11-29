@@ -292,7 +292,7 @@ known_hosts 沿用 OpenSSH 格式文件（不存 SQLite）
 
 ### 8.2 平台配置与打包（M6）
 
-- 共享配置 `src-tauri/tauri.conf.json`；Windows 用 `tauri.windows.conf.json`（NSIS `installMode=currentUser`、中英 MSI、WebView2 bootstrapper），macOS 用 `tauri.macos.conf.json`（`app` + `dmg`，最低 12.0，1.0.0 只构建 `aarch64-apple-darwin`）。
+- 共享配置 `src-tauri/tauri.conf.json`；Windows 用 `tauri.windows.conf.json`（NSIS `installMode=currentUser`、中英 MSI、WebView2 bootstrapper），macOS 用 `tauri.macos.conf.json`（`app` + `dmg`，最低 12.0，1.0.1 只构建 `aarch64-apple-darwin`）。
 - Windows 产物由 `scripts/package-windows.ps1` 生成 NSIS/MSI/便携 zip，`scripts/verify-artifacts.ps1` 校验并写 `SHA256SUMS.txt`；版本事实源是 `tauri.conf.json`，`scripts/check-versions.mjs` 保证三处一致。
 - 凭据：`keyring` 4 的默认特性 `v1` 已包含 `apple-native-keyring-store/keychain`，macOS 走 Keychain、Windows 走 Credential Manager，无需额外 feature。
 - macOS 构建：`scripts/build-macos.sh`（可选签名/公证环境变量，不在仓库保存证书）；未实机验收前不得声明已支持，smoke 清单见 `docs/superpowers/specs/2026-11-27-m6-packaging-design.md` §9.3。

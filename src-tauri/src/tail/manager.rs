@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use quickshell_core::{CommandOutput, CommandReader, SshClient};
+use klyro_core::{CommandOutput, CommandReader, SshClient};
 use tauri::ipc::Channel;
 use tokio::sync::oneshot;
 

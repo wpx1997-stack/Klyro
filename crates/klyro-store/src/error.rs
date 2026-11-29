@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-/// Errors surfaced by `quickshell-store` operations.
+/// Errors surfaced by `klyro-store` operations.
 #[derive(Debug, Error)]
 pub enum StoreError {
     /// Input failed validation (e.g. a name that is empty after trimming).

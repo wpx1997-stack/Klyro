@@ -1,4 +1,4 @@
-//! `quickshell-store` — UI-independent SQLite persistence for QuickShell.
+//! `klyro-store` — UI-independent SQLite persistence for Klyro.
 //!
 //! This crate owns the database connection, migrations, and repositories for
 //! the M1 data model (folders, sessions, forwards, settings). It does not

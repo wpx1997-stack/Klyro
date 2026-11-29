@@ -1,4 +1,4 @@
-# QuickShell 架构设计
+# Klyro 架构设计
 
 > 本文是 v1 的技术基线，配套：`docs/SPEC.md`、`docs/ROADMAP.md`。
 > UI 参照：`prototype/`。
@@ -46,7 +46,7 @@
 └───────────────┬──────────────────────────────────────┘
                 │ Rust API
 ┌───────────────▼──────────────────────────────────────┐
-│  crates/quickshell-core（UI 无关，可单独测试）          │
+│  crates/klyro-core（UI 无关，可单独测试）          │
 │  ssh/            连接、认证、PTY、exec                 │
 │  sftp/           目录、上传、下载、权限                 │
 │  forward/        本地 / 远程 / SOCKS5                  │
@@ -86,10 +86,10 @@ SSH ChannelMsg::Data { data }
 ## 3. 仓库结构
 
 ```text
-QuickShell/
+Klyro/
 ├─ Cargo.toml                 # workspace
 ├─ crates/
-│  └─ quickshell-core/        # UI 无关的 SSH/SFTP/转发/known_hosts
+│  └─ klyro-core/        # UI 无关的 SSH/SFTP/转发/known_hosts
 ├─ tools/
 │  └─ ssh-probe/              # 第一阶段 CLI 验证工具（保留为开发工具）
 ├─ src-tauri/
@@ -123,12 +123,12 @@ Cargo workspace：
 ```toml
 [workspace]
 resolver = "2"
-members = ["src-tauri", "crates/quickshell-core", "tools/ssh-probe"]
+members = ["src-tauri", "crates/klyro-core", "tools/ssh-probe"]
 ```
 
 设计原则：
 
-- `quickshell-core` 不依赖 Tauri，方便单测和 CLI 验证。
+- `klyro-core` 不依赖 Tauri，方便单测和 CLI 验证。
 - Tauri 命令很薄，只做 DTO 转换、状态、错误映射。
 - 前端 IPC 类型手写在 `src/ipc/types.ts`，与 Rust `serde` 结构一一对应。
 - `prototype/` 只作为视觉参照，不进入打包产物。
@@ -254,7 +254,7 @@ known_hosts 沿用 OpenSSH 格式文件（不存 SQLite）
 
 - Windows：Credential Manager（`keyring`）
 - macOS：Keychain（`keyring`）
-- 键名：`quickshell:session:<id>:password` / `quickshell:session:<id>:passphrase` / `quickshell:session:<id>:proxy-password`
+- 键名：keyring service `klyro`，account 为 `session:<id>:password` / `session:<id>:passphrase` / `session:<id>:proxy-password`
 
 转发运行状态不持久化：每个有活动终端的会话拥有一条按引用计数的转发主机连接；最后一个终端关闭时释放。连接相关的会话修改会停止并重建转发主机，规则在下一次连接或手动启动时生效。
 
@@ -299,7 +299,7 @@ known_hosts 沿用 OpenSSH 格式文件（不存 SQLite）
 
 ### 8.3 应用日志与可诊断性（M6）
 
-- `tauri-plugin-log` 写入 `app_log_dir/quickshell.log`，5 MB × 5 轮转；会话日志仍是独立的 20 MB × 10 轮转。
+- `tauri-plugin-log` 写入 `app_log_dir/klyro.log`，5 MB × 5 轮转；会话日志仍是独立的 20 MB × 10 轮转。
 - 前端未捕获错误经 `log_frontend` 写入同一日志（级别白名单、消息截断、无秘密）；未分类的 `CommandError` 显示“发生未知错误，请查看应用日志”。
 - 启动记录版本/平台/数据目录，panic hook 与数据库 schema 版本入日志；终端关闭记录输出字节数、时长与平均 KiB/s。
 - SFTP 列表为固定 23px 行高虚拟滚动，仅渲染视口 + 8 行 overscan；窗口计算在 `src/sftp/virtual-window.ts`，jsdom 无布局时以 600px 兜底。
@@ -322,7 +322,7 @@ known_hosts 沿用 OpenSSH 格式文件（不存 SQLite）
 ### 测试
 
 - Rust：
-  - `quickshell-core` 单测：配置校验、known_hosts、密钥解析、错误映射
+  - `klyro-core` 单测：配置校验、known_hosts、密钥解析、错误映射
   - 集成测试（`#[ignore]` + 环境变量）：真实 SSH 连接、exec、SFTP
   - `cargo fmt --check`、`cargo clippy -- -D warnings`、`cargo test`
 - 前端：

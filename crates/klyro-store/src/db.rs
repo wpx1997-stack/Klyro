@@ -13,7 +13,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/004_network.sql"),
 ];
 
-/// A handle to the QuickShell SQLite database.
+/// A handle to the Klyro SQLite database.
 pub struct Store {
     pub(crate) conn: Connection,
 }
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn rejects_a_database_from_a_newer_application() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("quickshell.db");
+        let path = dir.path().join("klyro.db");
         // Simulate a future application that has applied more migrations.
         let conn = rusqlite::Connection::open(&path).unwrap();
         conn.pragma_update(None, "user_version", 5).unwrap();
@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn migration_sets_user_version_and_is_idempotent() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("quickshell.db");
+        let path = dir.path().join("klyro.db");
         let store = Store::open(&path).unwrap();
         assert_eq!(store.schema_version().unwrap(), 4);
         drop(store);
@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn upgrading_a_v1_database_preserves_existing_data() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("quickshell.db");
+        let path = dir.path().join("klyro.db");
         {
             let conn = rusqlite::Connection::open(&path).unwrap();
             conn.execute_batch(include_str!("../migrations/001_init.sql"))
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn migration_disables_existing_session_logging() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("quickshell.db");
+        let path = dir.path().join("klyro.db");
         {
             let conn = rusqlite::Connection::open(&path).unwrap();
             conn.execute_batch(include_str!("../migrations/001_init.sql"))
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn migration_3_to_4_preserves_sessions_and_defaults_proxy_username() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("quickshell.db");
+        let path = dir.path().join("klyro.db");
         {
             let conn = rusqlite::Connection::open(&path).unwrap();
             conn.execute_batch(include_str!("../migrations/001_init.sql"))

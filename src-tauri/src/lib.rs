@@ -1,9 +1,10 @@
-//! QuickShell Tauri application entry point.
+//! Klyro Tauri application entry point.
 
 pub mod commands;
 pub mod dto;
 pub mod error;
 pub mod logging;
+pub mod migrate;
 pub mod secrets;
 pub mod services;
 pub mod sftp;
@@ -26,11 +27,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_log::Builder::new()
-                // Replace the default targets: on Windows the default
-                // `QuickShell.log` and `quickshell.log` are the same file.
+                // Replace the default targets: otherwise the default
+                // `Klyro.log` and our `klyro.log` are the same file on
+                // case-insensitive Windows.
                 .targets([tauri_plugin_log::Target::new(
                     tauri_plugin_log::TargetKind::LogDir {
-                        file_name: Some("quickshell".to_string()),
+                        file_name: Some("klyro".to_string()),
                     },
                 )])
                 .max_file_size(5 * 1024 * 1024)
@@ -48,7 +50,7 @@ pub fn run() {
                 }
             };
 
-            let store = match quickshell_store::Store::open(&paths.db) {
+            let store = match klyro_store::Store::open(&paths.db) {
                 Ok(store) => store,
                 Err(error) => {
                     show_fatal(app, format!("无法初始化数据库：{error}"));
@@ -57,7 +59,7 @@ pub fn run() {
             };
 
             log::info!(
-                "QuickShell {} starting on {}-{}; app_data={}; session_logs={}; app_logs={}",
+                "Klyro {} starting on {}-{}; app_data={}; session_logs={}; app_logs={}",
                 env!("CARGO_PKG_VERSION"),
                 std::env::consts::OS,
                 std::env::consts::ARCH,
@@ -148,6 +150,14 @@ fn resolve_paths(app: &tauri::App) -> Result<AppPaths, String> {
         .map_err(|e| format!("无法确定应用数据目录：{e}"))?;
     std::fs::create_dir_all(&app_data)
         .map_err(|e| format!("无法创建应用数据目录 {}：{e}", app_data.display()))?;
+    match migrate::migrate_legacy_data(&app_data) {
+        Ok(true) => log::info!(
+            "migrated QuickShell sessions and known_hosts into {}",
+            app_data.display()
+        ),
+        Ok(false) => {}
+        Err(error) => log::warn!("could not migrate legacy QuickShell data: {error}"),
+    }
     let logs = app_data.join("logs");
     std::fs::create_dir_all(&logs)
         .map_err(|e| format!("无法创建日志目录 {}：{e}", logs.display()))?;
@@ -158,7 +168,7 @@ fn resolve_paths(app: &tauri::App) -> Result<AppPaths, String> {
     std::fs::create_dir_all(&app_log_dir)
         .map_err(|e| format!("无法创建应用日志目录 {}：{e}", app_log_dir.display()))?;
     Ok(AppPaths {
-        db: app_data.join("quickshell.db"),
+        db: app_data.join("klyro.db"),
         known_hosts: app_data.join("known_hosts"),
         logs,
         app_data,
@@ -171,12 +181,12 @@ fn resolve_paths(app: &tauri::App) -> Result<AppPaths, String> {
 /// `blocking_show` must not run on the main thread; the async `show` here runs
 /// through the event loop, so it is safe to call from `setup`.
 fn show_fatal(app: &tauri::App, message: String) {
-    eprintln!("QuickShell 启动失败：{message}");
+    eprintln!("Klyro 启动失败：{message}");
     let handle = app.handle().clone();
     handle
         .dialog()
         .message(message)
-        .title("QuickShell")
+        .title("Klyro")
         .kind(tauri_plugin_dialog::MessageDialogKind::Error)
         .show(move |_| handle.exit(1));
 }

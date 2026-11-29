@@ -8,6 +8,7 @@
  * the same "保存" action (M2).
  */
 
+import aboutIconUrl from "../assets/klyro-icon.svg";
 import { openDialog } from "../components/dialog";
 import { createField } from "../components/field";
 import { toIpcError } from "../ipc/errors";
@@ -501,11 +502,15 @@ export function openSettingsDialog(store: AppStore): void {
     });
   });
 
+  const aboutMark = el("img", "qs-settings-about__mark");
+  aboutMark.src = aboutIconUrl;
+  aboutMark.alt = "";
+  aboutMark.setAttribute("aria-hidden", "true");
   const aboutPanel = el("div", "qs-settings__panel", [
     el("div", "qs-settings-about__brand", [
-      el("div", "qs-settings-about__mark", ["Q"]),
+      aboutMark,
       el("div", "qs-settings-about__brand-text", [
-        el("div", "qs-settings-about__name", ["QuickShell"]),
+        el("div", "qs-settings-about__name", ["Klyro"]),
         el("div", "qs-settings-about__sub", ["本地优先的 SSH 客户端"]),
       ]),
     ]),

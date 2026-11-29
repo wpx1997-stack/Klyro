@@ -2990,6 +2990,62 @@ dependencies = [
 ]
 
 [[package]]
+name = "klyro"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "dirs 6.0.0",
+ "keyring",
+ "klyro-core",
+ "klyro-store",
+ "log",
+ "russh-sftp",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-log",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "windows",
+]
+
+[[package]]
+name = "klyro-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.21.7",
+ "encoding_rs",
+ "rand 0.8.8",
+ "russh",
+ "russh-sftp",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key 0.6.7",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "klyro-store"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4299,62 +4355,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "quickshell"
-version = "1.0.0"
-dependencies = [
- "async-trait",
- "chrono",
- "dirs 6.0.0",
- "keyring",
- "log",
- "quickshell-core",
- "quickshell-store",
- "russh-sftp",
- "secrecy",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-log",
- "tempfile",
- "tokio",
- "uuid",
- "windows",
-]
-
-[[package]]
-name = "quickshell-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.21.7",
- "encoding_rs",
- "rand 0.8.8",
- "russh",
- "russh-sftp",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "ssh-key 0.6.7",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "quickshell-store"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5541,7 +5541,7 @@ name = "ssh-probe"
 version = "0.1.0"
 dependencies = [
  "clap",
- "quickshell-core",
+ "klyro-core",
  "secrecy",
  "tokio",
 ]

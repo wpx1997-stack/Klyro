@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use quickshell_core::{DirListing, RemoteEntry, TextEncoding, TextFile, TrustedHostKey};
-use quickshell_store::{
+use klyro_core::{DirListing, RemoteEntry, TextEncoding, TextFile, TrustedHostKey};
+use klyro_store::{
     AuthType, Folder, Forward, ForwardInput, ForwardType, ProxyType, Session, SessionInput, Snippet,
 };
 
@@ -288,7 +288,7 @@ impl SessionFormDto {
     ///
     /// The caller is responsible for extracting the secret fields first and
     /// passing them to the secret-planning layer.
-    pub fn into_input(self) -> Result<SessionInput, quickshell_store::StoreError> {
+    pub fn into_input(self) -> Result<SessionInput, klyro_store::StoreError> {
         let input = SessionInput {
             name: self.name,
             folder_id: self.folder_id,
@@ -326,7 +326,7 @@ impl SessionFormDto {
 
 /// Application settings are passed through unchanged: `AppSettings` is already
 /// camelCase.
-pub type AppSettingsDto = quickshell_store::AppSettings;
+pub type AppSettingsDto = klyro_store::AppSettings;
 
 /// Minimal app metadata shown in the settings "About" pane.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -423,7 +423,7 @@ pub struct ConnectSessionResult {
 pub struct RemoteEntryDto {
     pub name: String,
     pub path: String,
-    pub kind: quickshell_core::RemoteEntryKind,
+    pub kind: klyro_core::RemoteEntryKind,
     pub size: u64,
     pub modified: Option<u64>,
     pub mode: Option<u32>,
@@ -562,8 +562,8 @@ mod tests {
         SnippetDto, SnippetFormDto, TransferPlanSummary,
     };
     use crate::sftp::TransferDirection;
-    use quickshell_core::{DirListing, RemoteEntry, RemoteEntryKind, TextEncoding, TextFile};
-    use quickshell_store::{AuthType, Folder, ForwardType};
+    use klyro_core::{DirListing, RemoteEntry, RemoteEntryKind, TextEncoding, TextFile};
+    use klyro_store::{AuthType, Folder, ForwardType};
 
     #[test]
     fn connect_session_dtos_use_camel_case_fields() {
@@ -711,7 +711,7 @@ mod tests {
             user: "u".into(),
             auth_type: AuthType::Password,
             key_path: None,
-            proxy_type: quickshell_store::ProxyType::None,
+            proxy_type: klyro_store::ProxyType::None,
             proxy_host: None,
             proxy_port: None,
             proxy_username: Some("proxy-user".into()),

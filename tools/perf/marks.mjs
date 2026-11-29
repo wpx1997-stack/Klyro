@@ -3,7 +3,7 @@
  *
  * Start the app with WebView2 remote debugging first, e.g.:
  *   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9223"
- *   .\target\release\quickshell.exe
+ *   .\target\release\klyro.exe
  *
  * Usage:
  *   node tools/perf/marks.mjs [--port 9223]

@@ -9,7 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use quickshell_core::{ProgressFn, RemoteEntryKind, SftpClient, TransferCancel};
+use klyro_core::{ProgressFn, RemoteEntryKind, SftpClient, TransferCancel};
 use tauri::ipc::Channel;
 
 use crate::error::CommandError;
@@ -367,7 +367,7 @@ async fn run_upload_files(
                     },
                 );
             }
-            Err(quickshell_core::CoreError::SftpCancelled) => {
+            Err(klyro_core::CoreError::SftpCancelled) => {
                 if cancel.is_cancelled() {
                     return Ok(TaskOutcome::Cancelled);
                 }
@@ -502,7 +502,7 @@ async fn run_download_files(
                     },
                 );
             }
-            Err(quickshell_core::CoreError::SftpCancelled) => {
+            Err(klyro_core::CoreError::SftpCancelled) => {
                 if cancel.is_cancelled() {
                     return Ok(TaskOutcome::Cancelled);
                 }
@@ -1016,7 +1016,7 @@ mod tests {
         .expect("the transfer must report progress before cancellation");
     }
 
-    async fn assert_no_temp_files(client: &quickshell_core::SftpClient, dir: &str) {
+    async fn assert_no_temp_files(client: &klyro_core::SftpClient, dir: &str) {
         let listing = client.list_dir(dir).await.unwrap();
         assert!(
             listing
@@ -1040,7 +1040,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires a live sshd on 127.0.0.1:2222 (qs/qs-test)"]
     async fn live_file_cancel_queued_active_and_task() {
-        use quickshell_core::{
+        use klyro_core::{
             AuthMethod, ConnectConfig, KnownHosts, SftpClient, SshClient, TransferCancel,
             join_remote,
         };

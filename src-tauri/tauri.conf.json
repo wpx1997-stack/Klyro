@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "QuickShell",
+  "productName": "Klyro",
   "version": "1.0.0",
-  "identifier": "com.quickshell.desktop",
+  "identifier": "com.klyro.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "withGlobalTauri": false,
     "windows": [
       {
-        "title": "QuickShell",
+        "title": "Klyro",
         "width": 1200,
         "height": 800,
         "minWidth": 1000,
@@ -30,11 +30,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "QuickShell",
-    "copyright": "Copyright © 2026 QuickShell",
+    "publisher": "Klyro",
+    "copyright": "Copyright © 2026 Klyro",
     "category": "DeveloperTool",
     "shortDescription": "Fast, modern SSH and SFTP desktop client",
-    "longDescription": "QuickShell is a local-first SSH/SFTP desktop client with a real terminal, SFTP workspace, port forwarding and jump hosts.",
+    "longDescription": "Klyro is a local-first SSH/SFTP desktop client with a real terminal, SFTP workspace, port forwarding and jump hosts.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

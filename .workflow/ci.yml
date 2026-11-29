@@ -1,5 +1,5 @@
 name: ci
-displayName: QuickShell CI
+displayName: Klyro CI
 triggers:
   push:
     branches:

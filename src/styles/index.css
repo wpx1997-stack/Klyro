@@ -1,5 +1,5 @@
 /*
- * QuickShell — single stylesheet entry point.
+ * Klyro — single stylesheet entry point.
  *
  * Cascade layer order is fixed here and must not change:
  *   reset < tokens < theme < base < components < vendor < views < utilities

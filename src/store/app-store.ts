@@ -1,5 +1,5 @@
 /**
- * QuickShell application store — a small, framework-free state container.
+ * Klyro application store — a small, framework-free state container.
  *
  * Owns the loaded folders/sessions/settings plus view state (filter, search,
  * view mode) and loading/error/connection/credential flags. Views subscribe

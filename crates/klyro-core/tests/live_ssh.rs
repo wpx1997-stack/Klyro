@@ -1,5 +1,5 @@
 use base64::Engine;
-use quickshell_core::{
+use klyro_core::{
     encode_text, join_remote, AuthMethod, CommandOutput, ConnectConfig, ConnectionChain, CoreError,
     CwdParser, KnownHosts, ProgressFn, ProxyConfig, ProxyKind, RemoteEntryKind, SshClient,
     TerminalOutput, TerminalReader, TextEncoding, TransferCancel, CWD_WATCH_COMMAND,
@@ -1708,7 +1708,7 @@ async fn command_reader_streams_stdout() {
 }
 
 async fn read_watch_path(
-    watch: &mut quickshell_core::CommandReader,
+    watch: &mut klyro_core::CommandReader,
     parser: &mut CwdParser,
     predicate: impl Fn(&str) -> bool,
 ) -> String {

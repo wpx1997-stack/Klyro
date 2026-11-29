@@ -1,5 +1,5 @@
 /*
- * QuickShell — session editor view.
+ * Klyro — session editor view.
  *
  * M1 renders the basic, network, forwarding and terminal tabs. Forwarding is
  * stored only; the terminal arrives in M2. All colors come from semantic theme

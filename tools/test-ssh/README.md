@@ -1,6 +1,6 @@
 # 一次性 SSH 测试服务器
 
-`ssh-probe` 和 `quickshell-core` 的 live 测试需要一个可丢弃的 SSH 服务器。
+`ssh-probe` 和 `klyro-core` 的 live 测试需要一个可丢弃的 SSH 服务器。
 本仓库不使用 Docker，也不要求安装 Docker。Windows 上推荐使用已安装的 WSL2 Ubuntu；
 如果本机没有 WSL，可以用自己的测试虚拟机或测试服务器。
 
@@ -49,14 +49,14 @@ echo 'qs:qs-test' | sudo chpasswd
 
 ```powershell
 New-Item -ItemType Directory -Force .tmp | Out-Null
-ssh-keygen -t ed25519 -N '""' -f .tmp/qs_test_key -C quickshell-test
+ssh-keygen -t ed25519 -N '""' -f .tmp/qs_test_key -C klyro-test
 ```
 
 在 WSL 中把公钥加入测试用户：
 
 ```bash
 sudo mkdir -p /home/qs/.ssh
-cat /mnt/d/workspace/QuickShell/.tmp/qs_test_key.pub | sudo tee -a /home/qs/.ssh/authorized_keys
+cat /mnt/d/workspace/Klyro/.tmp/qs_test_key.pub | sudo tee -a /home/qs/.ssh/authorized_keys
 sudo chown -R qs:qs /home/qs/.ssh
 sudo chmod 700 /home/qs/.ssh
 sudo chmod 600 /home/qs/.ssh/authorized_keys
@@ -85,13 +85,13 @@ $env:QS_TEST_SSH_USER="qs"
 $env:QS_TEST_SSH_PASSWORD="qs-test"
 $env:QS_TEST_SSH_KEY_PATH="$PWD\.tmp\qs_test_key"
 
-cargo test -p quickshell-core --test live_ssh -- --ignored --test-threads=1
+cargo test -p klyro-core --test live_ssh -- --ignored --test-threads=1
 ```
 
 终端相关的 live 测试可单独跑：
 
 ```powershell
-cargo test -p quickshell-core --test live_ssh terminal_ -- --ignored --test-threads=1
+cargo test -p klyro-core --test live_ssh terminal_ -- --ignored --test-threads=1
 ```
 
 ## 6. 终端手工验收（M2）
@@ -100,7 +100,7 @@ cargo test -p quickshell-core --test live_ssh terminal_ -- --ignored --test-thre
 
 ```powershell
 npm run tauri build -- --debug --no-bundle
-.\target\debug\quickshell.exe
+.\target\debug\klyro.exe
 ```
 
 在 App 中新建/打开密码或公钥会话后，可在真实 PTY 中执行：
@@ -137,8 +137,8 @@ $env:QS_TEST_SSH_USER="qs"
 $env:QS_TEST_SSH_PASSWORD="qs-test"
 $env:QS_TEST_SSH_KEY_PATH="$PWD\.tmp\qs_test_key"
 
-cargo test -p quickshell-core --test live_ssh sftp_ -- --ignored --test-threads=1
-cargo test -p quickshell sftp:: -- --ignored --test-threads=1
+cargo test -p klyro-core --test live_ssh sftp_ -- --ignored --test-threads=1
+cargo test -p klyro sftp:: -- --ignored --test-threads=1
 ```
 
 第二条命令里的 Tauri live 测试读取 `QS_TEST_SSH_*`（未设置时回退到
@@ -150,7 +150,7 @@ cargo test -p quickshell sftp:: -- --ignored --test-threads=1
 
 ```powershell
 npm run tauri build -- --debug --no-bundle
-.\target\debug\quickshell.exe
+.\target\debug\klyro.exe
 ```
 
 打开一个真实 SFTP 会话后确认：
@@ -204,11 +204,11 @@ $env:QS_TEST_SSH_USER="qs"
 $env:QS_TEST_SSH_PASSWORD="qs-test"
 
 # 跳板链 + HTTP/SOCKS5 代理认证
-cargo test -p quickshell-core --test live_ssh jump_chain -- --ignored --nocapture --test-threads=1
-cargo test -p quickshell-core --test live_ssh proxy -- --ignored --nocapture --test-threads=1
+cargo test -p klyro-core --test live_ssh jump_chain -- --ignored --nocapture --test-threads=1
+cargo test -p klyro-core --test live_ssh proxy -- --ignored --nocapture --test-threads=1
 
 # 转发管理器：本地/SOCKS5/远程转发
-cargo test -p quickshell services::forwards::tests::live_ -- --ignored --nocapture --test-threads=1
+cargo test -p klyro services::forwards::tests::live_ -- --ignored --nocapture --test-threads=1
 ```
 
 代理测试会在 `127.0.0.1` 启动一次性 HTTP CONNECT / SOCKS5 代理并验证认证；远程转发测试要求 WSL localhost 转发可用（必要时改用 `wsl hostname -I`）。

@@ -1,14 +1,14 @@
-﻿# QuickShell 内存采集
+﻿# Klyro 内存采集
 #
 # 在应用打开并稳定运行后执行：
 #   powershell -ExecutionPolicy Bypass -File tools/perf/memory.ps1
-# 指定进程名（默认 QuickShell）：
-#   powershell -ExecutionPolicy Bypass -File tools/perf/memory.ps1 -ProcessName quickshell
+# 指定进程名（默认 Klyro）：
+#   powershell -ExecutionPolicy Bypass -File tools/perf/memory.ps1 -ProcessName klyro
 #
 # 输出主进程、WebView2 渲染/GPU 子进程及合计工作集（MB）；口径为工作集
 # （WorkingSet64），不是私有字节。任务管理器「内存」列与此口径接近但不完全相同。
 
-param([string]$ProcessName = "QuickShell")
+param([string]$ProcessName = "Klyro")
 
 $ErrorActionPreference = "Stop"
 $toMb = { param($bytes) if ($null -eq $bytes) { 0 } else { [math]::Round($bytes / 1MB, 1) } }
@@ -21,7 +21,7 @@ if ($mainProcesses.Count -eq 0) {
 
 $webviewProcesses = @(
     Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like "*com.quickshell.desktop*EBWebView*" }
+        Where-Object { $_.CommandLine -like "*com.klyro.desktop*EBWebView*" }
 )
 
 $mainWorkingSet = 0

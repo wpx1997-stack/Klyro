@@ -11,8 +11,8 @@ use std::sync::Mutex;
 
 use secrecy::{ExposeSecret, SecretString};
 
-/// The fixed `keyring` service under which all QuickShell credentials live.
-const SERVICE: &str = "quickshell";
+/// The fixed `keyring` service under which all Klyro credentials live.
+const SERVICE: &str = "klyro";
 
 /// Human-readable, non-secret message for credential-store failures.
 const UNAVAILABLE: &str = "系统凭据库不可用";

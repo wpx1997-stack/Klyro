@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use quickshell_core::{IncomingTunnel, SshClient, read_request, write_failure, write_success};
-use quickshell_store::{Forward, ForwardType};
+use klyro_core::{IncomingTunnel, SshClient, read_request, write_failure, write_success};
+use klyro_store::{Forward, ForwardType};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
@@ -74,7 +74,7 @@ pub trait ForwardTransport: Send + Sync {
         &self,
         host: &str,
         port: u16,
-    ) -> Result<Box<dyn quickshell_core::AsyncStream>, CommandError>;
+    ) -> Result<Box<dyn klyro_core::AsyncStream>, CommandError>;
     async fn tcpip_forward(&self, bind: &str, port: u16) -> Result<u32, CommandError>;
     async fn cancel_tcpip_forward(&self, bind: &str, port: u16) -> Result<(), CommandError>;
     fn take_incoming_tunnels(&self) -> Option<mpsc::UnboundedReceiver<IncomingTunnel>>;
@@ -87,7 +87,7 @@ impl ForwardTransport for SshClient {
         &self,
         host: &str,
         port: u16,
-    ) -> Result<Box<dyn quickshell_core::AsyncStream>, CommandError> {
+    ) -> Result<Box<dyn klyro_core::AsyncStream>, CommandError> {
         SshClient::direct_tcpip(self, host, port)
             .await
             .map_err(CommandError::from_core)
@@ -118,7 +118,7 @@ fn network_host(host: &str) -> &str {
     host.trim().trim_start_matches('[').trim_end_matches(']')
 }
 
-fn remote_forward_error(bind: &str, port: u16, error: quickshell_core::CoreError) -> CommandError {
+fn remote_forward_error(bind: &str, port: u16, error: klyro_core::CoreError) -> CommandError {
     CommandError::new(
         "forward",
         format!("远端端口转发失败（{bind}:{port}）：{error}"),
@@ -1188,11 +1188,11 @@ mod tests {
     use crate::error::CommandError;
     use crate::services::connection::ConnectionPlan;
     use async_trait::async_trait;
-    use quickshell_core::{
+    use klyro_core::{
         AsyncStream, AuthMethod, ConnectConfig, ConnectionChain, CoreError, IncomingTunnel,
         KnownHosts,
     };
-    use quickshell_store::{Forward, ForwardType};
+    use klyro_store::{Forward, ForwardType};
     use secrecy::SecretString;
     use std::collections::{HashMap, HashSet};
     use std::sync::atomic::{AtomicBool, Ordering};

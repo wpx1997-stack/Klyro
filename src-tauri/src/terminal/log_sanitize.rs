@@ -124,8 +124,8 @@ mod tests {
     #[test]
     fn keeps_header_lines() {
         assert_eq!(
-            sanitize_log_bytes(b"# QuickShell\n# host: x\noutput\n"),
-            "# QuickShell\n# host: x\noutput\n"
+            sanitize_log_bytes(b"# Klyro\n# host: x\noutput\n"),
+            "# Klyro\n# host: x\noutput\n"
         );
     }
 }

@@ -16,7 +16,7 @@ pub mod window;
 
 use std::sync::Arc;
 
-use quickshell_store::Store;
+use klyro_store::Store;
 
 use crate::error::CommandError;
 use crate::state::AppState;

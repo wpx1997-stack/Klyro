@@ -11,8 +11,8 @@
 use secrecy::SecretString;
 use uuid::Uuid;
 
-use quickshell_store::Store;
-use quickshell_store::{AuthType, Forward, ForwardInput, Session, SessionInput, StoreError};
+use klyro_store::Store;
+use klyro_store::{AuthType, Forward, ForwardInput, Session, SessionInput, StoreError};
 
 use crate::dto::{CredentialState, SessionDto, SessionFormDto, to_session_dto};
 use crate::error::CommandError;
@@ -407,7 +407,7 @@ fn compensation_failure(action: &str, id: &str, primary_code: &str) -> CommandEr
 
 /// Whether a saved session should own a proxy-password credential.
 fn proxy_auth_enabled(input: &SessionInput) -> bool {
-    input.proxy_type != quickshell_store::ProxyType::None
+    input.proxy_type != klyro_store::ProxyType::None
         && input
             .proxy_username
             .as_deref()
@@ -416,7 +416,7 @@ fn proxy_auth_enabled(input: &SessionInput) -> bool {
 
 /// Whether a stored session already has an active proxy username.
 fn session_has_proxy_auth(session: &Session) -> bool {
-    session.proxy_type != quickshell_store::ProxyType::None
+    session.proxy_type != klyro_store::ProxyType::None
         && session
             .proxy_username
             .as_deref()
@@ -528,7 +528,7 @@ mod tests {
             user: "deploy".into(),
             auth_type: AuthType::Password,
             key_path: None,
-            proxy_type: quickshell_store::ProxyType::None,
+            proxy_type: klyro_store::ProxyType::None,
             proxy_host: None,
             proxy_port: None,
             proxy_username: None,
@@ -792,7 +792,7 @@ mod tests {
         let mut store = Store::open(dir.path().join("qs.db")).unwrap();
         let vault = MemoryCredentialStore::default();
         let mut form = sample_form();
-        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_type = klyro_store::ProxyType::Http;
         form.proxy_host = Some("proxy.local".into());
         form.proxy_port = Some(3128);
         form.proxy_username = Some("proxy-user".into());
@@ -830,7 +830,7 @@ mod tests {
             ..Default::default()
         };
         let mut form = sample_form();
-        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_type = klyro_store::ProxyType::Http;
         form.proxy_host = Some("proxy.local".into());
         form.proxy_port = Some(3128);
         form.proxy_username = Some("proxy-user".into());
@@ -895,7 +895,7 @@ mod tests {
         let mut form = sample_form();
         form.password = None;
         form.forwards = vec![crate::dto::ForwardFormDto {
-            r#type: quickshell_store::ForwardType::Local,
+            r#type: klyro_store::ForwardType::Local,
             bind: "127.0.0.1".into(),
             local_port: 3306,
             remote_host: Some("db.internal".into()),
@@ -906,7 +906,7 @@ mod tests {
         assert!(outcome.network_changed);
 
         let mut form = sample_form();
-        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_type = klyro_store::ProxyType::Http;
         form.proxy_host = Some("proxy.local".into());
         form.proxy_port = Some(3128);
         let outcome = update(&mut store, &vault, &created.id, form).unwrap();
@@ -1134,7 +1134,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let vault = MemoryCredentialStore::default();
         let mut form = sample_form();
-        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_type = klyro_store::ProxyType::Http;
         form.proxy_host = Some("proxy.local".into());
         form.proxy_port = Some(3128);
         form.proxy_username = Some("proxy-user".into());
@@ -1163,7 +1163,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let vault = MemoryCredentialStore::default();
         let mut form = sample_form();
-        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_type = klyro_store::ProxyType::Http;
         form.proxy_host = Some("proxy.local".into());
         form.proxy_port = Some(3128);
         form.proxy_username = Some("proxy-user".into());
@@ -1171,7 +1171,7 @@ mod tests {
         let created = create(&mut store, &vault, form).unwrap();
 
         let mut form = sample_form();
-        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_type = klyro_store::ProxyType::Http;
         form.proxy_host = Some("proxy.local".into());
         form.proxy_port = Some(3128);
         form.proxy_username = Some("proxy-user".into());
@@ -1187,7 +1187,7 @@ mod tests {
         );
 
         let mut form = sample_form();
-        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_type = klyro_store::ProxyType::Http;
         form.proxy_host = Some("proxy.local".into());
         form.proxy_port = Some(3128);
         form.proxy_username = Some("proxy-user".into());
@@ -1271,7 +1271,7 @@ mod tests {
         );
 
         let mut form = sample_form();
-        form.proxy_type = quickshell_store::ProxyType::Http;
+        form.proxy_type = klyro_store::ProxyType::Http;
         form.proxy_host = Some("proxy.local".into());
         form.proxy_port = Some(3128);
         form.proxy_username = Some("proxy-user".into());

@@ -121,7 +121,7 @@ export interface TerminalControllerOptions {
   createTabId?: (result: ConnectSessionResult) => string;
 }
 
-/** Backend PTY limits (`normalize_terminal_size` in quickshell-core). */
+/** Backend PTY limits (`normalize_terminal_size` in klyro-core). */
 const MIN_TERMINAL_SIZE = 2;
 const MAX_TERMINAL_SIZE = 500;
 

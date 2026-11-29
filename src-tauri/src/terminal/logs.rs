@@ -66,7 +66,7 @@ pub struct SessionLogContext {
 }
 
 impl SessionLogContext {
-    pub fn from_session(session: &quickshell_store::Session) -> Self {
+    pub fn from_session(session: &klyro_store::Session) -> Self {
         SessionLogContext {
             session_id: session.id.clone(),
             name: session.name.clone(),
@@ -78,7 +78,7 @@ impl SessionLogContext {
 
     fn header(&self) -> String {
         format!(
-            "# QuickShell 会话日志\n\
+            "# Klyro 会话日志\n\
              # 会话: {}\n\
              # 主机: {}@{}:{}\n\
              # 开始: {}\n\
@@ -422,7 +422,7 @@ mod tests {
         let path = root.path().join("s-1").join(status.file_name.unwrap());
         let text = tokio::fs::read_to_string(path).await.unwrap();
         assert!(text.contains("生产服务器"));
-        assert!(text.contains("QuickShell 会话日志"));
+        assert!(text.contains("Klyro 会话日志"));
     }
 
     #[tokio::test]
@@ -483,7 +483,7 @@ mod tests {
             .join("s-1")
             .join(paused.file_name.expect("file name"));
         let text = tokio::fs::read_to_string(path).await.unwrap();
-        assert!(text.contains("QuickShell 会话日志"));
+        assert!(text.contains("Klyro 会话日志"));
     }
 
     #[tokio::test]

@@ -12,7 +12,7 @@
 | --- | --- |
 | 可执行文件大小 | 12.4 MB |
 | 进程启动 → 窗口标题出现 | 约 404 ms |
-| QuickShell 主进程工作集 | 约 29.5 MB |
+| Klyro 主进程工作集 | 约 29.5 MB |
 | WebView2 子进程工作集合计（6 个进程） | 约 334 MB |
 | 上述进程工作集合计 | 约 364 MB |
 
@@ -33,7 +33,7 @@
 | 可执行文件大小 | 26.5 MB |
 | 进程启动 → 页面目标可用 | 650–677 ms |
 | 进程启动 → 首屏可交互 | 744–765 ms |
-| QuickShell 主进程工作集 | 32.5–32.6 MB |
+| Klyro 主进程工作集 | 32.5–32.6 MB |
 | WebView2 子进程工作集合计（6 个进程） | 358.7–364.8 MB |
 | 上述进程工作集合计 | 约 391–397 MB |
 
@@ -52,8 +52,8 @@ WebView2 子进程合计增加约 25–30 MB，量级仍由 WebView2 多进程�
 一次性 WSL OpenSSH `127.0.0.1:2222`（用户 `qs`，公钥认证）。
 测量窗口 1200 × 800，单个终端标签，PTY 约 145 × 29；App 为新启动、仅打开一个会话。
 内存按 `msedgewebview2.exe` 命令行中的
-`--user-data-dir=...\com.quickshell.desktop\EBWebView` 过滤，排除系统里其他
-WebView2 应用（如 SearchHost）的进程；QuickShell 的 WebView2 共 6 个进程。
+`--user-data-dir=...\com.klyro.desktop\EBWebView` 过滤，排除系统里其他
+WebView2 应用（如 SearchHost）的进程；Klyro 的 WebView2 共 6 个进程。
 
 ### 输出链路
 
@@ -80,8 +80,8 @@ base64 后实际终端输出约 13.7 MiB（14,351,216 字节，含命令回显�
 | 流式期间 CDP 往返延迟 | 中位 2 ms，最大 93 ms（8 次采样） |
 | 流式期间输入 | 在约 0.8 s 注入 `touch /tmp/...`，命令正常执行，shell 未冻结 |
 | 流式期间滚动（另一轮同参数单独测量） | 滚轮可移动 xterm 自定义滚动条（底部 y=716 → 顶部 y=98）；输出早期自动滚动可能抢占滚轮，但 UI 不冻结 |
-| QuickShell 主进程工作集 | 37.6–46.2 MB |
-| QuickShell WebView2 子进程合计（6 个） | 约 419.7–522.3 MB，均值约 501 MB |
+| Klyro 主进程工作集 | 37.6–46.2 MB |
+| Klyro WebView2 子进程合计（6 个） | 约 419.7–522.3 MB，均值约 501 MB |
 | 空闲 / 输出期间内存 | 空闲快照约 428 MB；输出采样 419.7–522.3 MB；相对采样最小值峰值增量约 103 MB（相对空闲快照约 +94 MB，差异来自采样波动） |
 
 **说明：** 这是 debug 构建 + 一次性 WSL 环境的数据，包含 WebView2 多进程与
@@ -134,33 +134,33 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 ## M6 · 打包与 release 性能（2026-11-28，部分）
 
 **环境：** Intel Core i7-1360P / 31.6 GB RAM；Windows 11 家庭版 build 26300
-（开发机，非干净 VM）；WebView2 Runtime 158.0.4370.45；release 构建（1.0.0 RC）。
-启动测量直接运行 `target/release/quickshell.exe`（未安装），通过 CDP 读取
+（开发机，非干净 VM）；WebView2 Runtime 158.0.4370.45；release 构建（1.0.0）。
+启动测量直接运行 `target/release/klyro.exe`（未安装），通过 CDP 读取
 `qs:boot:interactive`；安装包由 `scripts/package-windows.ps1` 生成。
 
 ### 启动（5 次）
 
 | 指标 | 结果 |
 | --- | --- |
-| 进程创建 → 首屏可交互（秒表 + `qs:boot:interactive`） | 363.0 / 364.0 / 370.6 / 407.0 / 430.3 ms |
-| 中位数 | **370.6 ms**（SPEC 目标 ≤ 1 s，达标） |
-| 范围 | 363.0–430.3 ms |
+| 进程创建 → 首屏可交互（秒表 + `qs:boot:interactive`） | 368.2 / 373.2 / 373.6 / 401.5 / 434.1 ms |
+| 中位数 | **373.6 ms**（SPEC 目标 ≤ 1 s，达标） |
+| 范围 | 368.2–434.1 ms |
 
-复现命令：`node tools/perf/startup.mjs target/release/quickshell.exe --runs 5`。
-数据来自最终 1.0.0 RC release 产物（含独立审查修复与图标替换）。
+复现命令：`node tools/perf/startup.mjs target/release/klyro.exe --runs 5`。
+数据来自最终 1.0.0 release 产物（含独立审查修复与 Klyro 品牌切换）。
 
-### 安装包（1.0.0 RC）
+### 安装包（1.0.0）
 
 | 产物 | 大小 |
 | --- | --- |
-| `QuickShell_1.0.0_x64-setup.exe`（NSIS，currentUser） | 4.0 MB（4,215,053 B） |
-| `QuickShell_1.0.0_x64_zh-CN.msi` | 5.6 MB（5,828,608 B） |
-| `QuickShell_1.0.0_x64_en-US.msi` | 5.6 MB（5,832,704 B） |
-| `QuickShell_1.0.0_portable_x64.zip` | 5.3 MB（5,525,830 B） |
+| `Klyro_1.0.0_x64-setup.exe`（NSIS，currentUser） | 4.0 MB（4,208,102 B） |
+| `Klyro_1.0.0_x64_zh-CN.msi` | 5.6 MB（5,832,704 B） |
+| `Klyro_1.0.0_x64_en-US.msi` | 5.6 MB（5,836,800 B） |
+| `Klyro_1.0.0_portable_x64.zip` | 5.3 MB（5,519,816 B） |
 
 静态核对：生成的 `installer.nsi` 中 `INSTALLMODE "currentUser"` 对应
 `RequestExecutionLevel user`（不触发 UAC），版本资源为 `1.0.0`；便携 zip 内含
-`QuickShell.exe` 与 `便携版说明.txt`；同目录 `SHA256SUMS.txt` 由
+`Klyro.exe` 与 `便携版说明.txt`；同目录 `SHA256SUMS.txt` 由
 `scripts/verify-artifacts.ps1` 生成。
 
 ### 内存（空载基线，非验收）
@@ -169,18 +169,18 @@ npx vitest run src/sftp/perf-5000.test.ts --reporter=verbose
 
 | 指标 | 结果 |
 | --- | --- |
-| QuickShell 主进程工作集 | 29.2 MB |
-| WebView2 子进程合计（6 个） | 354.0 MB |
-| 总计 | **383.3 MB** |
+| Klyro 主进程工作集 | 27.2 MB |
+| WebView2 子进程合计（6 个） | 380.4 MB |
+| 总计 | **407.5 MB** |
 
 **结论：** 产品决定保留 SPEC 的 250 MB 目标，并明确记录为**未达标**；10 会话内存
-本轮不做 live 验收。空载基线已达 383.3 MB，其中 WebView2 固定多进程开销占 354.0 MB，
+本轮不做 live 验收。空载基线已达 407.5 MB，其中 WebView2 固定多进程开销占 380.4 MB，
 与 M1/M2 的 debug 空载量级一致（约 391–397 MB）。按设计 §4.3，不使用
 `--single-process` 凑数字；优化另行规划。
 
 **日志核对：** 修复 `tauri-plugin-log` 默认目标与自定义 `LogDir` 目标在 Windows
-上写同一文件的问题后，最终构建连续启动 5 次，每条启动日志只出现一次；本机历史
-文件名为 `QuickShell.log`（修复前创建），全新机器的文件名为 `quickshell.log`。
+上写同一文件的问题后，最终构建连续启动 5 次，每条启动日志只出现一次；日志文件为
+`%LOCALAPPDATA%\com.klyro.desktop\logs\klyro.log`，首次启动记录了数据迁移。
 
 ### 按产品决定不验收（2026-11-28）
 

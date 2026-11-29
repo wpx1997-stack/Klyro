@@ -1,5 +1,5 @@
 /**
- * QuickShell — small DOM construction helpers shared by shell, views and
+ * Klyro — small DOM construction helpers shared by shell, views and
  * components. No framework, no colors: all styling lives in CSS.
  */
 

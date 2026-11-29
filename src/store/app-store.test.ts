@@ -538,8 +538,8 @@ describe("AppStore", () => {
   it("delegates getAppInfo to the injected API", async () => {
     const info = {
       version: "1.2.3",
-      appDataDir: "C:\\Users\\test\\AppData\\Roaming\\quickshell",
-      appLogDir: "C:\\Users\\test\\AppData\\Local\\quickshell\\logs",
+      appDataDir: "C:\\Users\\test\\AppData\\Roaming\\com.klyro.desktop",
+      appLogDir: "C:\\Users\\test\\AppData\\Local\\com.klyro.desktop\\logs",
     };
     const getAppInfo = vi.fn(async () => info);
     const store = new AppStore(makeApi({ getAppInfo }));

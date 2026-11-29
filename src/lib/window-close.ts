@@ -59,7 +59,7 @@ export interface WindowCloseGuardOptions {
 /** The M2 window-exit confirmation shown when terminals are still open. */
 export function confirmWindowClose(): Promise<boolean> {
   return confirmDialog({
-    title: "退出 QuickShell",
+    title: "退出 Klyro",
     message: "仍有终端连接处于活动状态，确定退出？",
     detail: "退出后所有终端连接将断开，未保存的终端状态不会保留。",
     confirmLabel: "退出",

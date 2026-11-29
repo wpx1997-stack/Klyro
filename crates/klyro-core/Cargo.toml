@@ -1,5 +1,5 @@
 [package]
-name = "quickshell-core"
+name = "klyro-core"
 version = "0.1.0"
 edition = "2021"
 

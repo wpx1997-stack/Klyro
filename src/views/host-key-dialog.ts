@@ -35,7 +35,7 @@ export function openHostKeyDialog(options: HostKeyDialogOptions): void {
   const warning = el("div", "qs-host-key__warning", [
     icon("i-alert-triangle"),
     el("span", undefined, [
-      "只在你确认这是目标服务器时继续。首次信任会把该密钥写入 QuickShell 的 known_hosts。",
+      "只在你确认这是目标服务器时继续。首次信任会把该密钥写入 Klyro 的 known_hosts。",
     ]),
   ]);
 
@@ -59,7 +59,7 @@ export function openHostKeyDialog(options: HostKeyDialogOptions): void {
 
   const dialog = openDialog({
     title: "未知主机密钥",
-    description: "QuickShell 还没有见过这台服务器的密钥。",
+    description: "Klyro 还没有见过这台服务器的密钥。",
     iconId: "i-shield",
     body,
     footer,

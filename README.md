@@ -1,10 +1,12 @@
-# QuickShell
+# Klyro
 
 一个为个人工作流设计的现代化 SSH GUI 客户端：快速、克制、中文优先，把会话、远端文件和终端放在同一个窗口里。
 
+从 QuickShell 升级：首次启动会把旧数据目录中的会话库与 `known_hosts` 复制到 Klyro；已保存的密码不会迁移，需要重新输入。历史设计与计划文档写于 QuickShell 时期，保留原名。
+
 ## 当前阶段
 
-- M0 已完成（2026-11-23）：Rust/MSVC 工具链、Tauri 2 桌面壳、`quickshell-core`
+- M0 已完成（2026-11-23）：Rust/MSVC 工具链、Tauri 2 桌面壳、`klyro-core`
   （密码/公钥认证、known_hosts、命令执行、SFTP 目录读取）和 `ssh-probe` CLI。
 - M1 已完成（2026-11-24）：SQLite 会话/分组/设置存储、Windows Credential Manager
   凭据、会话管理首屏与分组树、会话编辑器、真实连接测试与主机指纹确认、
@@ -67,16 +69,16 @@ Rust live SSH/SFTP/终端测试默认 ignored。按 [`tools/test-ssh/README.md`]
 启动一次性 WSL sshd，并设置 `QS_TEST_SSH_*` 后单独运行，例如：
 
 ```powershell
-cargo test -p quickshell-core --test live_ssh -- --ignored --test-threads=1
+cargo test -p klyro-core --test live_ssh -- --ignored --test-threads=1
 ```
 
 ## 目录结构
 
 ```text
-QuickShell/
+Klyro/
 ├─ prototype/    纯前端原型（不参与正式构建）
 ├─ docs/         规格、架构、路线、实施计划
-├─ crates/       Rust 库（quickshell-core + quickshell-store）
+├─ crates/       Rust 库（klyro-core + klyro-store）
 ├─ tools/        ssh-probe 等开发工具
 ├─ src/          正式前端（TypeScript / Vite）
 └─ src-tauri/    Tauri 2 桌面壳

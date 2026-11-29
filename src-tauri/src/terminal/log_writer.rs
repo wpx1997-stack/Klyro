@@ -187,7 +187,7 @@ mod tests {
     async fn writes_header_and_chunks() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("one.log");
-        let writer = SessionLogWriter::create(path.clone(), "# QuickShell\n".into())
+        let writer = SessionLogWriter::create(path.clone(), "# Klyro\n".into())
             .await
             .unwrap();
 
@@ -196,7 +196,7 @@ mod tests {
 
         assert!(!result.failed);
         let text = tokio::fs::read_to_string(&path).await.unwrap();
-        assert!(text.contains("# QuickShell"));
+        assert!(text.contains("# Klyro"));
         assert!(text.contains("hello"));
     }
 

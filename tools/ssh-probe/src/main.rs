@@ -1,14 +1,12 @@
 use clap::{ArgGroup, Parser};
-use quickshell_core::{
-    AuthMethod, ConnectConfig, CoreError, KnownHosts, RemoteEntryKind, SshClient,
-};
+use klyro_core::{AuthMethod, ConnectConfig, CoreError, KnownHosts, RemoteEntryKind, SshClient};
 use secrecy::SecretString;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Debug, Parser)]
-#[command(name = "ssh-probe", about = "QuickShell SSH/SFTP 验收工具")]
+#[command(name = "ssh-probe", about = "Klyro SSH/SFTP 验收工具")]
 #[command(group(
     ArgGroup::new("auth")
         .required(true)

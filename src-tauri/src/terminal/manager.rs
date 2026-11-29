@@ -6,7 +6,7 @@ use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use quickshell_core::SshClient;
+use klyro_core::SshClient;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::error::CommandError;

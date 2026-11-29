@@ -9,10 +9,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use quickshell_core::{
+use klyro_core::{
     AuthMethod, ConnectConfig, ConnectionChain, KnownHosts, ProxyConfig, ProxyKind, SshClient,
 };
-use quickshell_store::{AuthType, Forward, ProxyType, Session, Store};
+use klyro_store::{AuthType, Forward, ProxyType, Session, Store};
 use secrecy::SecretString;
 
 use crate::dto::{TestConnectionRequest, TestConnectionResult};
@@ -105,7 +105,7 @@ pub async fn resolve_saved_plan(
             let mut jumps = Vec::with_capacity(target.jump_sessions.len());
             for jump_id in &target.jump_sessions {
                 let jump = store.get_session(jump_id).map_err(|error| {
-                    if matches!(error, quickshell_store::StoreError::NotFound) {
+                    if matches!(error, klyro_store::StoreError::NotFound) {
                         CommandError::new("invalid_input", "跳板机会话不存在")
                     } else {
                         CommandError::from(error)
@@ -152,7 +152,7 @@ pub async fn resolve_test_plan(
                     ));
                 }
                 let jump = store.get_session(jump_id).map_err(|error| {
-                    if matches!(error, quickshell_store::StoreError::NotFound) {
+                    if matches!(error, klyro_store::StoreError::NotFound) {
                         CommandError::new("invalid_input", "跳板机会话不存在")
                     } else {
                         CommandError::from(error)
@@ -494,8 +494,8 @@ mod tests {
     use crate::vault::{
         CredentialStore, MemoryCredentialStore, passphrase_account, password_account,
     };
-    use quickshell_core::{AuthMethod, CoreError, KnownHosts};
-    use quickshell_store::{AuthType, ProxyType, Store};
+    use klyro_core::{AuthMethod, CoreError, KnownHosts};
+    use klyro_store::{AuthType, ProxyType, Store};
     use secrecy::{ExposeSecret, SecretString};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, OnceLock};
@@ -539,7 +539,7 @@ mod tests {
     fn paths() -> AppPaths {
         let dir = temp_dir();
         AppPaths {
-            db: dir.path().join("quickshell.db"),
+            db: dir.path().join("klyro.db"),
             known_hosts: dir.path().join("known_hosts"),
             app_data: dir.path().to_path_buf(),
             logs: dir.path().join("logs"),
@@ -551,8 +551,8 @@ mod tests {
         tokio::sync::Mutex::new(())
     }
 
-    fn saved_session(auth_type: AuthType) -> quickshell_store::Session {
-        quickshell_store::Session {
+    fn saved_session(auth_type: AuthType) -> klyro_store::Session {
+        klyro_store::Session {
             id: "s-1".into(),
             name: "web".into(),
             folder_id: None,
@@ -610,8 +610,8 @@ mod tests {
         assert_eq!(err.code, "invalid_input");
     }
 
-    fn saved_input(host: &str, jump_sessions: Vec<&str>) -> quickshell_store::SessionInput {
-        quickshell_store::SessionInput {
+    fn saved_input(host: &str, jump_sessions: Vec<&str>) -> klyro_store::SessionInput {
+        klyro_store::SessionInput {
             name: host.into(),
             folder_id: None,
             host: host.into(),

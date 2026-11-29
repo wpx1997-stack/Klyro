@@ -1,8 +1,8 @@
 {
-  "name": "quickshell",
+  "name": "klyro",
   "private": true,
   "version": "1.0.0",
-  "description": "QuickShell — a fast, modern SSH GUI client",
+  "description": "Klyro — a fast, modern SSH GUI client",
   "type": "module",
   "scripts": {
     "dev": "vite",

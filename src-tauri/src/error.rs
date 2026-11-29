@@ -1,7 +1,7 @@
 //! Command-layer error type serialized to the frontend.
 
-use quickshell_core::CoreError;
-use quickshell_store::StoreError;
+use klyro_core::CoreError;
+use klyro_store::StoreError;
 use serde::Serialize;
 
 use crate::secrets::SecretError;
@@ -34,7 +34,7 @@ impl CommandError {
         self
     }
 
-    /// Maps a `quickshell-core` error to a frontend error code + details.
+    /// Maps a `klyro-core` error to a frontend error code + details.
     ///
     /// Authentication errors are deliberately generic so they never reveal
     /// whether a user does not exist or a password was wrong.
@@ -130,8 +130,8 @@ impl From<SecretError> for CommandError {
 #[cfg(test)]
 mod tests {
     use super::CommandError;
-    use quickshell_core::CoreError;
-    use quickshell_store::StoreError;
+    use klyro_core::CoreError;
+    use klyro_store::StoreError;
 
     #[test]
     fn store_error_maps_to_command_codes() {

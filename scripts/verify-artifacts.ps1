@@ -53,8 +53,8 @@ foreach ($zipFile in $zips) {
     $archive = [System.IO.Compression.ZipFile]::OpenRead($zipFile.FullName)
     try {
         $entries = @($archive.Entries | ForEach-Object { $_.FullName })
-        if ($entries -notcontains "QuickShell.exe") {
-            throw "$($zipFile.Name) 缺少 QuickShell.exe"
+        if ($entries -notcontains "Klyro.exe") {
+            throw "$($zipFile.Name) 缺少 Klyro.exe"
         }
         if ($entries -notcontains "便携版说明.txt") {
             throw "$($zipFile.Name) 缺少 便携版说明.txt"

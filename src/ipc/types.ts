@@ -1,6 +1,6 @@
 /**
  * IPC DTO types mirroring the Rust camelCase DTOs in `src-tauri/src/dto.rs`
- * and `crates/quickshell-store/src/models.rs`.
+ * and `crates/klyro-store/src/models.rs`.
  *
  * Field names match the serde output exactly: structs are camelCase, closed
  * enums (`authType`, `proxyType`, `type`, `theme`, `accent`, `density`,

@@ -1,5 +1,5 @@
 /**
- * QuickShell application shell (topbar + workspace tab bar) and boot-error
+ * Klyro application shell (topbar + workspace tab bar) and boot-error
  * screen.
  *
  * The session-manager body (sidebar + main) is provided by
@@ -8,7 +8,7 @@
  * that land in later milestones surface a "将在下一步接入" toast.
  */
 
-import brandIconUrl from "./assets/quickshell-icon.svg";
+import brandIconUrl from "./assets/klyro-icon.svg";
 import { el, icon, showToast } from "./lib/dom";
 import { formatChord } from "./shortcuts/keymap";
 import type { AppStore } from "./store/app-store";
@@ -34,7 +34,7 @@ function buildTopbar(
   const brand = el("div", "qs-brand", [
     brandMark,
     el("div", "qs-brand-name", [
-      "QuickShell",
+      "Klyro",
       el("span", "qs-brand-badge", [`v${__APP_VERSION__}`]),
     ]),
   ]);
@@ -66,7 +66,7 @@ function buildTopbar(
   return el("header", "qs-topbar", [el("div", "qs-topbar-inner", [brand, commandTrigger, actions])]);
 }
 
-/** Renders the QuickShell shell (topbar + workspace + provided home body). */
+/** Renders the Klyro shell (topbar + workspace + provided home body). */
 export function renderShell(
   root: HTMLElement,
   home: HTMLElement,
@@ -95,7 +95,7 @@ export function renderBootError(root: HTMLElement, message: string): void {
   root.replaceChildren(
     el("div", "qs-boot-error", [
       el("div", "qs-boot-error-icon", [icon("i-alert-circle")]),
-      el("div", "qs-boot-error-title", ["QuickShell 启动失败"]),
+      el("div", "qs-boot-error-title", ["Klyro 启动失败"]),
       el("div", "qs-boot-error-message", [message]),
     ]),
   );

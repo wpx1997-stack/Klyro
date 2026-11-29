@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * QuickShell style constraint checker.
+ * Klyro style constraint checker.
  *
  * Enforces the single-source style architecture (§9.7):
  *   1. Only `src/styles/tokens.css` may contain color literals

@@ -1,9 +1,9 @@
-﻿# 生成 QuickShell Windows 分发产物。
+﻿# 生成 Klyro Windows 分发产物。
 #
 # 产物（release/<version>/）：
-#   QuickShell_<version>_x64-setup.exe   NSIS，当前用户安装，不触发 UAC
-#   QuickShell_<version>_x64_<lang>.msi  MSI，按机器安装，需要管理员
-#   QuickShell_<version>_portable_x64.zip 免安装 zip（仍依赖系统 WebView2）
+#   Klyro_<version>_x64-setup.exe   NSIS，当前用户安装，不触发 UAC
+#   Klyro_<version>_x64_<lang>.msi  MSI，按机器安装，需要管理员
+#   Klyro_<version>_portable_x64.zip 免安装 zip（仍依赖系统 WebView2）
 #   SHA256SUMS.txt
 #
 # 用法：
@@ -38,6 +38,7 @@ try {
 
     $tauriConfig = Get-Content -Path "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
     $version = $tauriConfig.version
+    $product = $tauriConfig.productName
     if (-not $version) {
         throw "src-tauri/tauri.conf.json 缺少 version"
     }
@@ -81,7 +82,7 @@ try {
     $msiDir = Join-Path $bundleRoot "msi"
 
     # only current-version x64 installers; bundle dirs may hold older builds
-    $nsisFiles = @(Get-ChildItem -Path $nsisDir -File -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Name.Contains($version) -and $_.Name.Contains("x64") })
+    $nsisFiles = @(Get-ChildItem -Path $nsisDir -File -Filter "*.exe" -ErrorAction SilentlyContinue | Where-Object { $_.Name.Contains($version) -and $_.Name.Contains("x64") -and $_.Name.StartsWith("${product}_") })
     if ($nsisFiles.Count -eq 0) {
         throw "未找到 NSIS 安装包：$nsisDir"
     }
@@ -89,7 +90,7 @@ try {
         Copy-Item -Path $file.FullName -Destination (Join-Path $outDir $file.Name) -Force
     }
 
-    $msiFiles = @(Get-ChildItem -Path $msiDir -File -Filter "*.msi" -ErrorAction SilentlyContinue | Where-Object { $_.Name.Contains($version) -and $_.Name.Contains("x64") })
+    $msiFiles = @(Get-ChildItem -Path $msiDir -File -Filter "*.msi" -ErrorAction SilentlyContinue | Where-Object { $_.Name.Contains($version) -and $_.Name.Contains("x64") -and $_.Name.StartsWith("${product}_") })
     if ($msiFiles.Count -eq 0) {
         throw "未找到 MSI 安装包：$msiDir"
     }
@@ -97,21 +98,23 @@ try {
         Copy-Item -Path $file.FullName -Destination (Join-Path $outDir $file.Name) -Force
     }
 
-    $exe = Join-Path $root "target/release/quickshell.exe"
+    $exe = Join-Path $root "target/release/klyro.exe"
     if (-not (Test-Path -Path $exe -PathType Leaf)) {
         throw "未找到主程序：$exe"
     }
 
     $readmePath = Join-Path $outDir "便携版说明.txt"
     $readmeLines = @(
-        "QuickShell $version 便携版",
+        "Klyro $version 便携版",
         "==============================",
         "",
-        "- 免安装：解压后直接运行 QuickShell.exe。",
+        "- 免安装：解压后直接运行 Klyro.exe。",
         "- 依赖系统 WebView2 运行时（Windows 10/11 通常已预装；缺失时请安装",
         "  Microsoft Edge WebView2 Runtime）。",
-        "- 数据目录与安装版相同：%APPDATA%\com.quickshell.desktop",
+        "- 数据目录与安装版相同：%APPDATA%\com.klyro.desktop",
         "  （会话、分组、设置与应用日志都写在这里，不是无痕运行）。",
+        "- 首次启动会从旧 QuickShell 数据目录迁移会话与 known_hosts；",
+        "  已保存的密码不会迁移，需要重新输入。",
         "- 本版本不包含自动更新，升级时请替换整个文件夹。",
         "- 本版本未做代码签名，Windows SmartScreen 可能提示「未知发布者」；",
         "  请核对 SHA256SUMS.txt 后选择「仍要运行」。",
@@ -120,11 +123,11 @@ try {
     )
     Set-Content -Path $readmePath -Value $readmeLines -Encoding UTF8
 
-    $zipPath = Join-Path $outDir ("QuickShell_" + $version + "_portable_x64.zip")
-    $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("quickshell-portable-" + [guid]::NewGuid().ToString("N"))
+    $zipPath = Join-Path $outDir ("Klyro_" + $version + "_portable_x64.zip")
+    $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("klyro-portable-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $staging | Out-Null
     try {
-        Copy-Item -Path $exe -Destination (Join-Path $staging "QuickShell.exe")
+        Copy-Item -Path $exe -Destination (Join-Path $staging "Klyro.exe")
         Copy-Item -Path $readmePath -Destination (Join-Path $staging "便携版说明.txt")
         Compress-Archive -Path (Join-Path $staging "*") -DestinationPath $zipPath -Force
     } finally {

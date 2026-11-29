@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use quickshell_core::KnownHosts;
-use quickshell_store::StoreError;
+use klyro_core::KnownHosts;
+use klyro_store::StoreError;
 use tauri::State;
 
 use crate::commands::with_store;

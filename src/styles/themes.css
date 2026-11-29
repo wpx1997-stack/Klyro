@@ -1,5 +1,5 @@
 /*
- * QuickShell — semantic theme layer.
+ * Klyro — semantic theme layer.
  *
  * Maps primitive tokens into `--qs-*` semantic variables. This is the ONLY
  * file allowed to use `[data-theme=...]` selectors, and it defines complete

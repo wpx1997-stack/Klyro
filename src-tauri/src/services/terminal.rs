@@ -8,11 +8,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use quickshell_core::{
+use klyro_core::{
     CWD_WATCH_COMMAND, CommandOutput, CommandReader, CwdParser, KnownHosts, TerminalOutput,
     TerminalReader, TerminalWriter, normalize_terminal_size,
 };
-use quickshell_store::{Session, Store};
+use klyro_store::{Session, Store};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::mpsc;
 
@@ -425,8 +425,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use quickshell_core::CoreError;
-    use quickshell_store::{AuthType, ProxyType, SessionInput, Store};
+    use klyro_core::CoreError;
+    use klyro_store::{AuthType, ProxyType, SessionInput, Store};
     use secrecy::SecretString;
     use tauri::ipc::{Channel, InvokeResponseBody};
 
@@ -524,7 +524,7 @@ mod tests {
         let trusted_hosts = std::env::var("QS_TEST_SSH_FINGERPRINT")
             .ok()
             .map(|fingerprint| {
-                vec![quickshell_core::TrustedHostKey {
+                vec![klyro_core::TrustedHostKey {
                     host: host.clone(),
                     port,
                     fingerprint,
@@ -549,7 +549,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths {
-            db: dir.path().join("quickshell.db"),
+            db: dir.path().join("klyro.db"),
             known_hosts: dir.path().join("known_hosts"),
             app_data: dir.path().to_path_buf(),
             logs: dir.path().join("logs"),

@@ -9,7 +9,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use quickshell_core::{SftpClient, SshClient, TransferCancel};
+use klyro_core::{SftpClient, SshClient, TransferCancel};
 use tokio::sync::Mutex;
 
 use crate::dto::TransferPlanSummary;
@@ -1148,7 +1148,7 @@ mod tests {
             &self,
             _task_id: String,
             _plan: TransferPlan,
-            cancel: quickshell_core::TransferCancel,
+            cancel: klyro_core::TransferCancel,
             _events: EventSink,
         ) -> BoxedTaskFuture {
             let started = Arc::clone(&self.started);
@@ -1618,7 +1618,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires a live sshd on 127.0.0.1:2222 (qs/qs-test)"]
     async fn live_cached_session_survives_terminal_removal_and_closes() {
-        use quickshell_core::{AuthMethod, ConnectConfig, KnownHosts, SshClient};
+        use klyro_core::{AuthMethod, ConnectConfig, KnownHosts, SshClient};
         use secrecy::SecretString;
 
         use crate::terminal::{ManagedTerminal, TerminalControl};

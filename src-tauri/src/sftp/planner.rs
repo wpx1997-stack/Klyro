@@ -9,7 +9,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
-use quickshell_core::{RemoteEntryKind, SftpClient, is_safe_local_name, join_remote};
+use klyro_core::{RemoteEntryKind, SftpClient, is_safe_local_name, join_remote};
 
 use crate::commands::sftp::{absolute_remote_path, normalize_remote_path};
 use crate::error::CommandError;
@@ -799,7 +799,7 @@ mod tests {
     async fn live_plan_download_walks_remote_tree_and_reports_conflicts() {
         use std::sync::Arc;
 
-        use quickshell_core::{
+        use klyro_core::{
             AuthMethod, ConnectConfig, KnownHosts, ProgressFn, SshClient, TransferCancel,
             join_remote,
         };

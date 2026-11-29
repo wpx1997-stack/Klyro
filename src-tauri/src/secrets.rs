@@ -7,7 +7,7 @@
 //! helpers are the primitives the command layer (Task 5) uses to keep SQLite
 //! and the credential store consistent (§7.1).
 
-use quickshell_store::AuthType;
+use klyro_store::AuthType;
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::vault::{
@@ -287,7 +287,7 @@ mod tests {
         CredentialStore, MemoryCredentialStore, passphrase_account, password_account,
         proxy_password_account,
     };
-    use quickshell_store::AuthType;
+    use klyro_store::AuthType;
     use secrecy::{ExposeSecret, SecretString};
 
     #[test]

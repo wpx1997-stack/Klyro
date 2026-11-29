@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use quickshell_store::Store;
+use klyro_store::Store;
 
 use crate::services::forwards::ForwardManager;
 use crate::sftp::SftpManager;

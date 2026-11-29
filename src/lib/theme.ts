@@ -1,5 +1,5 @@
 /**
- * QuickShell appearance / theme module.
+ * Klyro appearance / theme module.
  *
  * This is the *only* module allowed to write `document.documentElement.dataset`
  * (`data-theme`, `data-accent`, `data-density`). Everything else consumes the

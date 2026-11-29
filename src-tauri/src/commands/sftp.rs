@@ -5,7 +5,7 @@
 //! commands reuse the terminal's SSH connection instead of authenticating
 //! again.
 
-use quickshell_core::{MAX_TEXT_BYTES, RemoteEntryKind, SftpClient};
+use klyro_core::{MAX_TEXT_BYTES, RemoteEntryKind, SftpClient};
 use tauri::State;
 use tauri::ipc::Channel;
 
@@ -624,8 +624,8 @@ mod tests {
         use std::sync::{Arc, Mutex};
         use std::time::Duration;
 
-        use quickshell_core::{AuthMethod, ConnectConfig, KnownHosts, SshClient, join_remote};
-        use quickshell_store::Store;
+        use klyro_core::{AuthMethod, ConnectConfig, KnownHosts, SshClient, join_remote};
+        use klyro_store::Store;
         use secrecy::SecretString;
         use tauri::ipc::{Channel, InvokeResponseBody};
 
@@ -648,7 +648,7 @@ mod tests {
             Store::open_in_memory().unwrap(),
             Arc::new(MemoryCredentialStore::default()) as Arc<dyn CredentialStore>,
             AppPaths {
-                db: dir.path().join("quickshell.db"),
+                db: dir.path().join("klyro.db"),
                 known_hosts: dir.path().join("known_hosts"),
                 app_data: dir.path().to_path_buf(),
                 logs: dir.path().join("logs"),
@@ -737,7 +737,7 @@ mod tests {
         let remote_empty = join_remote(&remote_payload, "empty").unwrap();
         assert_eq!(
             stat(&state, "t-live", &remote_empty).await.unwrap().kind,
-            quickshell_core::RemoteEntryKind::Dir
+            klyro_core::RemoteEntryKind::Dir
         );
 
         let download_root = tempfile::tempdir().unwrap();
@@ -1009,11 +1009,11 @@ mod tests {
     async fn live_sftp_commands_list_stat_edit_chmod_and_remove() {
         use std::sync::Arc;
 
-        use quickshell_core::{
+        use klyro_core::{
             AuthMethod, ConnectConfig, KnownHosts, RemoteEntryKind, SshClient, TextEncoding,
             join_remote,
         };
-        use quickshell_store::Store;
+        use klyro_store::Store;
         use secrecy::SecretString;
 
         use super::{canonicalize, chmod, list, read_text, remove, stat, write_text};
@@ -1035,7 +1035,7 @@ mod tests {
             Store::open_in_memory().unwrap(),
             Arc::new(MemoryCredentialStore::default()) as Arc<dyn CredentialStore>,
             AppPaths {
-                db: dir.path().join("quickshell.db"),
+                db: dir.path().join("klyro.db"),
                 known_hosts: dir.path().join("known_hosts"),
                 app_data: dir.path().to_path_buf(),
                 logs: dir.path().join("logs"),

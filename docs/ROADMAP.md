@@ -1,4 +1,4 @@
-# QuickShell 实施路线
+# Klyro 实施路线
 
 > 规格：`docs/SPEC.md`；架构：`docs/ARCHITECTURE.md`。
 > 计划按“可独立验证的竖切”拆分；M0–M3 计划已写出，后续计划在上一阶段验收后补。
@@ -12,7 +12,7 @@
 **交付：**
 - Rust + MSVC + Node 环境就绪
 - Tauri 2 hello app 可启动
-- Cargo workspace：`crates/quickshell-core` + `tools/ssh-probe` + `src-tauri`
+- Cargo workspace：`crates/klyro-core` + `tools/ssh-probe` + `src-tauri`
 - 密码 / 公钥连接真实 OpenSSH
 - known_hosts 校验
 - 执行命令、列出 SFTP 目录
@@ -31,7 +31,7 @@
 **目标：** 用真实 SQLite + Tauri IPC 替换原型 mock 数据，完成可用的会话管理。
 
 **交付：**
-- `quickshell-store`：SQLite 迁移、分组 / 会话 / 转发 / 设置仓储与单元测试
+- `klyro-store`：SQLite 迁移、分组 / 会话 / 转发 / 设置仓储与单元测试
 - OS 凭据库：密码与私钥口令只存 Windows Credential Manager，删除会话同步清理
 - Tauri commands：分组 / 会话 CRUD 与复制、设置读写、真实连接测试
 - 会话管理首屏：分组树、搜索、收藏 / 最近 / 全部筛选、网格 / 列表、拖拽移动
@@ -63,7 +63,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 **目标：** 打开会话就是可用的真实 SSH 终端。
 
 **交付：**
-- `quickshell-core` PTY：`TerminalSession`、reader/writer、`TerminalOutput`、
+- `klyro-core` PTY：`TerminalSession`、reader/writer、`TerminalOutput`、
   resize/close、远端退出码与 EOF 宽限；真实 sshd 的 ignored live 测试
 - Tauri `TerminalManager`：按 `terminalId` 持有 `SshClient`（M3 可复用）、
   二进制 `Channel<InvokeResponseBody::Raw>` 输出、8 ms / 16 KB 批处理、
@@ -113,7 +113,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 **目标：** 工作区左侧 1/4 远端文件树可用。
 
 **交付：**
-- `quickshell-core`：可复用浏览会话、list/stat/canonicalize、文件操作、64KB 分块可取消
+- `klyro-core`：可复用浏览会话、list/stat/canonicalize、文件操作、64KB 分块可取消
   上传下载、临时文件清理、UTF-8/GBK 文本读写、SHA-256 保存冲突检测与 mode 保留。
 - Tauri `SftpManager`：按 `terminalId` 的浏览会话、preflight 计划、按标签排队且单文件串行
   的传输任务、`TransferEvent` 进度/速度/取消、关闭标签/重连的会话与传输清理。
@@ -199,18 +199,19 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 ## M6 · 打包、性能与 macOS
 
-**状态：** 实现完成，1.0.0 **RC** 已生成（2026-11-28）；干净机安装、live 性能与 macOS 实机验收按产品决定不做（2026-11-28）；内存目标未达标，因此不称 GA。
+**状态：** 实现完成，**Klyro 1.0.0 正式版**已生成（2026-11-29）；干净机安装、live 性能与 macOS 实机验收按产品决定不做；内存目标未达标，相关限制保持记录。
 
-**1.0.0 边界：** 不做代码签名、不含自动更新、不声明 macOS 实机支持；设计与计划文档写于 0.2.0 时期，作为历史保留。
+**1.0.0 边界：** 不做代码签名、不含自动更新、不声明 macOS 实机支持；设计与计划文档写于 QuickShell/0.2.0 时期，作为历史保留。
 
 **已交付：**
+- 品牌切换：产品名 Klyro、identifier `com.klyro.desktop`、Klyro 图标与新版 logo；首次启动从旧 QuickShell 数据目录迁移会话与 known_hosts（密码需重输）。
 - 版本统一为 1.0.0（三个 manifest + lockfile 校验脚本），移除用户可见的 M2 标识。
 - 应用日志 5 MB × 5 轮转；前端未捕获错误写入同一日志；连接/终端/转发/SFTP 关键路径埋点与终端输出吞吐日志。
 - 前端 bundle 拆分（xterm 独立 chunk），构建不再有 >500 kB 警告。
 - SFTP 5000 项固定行高虚拟滚动（DOM 约 35 行），保留键盘导航、ARIA 与过滤。
 - Windows 分发：NSIS（currentUser，不触发 UAC）+ 中英 MSI + 便携 zip + `SHA256SUMS.txt`；
   元数据、图标与版本齐全，产物在 `release/1.0.0/`（已被 git 忽略）。
-- 性能测量脚本：`tools/perf/startup.mjs`、`marks.mjs`、`memory.ps1`；release 启动中位数 370.6 ms。
+- 性能测量脚本：`tools/perf/startup.mjs`、`marks.mjs`、`memory.ps1`；release 启动中位数 373.6 ms。
 - macOS 平台配置、字体回退、平台化快捷键文案与构建脚本已准备（未实机验证）。
 
 **按产品决定不验收（2026-11-28，不得写成“通过”）：**
@@ -218,7 +219,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 - 终端 10 MB/s 吞吐、SFTP 5000 项 release 首屏、100+ 文件传输吞吐、10 会话内存：本轮无可用 SSH 环境，不做 live 验收。
 - macOS：`tauri.macos.conf.json`、`scripts/build-macos.sh`、字体回退与 `⌘` 文案已就绪；WKWebView、Keychain、拖拽/文件对话框、dmg 安装、签名与公证不做实机验证（清单见设计 §9.3）。
 
-**未达标：** SPEC 的“10 个已连接会话 ≤ 250 MB”目标保留；空载基线已达 383.3 MB（主进程 29.2 MB + WebView2 354.0 MB，6 进程），差距主要来自 WebView2 固定多进程开销，优化另行规划。
+**未达标：** SPEC 的“10 个已连接会话 ≤ 250 MB”目标保留；空载基线已达 407.5 MB（主进程 27.2 MB + WebView2 380.4 MB，6 进程），差距主要来自 WebView2 固定多进程开销，优化另行规划。
 
 **数据：** `docs/PERF_NOTES.md` 的 M6 段。**设计：** `docs/superpowers/specs/2026-11-27-m6-packaging-design.md`；**计划：** `docs/superpowers/plans/2026-11-27-m6-packaging.md`。
 

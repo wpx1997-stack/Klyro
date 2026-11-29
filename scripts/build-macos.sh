@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# QuickShell macOS 构建脚本。仅在 macOS 上运行；1.0.0 只构建 Apple Silicon。
+# Klyro macOS 构建脚本。仅在 macOS 上运行；1.0.0 只构建 Apple Silicon。
 #
 # 未签名构建（默认）：
 #   ./scripts/build-macos.sh
@@ -12,8 +12,8 @@
 #   ./scripts/build-macos.sh
 #
 # 产物：
-#   target/aarch64-apple-darwin/release/bundle/macos/QuickShell.app
-#   target/aarch64-apple-darwin/release/bundle/dmg/QuickShell_<version>.dmg
+#   target/aarch64-apple-darwin/release/bundle/macos/Klyro.app
+#   target/aarch64-apple-darwin/release/bundle/dmg/Klyro_<version>.dmg
 # 未签名产物首次打开需在“系统设置 → 隐私与安全性”中允许，或右键“打开”；
 # 未实机验收前不得在文档中声明 macOS 已支持。
 set -euo pipefail

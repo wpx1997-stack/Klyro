@@ -210,7 +210,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 - SFTP 5000 项固定行高虚拟滚动（DOM 约 35 行），保留键盘导航、ARIA 与过滤。
 - Windows 分发：NSIS（currentUser，不触发 UAC）+ 中英 MSI + 便携 zip + `SHA256SUMS.txt`；
   元数据、图标与版本齐全，产物在 `release/1.0.0/`（已被 git 忽略）。
-- 性能测量脚本：`tools/perf/startup.mjs`、`marks.mjs`、`memory.ps1`；release 启动中位数 384.5 ms。
+- 性能测量脚本：`tools/perf/startup.mjs`、`marks.mjs`、`memory.ps1`；release 启动中位数 370.6 ms。
 - macOS 平台配置、字体回退、平台化快捷键文案与构建脚本已准备（未实机验证）。
 
 **按产品决定不验收（2026-11-28，不得写成“通过”）：**
@@ -218,7 +218,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 - 终端 10 MB/s 吞吐、SFTP 5000 项 release 首屏、100+ 文件传输吞吐、10 会话内存：本轮无可用 SSH 环境，不做 live 验收。
 - macOS：`tauri.macos.conf.json`、`scripts/build-macos.sh`、字体回退与 `⌘` 文案已就绪；WKWebView、Keychain、拖拽/文件对话框、dmg 安装、签名与公证不做实机验证（清单见设计 §9.3）。
 
-**未达标：** SPEC 的“10 个已连接会话 ≤ 250 MB”目标保留；空载基线已达 389.9 MB（主进程 29.8 MB + WebView2 360.1 MB，6 进程），差距主要来自 WebView2 固定多进程开销，优化另行规划。
+**未达标：** SPEC 的“10 个已连接会话 ≤ 250 MB”目标保留；空载基线已达 383.3 MB（主进程 29.2 MB + WebView2 354.0 MB，6 进程），差距主要来自 WebView2 固定多进程开销，优化另行规划。
 
 **数据：** `docs/PERF_NOTES.md` 的 M6 段。**设计：** `docs/superpowers/specs/2026-11-27-m6-packaging-design.md`；**计划：** `docs/superpowers/plans/2026-11-27-m6-packaging.md`。
 

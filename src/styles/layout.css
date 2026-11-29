@@ -43,18 +43,9 @@
     width: 28px;
     height: 28px;
     border-radius: 8px;
-    background: linear-gradient(135deg, var(--qs-color-accent), var(--qs-color-accent-strong));
-    color: var(--qs-color-on-accent);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-family: var(--qs-font-mono);
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: -0.06em;
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--qs-color-on-accent) 28%, transparent),
-      0 2px 8px var(--qs-color-accent-soft);
-    user-select: none;
+    display: block;
+    flex: none;
+    object-fit: contain;
   }
   .qs-brand-name {
     font-size: 14px;

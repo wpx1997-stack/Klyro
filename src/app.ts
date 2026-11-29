@@ -8,6 +8,7 @@
  * that land in later milestones surface a "将在下一步接入" toast.
  */
 
+import brandIconUrl from "./assets/quickshell-icon.svg";
 import { el, icon, showToast } from "./lib/dom";
 import { formatChord } from "./shortcuts/keymap";
 import type { AppStore } from "./store/app-store";
@@ -26,8 +27,12 @@ function buildTopbar(
   store: AppStore,
   options: ShellOptions = {},
 ): HTMLElement {
+  const brandMark = el("img", "qs-brand-mark");
+  brandMark.src = brandIconUrl;
+  brandMark.alt = "";
+  brandMark.setAttribute("aria-hidden", "true");
   const brand = el("div", "qs-brand", [
-    el("div", "qs-brand-mark", ["Q"]),
+    brandMark,
     el("div", "qs-brand-name", [
       "QuickShell",
       el("span", "qs-brand-badge", [`v${__APP_VERSION__}`]),

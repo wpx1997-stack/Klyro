@@ -176,10 +176,6 @@ export function createAgentSettingsPanel(
     toggleKeyButton.setAttribute("aria-pressed", String(keyVisible));
   });
 
-  const keyStateLabel = el("span", "qs-agent-key-state", ["读取中…"]);
-  keyStateLabel.setAttribute("role", "status");
-  keyStateLabel.setAttribute("aria-live", "polite");
-
   const testButton = el("button", "qs-btn qs-btn-secondary", [
     icon("i-plug"),
     "测试连接",
@@ -216,7 +212,6 @@ export function createAgentSettingsPanel(
       state = "unavailable";
     }
     if (state === "present") {
-      keyStateLabel.textContent = "已保存";
       try {
         const saved = await options.revealApiKey(profileId);
         const canFill =
@@ -239,11 +234,9 @@ export function createAgentSettingsPanel(
       if (canFill) {
         keyInput.value = "";
       }
-      keyStateLabel.textContent = "未保存";
       return;
     }
     keyLoaded = false;
-    keyStateLabel.textContent = "凭据库不可用";
   }
 
   async function commitApiKey(): Promise<void> {
@@ -259,14 +252,12 @@ export function createAgentSettingsPanel(
       await options.clearApiKey(profileId);
       savedKey = "";
       keyLoaded = true;
-      keyStateLabel.textContent = "未保存";
       return;
     }
     await options.saveApiKey(profileId, key);
     savedKey = key;
     keyLoaded = true;
     keyInput.value = key;
-    keyStateLabel.textContent = "已保存";
   }
 
   function setTestStatus(
@@ -349,7 +340,6 @@ export function createAgentSettingsPanel(
   const keyRow = el("div", "qs-agent-key-row", [
     keyInput,
     toggleKeyButton,
-    keyStateLabel,
   ]);
   const keyField = createField({
     label: "API Key",

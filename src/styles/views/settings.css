@@ -476,11 +476,6 @@
     flex: 0 0 auto;
     padding-inline: 10px;
   }
-  .qs-agent-key-state {
-    font-size: 10px;
-    color: var(--qs-color-text-faint);
-    white-space: nowrap;
-  }
   .qs-agent-test-row {
     display: flex;
     align-items: center;

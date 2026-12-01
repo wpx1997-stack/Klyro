@@ -133,6 +133,7 @@ mod tests {
     fn passes_done_sentinel_as_data() {
         let mut decoder = SseDecoder::default();
         let events = decoder.push(b"data: [DONE]\n\n");
+        assert_eq!(events.len(), 1);
         assert_eq!(events[0].data, "[DONE]");
     }
 
@@ -143,5 +144,55 @@ mod tests {
         assert!(decoder.push(&bytes[..8]).is_empty());
         let events = decoder.push(&bytes[8..]);
         assert_eq!(events[0].data, "你好");
+    }
+
+    #[test]
+    fn data_without_space_is_parsed() {
+        let mut decoder = SseDecoder::default();
+        let events = decoder.push(b"data:x\n\n");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data, "x");
+    }
+
+    #[test]
+    fn data_strips_only_one_leading_space() {
+        let mut decoder = SseDecoder::default();
+        let events = decoder.push(b"data:  x\n\n");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data, " x");
+    }
+
+    #[test]
+    fn empty_block_produces_no_event() {
+        let mut decoder = SseDecoder::default();
+        assert!(decoder.push(b"\n\n").is_empty());
+    }
+
+    #[test]
+    fn ignores_unknown_fields() {
+        let mut decoder = SseDecoder::default();
+        let events = decoder.push(b"id: 7\nretry: 100\ndata: ok\n\n");
+        assert_eq!(
+            events,
+            vec![SseEvent {
+                event: None,
+                data: "ok".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn crlf_boundary_split_across_chunks() {
+        let mut decoder = SseDecoder::default();
+        assert!(decoder.push(b"data: a\r\n\r").is_empty());
+        let events = decoder.push(b"\n");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data, "a");
+    }
+
+    #[test]
+    fn incomplete_trailing_data_produces_no_event() {
+        let mut decoder = SseDecoder::default();
+        assert!(decoder.push(b"data: partial").is_empty());
     }
 }

@@ -267,7 +267,9 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 ## V2-M2 · Agent 面板与问答会话
 
-**状态：** 未开始。
+**状态：** 代码完成（2026-12-02）；真实 GUI 手工验收未验证，待人工执行。**计划：** [2026-12-02-v2-m2-agent-panel-chat.md](superpowers/plans/2026-12-02-v2-m2-agent-panel-chat.md)。
+
+**实测：** 全量门禁：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --all -- --check`、`npx vitest run`、`npx tsc --noEmit`、`npm run check:styles` 与 `npm run build` 全部通过；`rg` 确认聊天源码（`src-tauri/src/commands/agent_chat.rs`、`crates/klyro-agent/src/chat`）不引用 `start_command` / `CommandRunner` / `klyro_core`。真实 GUI 流式问答、停止时延、重启恢复与未配置引导：未验证。
 
 **目标：** 建立 Agent 交互容器与最小价值：问答、流式输出、会话历史。
 

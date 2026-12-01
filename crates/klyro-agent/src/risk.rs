@@ -165,10 +165,11 @@ fn deny_rules() -> &'static Vec<DenyRule> {
 /// 删除单个词里的 shell 引用符：shell 执行前会去掉 `'`、`"`、`\`，
 /// 判定必须按「实际执行形态」进行，否则 `-e'xec'`、`of="/dev/sda"` 之类可以绕过。
 fn sanitize_token(token: &str) -> String {
-    token
+    let cleaned: String = token
         .chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
-        .collect()
+        .collect();
+    cleaned.trim_matches(|c| matches!(c, '(' | ')')).to_string()
 }
 
 /// 删除全文中的 `'`、`"`、`\`，供正则类硬拒绝匹配。
@@ -347,10 +348,10 @@ fn normalize_rm_target(target: &str) -> String {
     }
 }
 
-/// 第一个非选项参数，供 init/systemctl 判定子命令。
+/// 第一个非选项参数，供 init/systemctl 判定子命令；重定向 token（`2>/dev/null`）不算参数。
 fn first_operand(args: &[String]) -> Option<&str> {
     args.iter()
-        .find(|arg| !arg.starts_with('-'))
+        .find(|arg| !arg.starts_with('-') && !arg.contains('>') && !arg.contains('<'))
         .map(String::as_str)
 }
 
@@ -447,7 +448,7 @@ fn classify_segment(segment: &str) -> (RiskLevel, Vec<String>) {
 
     let words = words(segment);
     let (command, args) = first_command(&words);
-    let (command_level, mut command_reasons) = classify_command(&command, args);
+    let (command_level, mut command_reasons) = classify_command(command_basename(&command), args);
     level = level.max(command_level);
     reasons.append(&mut command_reasons);
 
@@ -521,11 +522,32 @@ fn first_command(words: &[String]) -> (String, &[String]) {
     (String::new(), &[])
 }
 
+/// 仅剥离系统二进制目录前缀后再匹配白名单；`./df`、`/tmp/df` 不剥离，避免把任意路径当系统命令。
+fn command_basename(command: &str) -> &str {
+    const PREFIXES: [&str; 6] = [
+        "/usr/bin/",
+        "/bin/",
+        "/usr/sbin/",
+        "/sbin/",
+        "/usr/local/bin/",
+        "/usr/local/sbin/",
+    ];
+    for prefix in PREFIXES {
+        if let Some(rest) = command.strip_prefix(prefix) {
+            if !rest.is_empty() && !rest.contains('/') {
+                return rest;
+            }
+        }
+    }
+    command
+}
+
 fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) {
     match command {
         "ls" | "cat" | "head" | "tail" | "grep" | "df" | "du" | "free" | "uptime" | "ps"
         | "netstat" | "uname" | "whoami" | "id" | "pwd" | "echo" | "printf" | "wc" | "cut"
-        | "tr" | "stat" | "which" | "whereis" | "lsof" => (RiskLevel::Read, Vec::new()),
+        | "tr" | "stat" | "which" | "whereis" | "lsof" | "nproc" | "lsblk" | "lscpu" | "vmstat"
+        | "who" | "w" | "last" => (RiskLevel::Read, Vec::new()),
         "ss" => {
             if args
                 .iter()
@@ -644,10 +666,7 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
             }
         }
         "systemctl" => {
-            let subcommand = args
-                .iter()
-                .find(|arg| !arg.starts_with('-'))
-                .map(String::as_str);
+            let subcommand = first_operand(args);
             match subcommand {
                 Some(
                     "status" | "is-active" | "is-enabled" | "show" | "list-units"
@@ -802,6 +821,20 @@ mod tests {
         assert_eq!(level("journalctl -u nginx -n 20"), RiskLevel::Read);
         assert_eq!(level("echo \"a;b\""), RiskLevel::Read);
         assert_eq!(level("echo hi > /dev/null"), RiskLevel::Read);
+        assert_eq!(level("/usr/bin/uptime"), RiskLevel::Read);
+        assert_eq!(level("/bin/cat /proc/loadavg"), RiskLevel::Read);
+        assert_eq!(
+            level("/usr/bin/systemctl --failed --no-pager --plain"),
+            RiskLevel::Read
+        );
+        assert_eq!(level("/usr/bin/nproc"), RiskLevel::Read);
+        assert_eq!(level("lsblk -f"), RiskLevel::Read);
+        assert_eq!(level("./df"), RiskLevel::High);
+        assert_eq!(
+            level("systemctl --failed --no-pager 2>/dev/null"),
+            RiskLevel::Read
+        );
+        assert_eq!(level("(cat /proc/stat | head -n 1)"), RiskLevel::Read);
     }
 
     #[test]
@@ -821,6 +854,7 @@ mod tests {
     #[test]
     fn denies_catastrophic_commands() {
         assert!(denied("rm -rf /"));
+        assert!(denied("/usr/bin/rm -rf /"));
         assert!(denied("rm -r -f /"));
         assert!(denied("rm -rf -- /"));
         assert!(denied("rm -rf /etc"));
@@ -840,6 +874,8 @@ mod tests {
         assert!(denied("chmod --recursive 777 /"));
         assert!(denied("shutdown -h now"));
         assert!(denied("reboot"));
+        assert!(denied("(reboot)"));
+        assert!(denied("systemctl 2>/dev/null reboot"));
         assert!(denied("nohup reboot"));
         assert!(denied("timeout 5 reboot"));
         assert!(denied("timeout -s KILL 5 reboot"));

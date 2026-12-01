@@ -1,0 +1,13 @@
+[package]
+name = "agent-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
+klyro-agent = { path = "../../crates/klyro-agent" }
+klyro-core = { path = "../../crates/klyro-core" }
+secrecy = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

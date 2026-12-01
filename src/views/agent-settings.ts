@@ -168,8 +168,11 @@ export function createAgentSettingsPanel(
   const keyInput = textInput("qs-settings-agent-key", "", "输入新的 API Key");
   keyInput.type = "password";
   keyInput.autocomplete = "off";
+  keyInput.setAttribute("aria-label", "API Key");
 
   const keyStateLabel = el("span", "qs-agent-key-state", ["读取中…"]);
+  keyStateLabel.setAttribute("role", "status");
+  keyStateLabel.setAttribute("aria-live", "polite");
   const saveKeyButton = el("button", "qs-btn qs-btn-secondary", ["保存 Key"]);
   saveKeyButton.type = "button";
   const clearKeyButton = el("button", "qs-btn qs-btn-secondary", ["清除 Key"]);
@@ -181,6 +184,8 @@ export function createAgentSettingsPanel(
   ]);
   testButton.type = "button";
   const testStatus = el("div", "qs-agent-test-result", ["尚未测试"]);
+  testStatus.setAttribute("role", "status");
+  testStatus.setAttribute("aria-live", "polite");
 
   function syncProfileInputs(): void {
     const profile = currentProfile();
@@ -193,6 +198,7 @@ export function createAgentSettingsPanel(
     enabledCheck.input.checked = currentAgent().enabled;
     modeSelect.value = currentAgent().defaultMode;
     syncProfileInputs();
+    setTestStatus("idle", "尚未测试");
   }
 
   async function refreshKeyState(): Promise<void> {
@@ -264,7 +270,11 @@ export function createAgentSettingsPanel(
     }
 
     const apiKey = keyInput.value.trim();
+    const testControls = [presetSelect, baseUrlInput, modelInput, keyInput];
     testButton.disabled = true;
+    for (const control of testControls) {
+      control.disabled = true;
+    }
     setTestStatus("pending", "正在测试…");
     try {
       const result = await options.testConnection({
@@ -281,6 +291,9 @@ export function createAgentSettingsPanel(
       setTestStatus("error", toIpcError(error).message);
     } finally {
       testButton.disabled = false;
+      for (const control of testControls) {
+        control.disabled = false;
+      }
     }
   }
 

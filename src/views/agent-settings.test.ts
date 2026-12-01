@@ -157,9 +157,17 @@ describe("AgentSettingsPanel", () => {
         latencyMs: 12,
       },
     });
-    query<HTMLInputElement>("#qs-settings-agent-key").value = "sk-typed";
+    const keyInput = query<HTMLInputElement>("#qs-settings-agent-key");
+    expect(keyInput.getAttribute("aria-label")).toBe("API Key");
+    keyInput.value = "sk-typed";
 
     button("测试连接").click();
+    expect(query<HTMLInputElement>("#qs-settings-agent-base-url").disabled).toBe(
+      true,
+    );
+    expect(query<HTMLInputElement>("#qs-settings-agent-model").disabled).toBe(
+      true,
+    );
     await settle();
 
     expect(testConnection).toHaveBeenCalledWith({
@@ -168,6 +176,12 @@ describe("AgentSettingsPanel", () => {
       model: "deepseek-chat",
       apiKey: "sk-typed",
     });
+    expect(query<HTMLInputElement>("#qs-settings-agent-base-url").disabled).toBe(
+      false,
+    );
+    expect(query<HTMLInputElement>("#qs-settings-agent-model").disabled).toBe(
+      false,
+    );
     const status = query<HTMLElement>(".qs-agent-test-result");
     expect(status.textContent).toContain("API Key 无效");
     expect(status.classList.contains("is-error")).toBe(true);

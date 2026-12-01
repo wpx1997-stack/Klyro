@@ -1,5 +1,5 @@
 /**
- * Settings dialog: appearance, terminal, shortcuts and about tabs.
+ * Settings dialog: appearance, terminal, agent, shortcuts and about tabs.
  *
  * Appearance edits are previewed immediately through `applyAppearance()` but
  * are only persisted by the single "保存" action. Cancel, Escape, the close

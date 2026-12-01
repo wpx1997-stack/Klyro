@@ -219,6 +219,25 @@ describe("AgentSettingsPanel", () => {
     expect(status.classList.contains("is-error")).toBe(true);
   });
 
+  it("toggles the agent enabled flag and skips validation when disabled", () => {
+    const { panel, getAgent } = setup();
+    const enabled = query<HTMLInputElement>("#qs-settings-agent-enabled");
+    expect(enabled.checked).toBe(true);
+
+    enabled.checked = false;
+    enabled.dispatchEvent(new Event("change"));
+    expect(getAgent().enabled).toBe(false);
+
+    const baseUrl = query<HTMLInputElement>("#qs-settings-agent-base-url");
+    baseUrl.value = "api.deepseek.com";
+    baseUrl.dispatchEvent(new Event("input"));
+    expect(panel.validate()).toBeNull();
+
+    enabled.checked = true;
+    enabled.dispatchEvent(new Event("change"));
+    expect(panel.validate()).toContain("http://");
+  });
+
   it("rejects an invalid base url and accepts a valid configuration", () => {
     const { panel } = setup();
     const baseUrl = query<HTMLInputElement>("#qs-settings-agent-base-url");

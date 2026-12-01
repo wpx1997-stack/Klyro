@@ -17,7 +17,7 @@ import type {
   CredentialState,
 } from "../ipc/types";
 import { el, icon } from "../lib/dom";
-import { selectInput, settingsSection, textInput } from "./settings-section";
+import { checkRow, selectInput, settingsSection, textInput } from "./settings-section";
 
 export interface AgentSettingsPanelOptions {
   getAgent(): AgentSettings;
@@ -102,6 +102,16 @@ export function createAgentSettingsPanel(
       }
     );
   };
+
+  const enabledCheck = checkRow(
+    "qs-settings-agent-enabled",
+    currentAgent().enabled,
+    "启用 Agent",
+    "",
+  );
+  enabledCheck.input.addEventListener("change", () => {
+    options.setAgent({ enabled: enabledCheck.input.checked });
+  });
 
   const presetSelect = selectInput("qs-settings-agent-preset");
   for (const preset of PRESETS) {
@@ -198,6 +208,7 @@ export function createAgentSettingsPanel(
   }
 
   function refresh(): void {
+    enabledCheck.input.checked = currentAgent().enabled;
     modeSelect.value = currentAgent().defaultMode;
     syncProfileInputs();
     setTestStatus("idle", "尚未测试");
@@ -349,7 +360,12 @@ export function createAgentSettingsPanel(
   const testRow = el("div", "qs-agent-test-row", [testButton, testStatus]);
 
   const element = el("div", "qs-settings__panel", [
-    settingsSection("模型服务", [configGrid, keyField.root, testRow]),
+    settingsSection("模型服务", [
+      enabledCheck.root,
+      configGrid,
+      keyField.root,
+      testRow,
+    ]),
   ]);
   element.id = "qs-settings-panel-agent";
 
@@ -361,6 +377,10 @@ export function createAgentSettingsPanel(
     refresh,
     commitApiKey,
     validate() {
+      const agent = currentAgent();
+      if (!agent.enabled) {
+        return null;
+      }
       const profile = currentProfile();
       if (!/^https?:\/\//i.test(profile.baseUrl.trim())) {
         return "Base URL 需以 http:// 或 https:// 开头";

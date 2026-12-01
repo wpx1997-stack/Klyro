@@ -1,6 +1,7 @@
 pub mod error;
 pub mod plan;
 pub mod planner;
+pub mod probe;
 pub mod prompt;
 pub mod provider;
 pub mod risk;

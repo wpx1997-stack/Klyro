@@ -145,11 +145,11 @@ fn deny_rules() -> &'static Vec<DenyRule> {
             DenyRule::new(r"(?i)\bdd\b[^\n]*\bof=/dev/", "拒绝写入块设备"),
             DenyRule::new(r":\s*\(\s*\)\s*\{", "拒绝 fork bomb"),
             DenyRule::new(
-                r"(?i)\bchmod\s+(?:(?:-\S*[Rr]\S*)|--recursive)\s+777\s+/(?:\s|$)",
+                r"(?i)\bchmod\s+(?:(?:-\S*[Rr]\S*)|--recursive)\s+777\s+/+(?:\s|$)",
                 "拒绝递归修改根目录权限",
             ),
             DenyRule::new(
-                r"(?i)\bchown\s+(?:(?:-\S*[Rr]\S*)|--recursive)\s+\S+\s+/(?:\s|$)",
+                r"(?i)\bchown\s+(?:(?:-\S*[Rr]\S*)|--recursive)\s+\S+\s+/+(?:\s|$)",
                 "拒绝递归修改根目录属主",
             ),
             DenyRule::new(r">\s*/dev/sd[a-z]", "拒绝写入块设备"),
@@ -527,14 +527,20 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
         | "netstat" | "uname" | "whoami" | "id" | "pwd" | "echo" | "printf" | "wc" | "cut"
         | "tr" | "stat" | "which" | "whereis" | "lsof" => (RiskLevel::Read, Vec::new()),
         "ss" => {
-            if args.iter().any(|arg| arg == "-K" || arg == "--kill") {
+            if args
+                .iter()
+                .any(|arg| arg == "-K" || arg == "--kill" || arg.starts_with("--k"))
+            {
                 (RiskLevel::High, vec!["ss 可强制终止套接字".into()])
             } else {
                 (RiskLevel::Read, Vec::new())
             }
         }
         "file" => {
-            if args.iter().any(|arg| arg == "-C" || arg == "--compile") {
+            if args
+                .iter()
+                .any(|arg| arg == "-C" || arg == "--compile" || arg.starts_with("--co"))
+            {
                 (RiskLevel::Write, vec!["file 编译并写出 magic 文件".into()])
             } else {
                 (RiskLevel::Read, Vec::new())
@@ -553,8 +559,8 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
         "sort" => {
             let risky = args.iter().any(|arg| {
                 matches!(arg.as_str(), "-o" | "--output" | "--compress-program")
-                    || arg.starts_with("--output=")
-                    || arg.starts_with("--compress-program=")
+                    || arg.starts_with("--o")
+                    || arg.starts_with("--co")
                     || (arg.starts_with("-o") && !arg.starts_with("--"))
             });
             if risky {
@@ -613,7 +619,7 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
                     i += 2;
                     continue;
                 }
-                if arg.starts_with("--set")
+                if arg.starts_with("--s")
                     || arg.starts_with("-s")
                     || (!arg.starts_with('-') && !arg.starts_with('+'))
                 {
@@ -630,7 +636,7 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
         "hostname" => {
             let from_file = args
                 .iter()
-                .any(|arg| arg == "-F" || arg == "--file" || arg.starts_with("--file="));
+                .any(|arg| arg == "-F" || arg == "--file" || arg.starts_with("--fi"));
             if from_file || args.iter().any(|arg| !arg.starts_with('-')) {
                 (RiskLevel::Write, vec!["修改主机名".into()])
             } else {
@@ -660,7 +666,7 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
         "journalctl" => {
             if args
                 .iter()
-                .any(|arg| arg.starts_with("--vacuum") || arg == "--rotate")
+                .any(|arg| arg.starts_with("--vac") || arg.starts_with("--rot"))
             {
                 (RiskLevel::Write, vec!["清理或轮转日志".into()])
             } else {
@@ -968,6 +974,26 @@ mod tests {
         assert_eq!(level("find /tmp -e'xec' rm {} \\;"), RiskLevel::High);
         assert_eq!(level("file -C -m /tmp/x"), RiskLevel::Write);
         assert_eq!(level("file /tmp/x"), RiskLevel::Read);
+    }
+
+    #[test]
+    fn gnu_long_option_abbreviations_are_matched() {
+        assert_eq!(level("sort --outp=/etc/passwd f"), RiskLevel::High);
+        assert_eq!(level("file --compil -m /etc/x"), RiskLevel::Write);
+        assert_eq!(level("hostname --fil=/etc/x"), RiskLevel::Write);
+        assert_eq!(level("date --se=2026-01-01"), RiskLevel::Write);
+        assert_eq!(level("journalctl --rotat"), RiskLevel::Write);
+        assert_eq!(level("ss --kil dst 1.2.3.4"), RiskLevel::High);
+        // 前缀放宽不能误伤同前缀的安全选项。
+        assert_eq!(level("sort --check f"), RiskLevel::Read);
+        assert_eq!(level("date --utc"), RiskLevel::Read);
+        assert_eq!(level("hostname --fqdn"), RiskLevel::Read);
+    }
+
+    #[test]
+    fn denies_double_slash_root_recursive_permission_change() {
+        assert!(denied("chmod -R 777 //"));
+        assert!(denied("chown -R root //"));
     }
 
     #[test]

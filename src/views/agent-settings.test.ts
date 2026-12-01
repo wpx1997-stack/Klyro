@@ -137,23 +137,27 @@ describe("AgentSettingsPanel", () => {
     expect(getAgent().defaultMode).toBe("plan");
   });
 
-  it("saves and clears the api key without touching settings", async () => {
-    const { saveApiKey, clearApiKey, getApiKeyState } = setup({
-      keyState: "missing",
-    });
+  it("commits the api key only when it changed", async () => {
+    const { panel, saveApiKey, clearApiKey } = setup({ keyState: "missing" });
+    await settle();
     const input = query<HTMLInputElement>("#qs-settings-agent-key");
 
-    input.value = " sk-test ";
-    button("保存 Key").click();
-    await settle();
+    await panel.commitApiKey();
+    expect(saveApiKey).not.toHaveBeenCalled();
+    expect(clearApiKey).not.toHaveBeenCalled();
 
-    expect(saveApiKey).toHaveBeenCalledWith("default", "sk-test");
-    expect(input.value).toBe("sk-test");
-    await settle();
-    expect(getApiKeyState).toHaveBeenCalledTimes(2);
+    input.value = " sk-new ";
+    await panel.commitApiKey();
+    expect(saveApiKey).toHaveBeenCalledWith("default", "sk-new");
+    expect(input.value).toBe("sk-new");
 
-    button("清除 Key").click();
-    await settle();
+    saveApiKey.mockClear();
+    input.value = "sk-new";
+    await panel.commitApiKey();
+    expect(saveApiKey).not.toHaveBeenCalled();
+
+    input.value = "";
+    await panel.commitApiKey();
     expect(clearApiKey).toHaveBeenCalledWith("default");
   });
 
@@ -215,7 +219,7 @@ describe("AgentSettingsPanel", () => {
     expect(status.classList.contains("is-error")).toBe(true);
   });
 
-  it("rejects an invalid base url when the agent is enabled", () => {
+  it("rejects an invalid base url and accepts a valid configuration", () => {
     const { panel } = setup();
     const baseUrl = query<HTMLInputElement>("#qs-settings-agent-base-url");
     baseUrl.value = "api.deepseek.com";
@@ -223,9 +227,8 @@ describe("AgentSettingsPanel", () => {
 
     expect(panel.validate()).toContain("http://");
 
-    const enabled = query<HTMLInputElement>("#qs-settings-agent-enabled");
-    enabled.checked = false;
-    enabled.dispatchEvent(new Event("change"));
+    baseUrl.value = "https://api.deepseek.com";
+    baseUrl.dispatchEvent(new Event("input"));
     expect(panel.validate()).toBeNull();
   });
 });

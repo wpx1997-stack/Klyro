@@ -364,7 +364,7 @@ describe("settings dialog", () => {
     );
   });
 
-  it("saves the agent api key without persisting settings", async () => {
+  it("saves the agent api key together with settings", async () => {
     const { api, store } = await makeStore();
     openSettingsDialog(store);
 
@@ -376,13 +376,33 @@ describe("settings dialog", () => {
       throw new Error("agent key input is missing");
     }
     key.value = "sk-test";
-    const saveKey = Array.from(
-      dialog().querySelectorAll<HTMLButtonElement>("button"),
-    ).find((button) => button.textContent?.trim() === "保存 Key");
-    saveKey?.click();
+    saveButton().click();
     await settle();
 
     expect(api.agentSetApiKey).toHaveBeenCalledWith("default", "sk-test");
-    expect(api.updateSettings).not.toHaveBeenCalled();
+    expect(api.updateSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the saved agent api key when the input is emptied", async () => {
+    const agentRevealApiKey = vi.fn(async () => "sk-saved");
+    const { api, store } = await makeStore({ agentRevealApiKey });
+    openSettingsDialog(store);
+
+    tab("Agent").click();
+    await settle();
+    const key = dialog().querySelector<HTMLInputElement>(
+      "#qs-settings-agent-key",
+    );
+    if (!key) {
+      throw new Error("agent key input is missing");
+    }
+    expect(key.value).toBe("sk-saved");
+
+    key.value = "";
+    saveButton().click();
+    await settle();
+
+    expect(api.agentClearApiKey).toHaveBeenCalledWith("default");
+    expect(api.updateSettings).toHaveBeenCalledTimes(1);
   });
 });

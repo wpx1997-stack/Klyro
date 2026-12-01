@@ -1,7 +1,8 @@
 /**
  * Agent settings tab: provider preset, base URL, model, mode, API key and a
  * one-shot connection test. Configuration edits go through the settings draft;
- * the API key is written to the OS credential store immediately.
+ * the API key is loaded for display and committed together with the rest of the
+ * settings when the dialog's "保存" action runs.
  */
 
 import { createField } from "../components/field";
@@ -15,14 +16,8 @@ import type {
   AgentTestConnectionResult,
   CredentialState,
 } from "../ipc/types";
-import { el, icon, showToast } from "../lib/dom";
-import {
-  checkRow,
-  selectInput,
-  settingsNote,
-  settingsSection,
-  textInput,
-} from "./settings-section";
+import { el, icon } from "../lib/dom";
+import { selectInput, settingsSection, textInput } from "./settings-section";
 
 export interface AgentSettingsPanelOptions {
   getAgent(): AgentSettings;
@@ -43,6 +38,8 @@ export interface AgentSettingsPanel {
   refresh(): void;
   /** Returns a user-facing error, or null when the draft may be saved. */
   validate(): string | null;
+  /** Persists the pending API key change; called by the dialog's save action. */
+  commitApiKey(): Promise<void>;
 }
 
 const PRESETS: ReadonlyArray<{
@@ -105,16 +102,6 @@ export function createAgentSettingsPanel(
       }
     );
   };
-
-  const enabledCheck = checkRow(
-    "qs-settings-agent-enabled",
-    currentAgent().enabled,
-    "启用 Agent",
-    "关闭后不在终端里显示 Agent 入口，也不会发起模型请求",
-  );
-  enabledCheck.input.addEventListener("change", () => {
-    options.setAgent({ enabled: enabledCheck.input.checked });
-  });
 
   const presetSelect = selectInput("qs-settings-agent-preset");
   for (const preset of PRESETS) {
@@ -192,10 +179,6 @@ export function createAgentSettingsPanel(
   const keyStateLabel = el("span", "qs-agent-key-state", ["读取中…"]);
   keyStateLabel.setAttribute("role", "status");
   keyStateLabel.setAttribute("aria-live", "polite");
-  const saveKeyButton = el("button", "qs-btn qs-btn-secondary", ["保存 Key"]);
-  saveKeyButton.type = "button";
-  const clearKeyButton = el("button", "qs-btn qs-btn-secondary", ["清除 Key"]);
-  clearKeyButton.type = "button";
 
   const testButton = el("button", "qs-btn qs-btn-secondary", [
     icon("i-plug"),
@@ -206,6 +189,11 @@ export function createAgentSettingsPanel(
   testStatus.setAttribute("role", "status");
   testStatus.setAttribute("aria-live", "polite");
 
+  /** Last value known to be stored in the credential store. */
+  let savedKey = "";
+  /** Whether `savedKey` reflects the credential store (not a failed read). */
+  let keyLoaded = false;
+
   function syncProfileInputs(): void {
     const profile = currentProfile();
     presetSelect.value = profile.preset;
@@ -214,7 +202,6 @@ export function createAgentSettingsPanel(
   }
 
   function refresh(): void {
-    enabledCheck.input.checked = currentAgent().enabled;
     modeSelect.value = currentAgent().defaultMode;
     syncProfileInputs();
     setTestStatus("idle", "尚未测试");
@@ -228,53 +215,58 @@ export function createAgentSettingsPanel(
     } catch {
       state = "unavailable";
     }
-    keyStateLabel.textContent =
-      state === "present"
-        ? "已保存"
-        : state === "missing"
-          ? "未保存"
-          : "凭据库不可用";
     if (state === "present") {
+      keyStateLabel.textContent = "已保存";
       try {
         const saved = await options.revealApiKey(profileId);
-        keyInput.value = saved ?? "";
+        const canFill =
+          keyInput.value === "" || keyInput.value === savedKey;
+        savedKey = saved ?? "";
+        keyLoaded = true;
+        if (canFill) {
+          keyInput.value = savedKey;
+        }
       } catch {
-        // 读取失败时保留输入框现状，避免覆盖用户正在输入的新 Key。
+        // 读取失败时不能确认已保存的值，提交时避免误删。
+        keyLoaded = false;
       }
-    } else {
-      keyInput.value = "";
-    }
-  }
-
-  async function saveKey(): Promise<void> {
-    const key = keyInput.value.trim();
-    if (!key) {
-      showToast("error", "请输入 API Key");
       return;
     }
-    saveKeyButton.disabled = true;
-    try {
-      await options.saveApiKey(currentProfile().id, key);
-      await refreshKeyState();
-      showToast("success", "API Key 已保存", "凭据只保存在本机系统凭据库");
-    } catch (error) {
-      showToast("error", "保存 API Key 失败", toIpcError(error).message);
-    } finally {
-      saveKeyButton.disabled = false;
+    if (state === "missing") {
+      const canFill = keyInput.value === "" || keyInput.value === savedKey;
+      savedKey = "";
+      keyLoaded = true;
+      if (canFill) {
+        keyInput.value = "";
+      }
+      keyStateLabel.textContent = "未保存";
+      return;
     }
+    keyLoaded = false;
+    keyStateLabel.textContent = "凭据库不可用";
   }
 
-  async function clearKey(): Promise<void> {
-    clearKeyButton.disabled = true;
-    try {
-      await options.clearApiKey(currentProfile().id);
-      await refreshKeyState();
-      showToast("success", "API Key 已清除");
-    } catch (error) {
-      showToast("error", "清除 API Key 失败", toIpcError(error).message);
-    } finally {
-      clearKeyButton.disabled = false;
+  async function commitApiKey(): Promise<void> {
+    const profileId = currentProfile().id;
+    const key = keyInput.value.trim();
+    if (key === savedKey) {
+      return;
     }
+    if (key === "") {
+      if (!keyLoaded) {
+        return;
+      }
+      await options.clearApiKey(profileId);
+      savedKey = "";
+      keyLoaded = true;
+      keyStateLabel.textContent = "未保存";
+      return;
+    }
+    await options.saveApiKey(profileId, key);
+    savedKey = key;
+    keyLoaded = true;
+    keyInput.value = key;
+    keyStateLabel.textContent = "已保存";
   }
 
   function setTestStatus(
@@ -326,12 +318,6 @@ export function createAgentSettingsPanel(
     }
   }
 
-  saveKeyButton.addEventListener("click", () => {
-    void saveKey();
-  });
-  clearKeyButton.addEventListener("click", () => {
-    void clearKey();
-  });
   testButton.addEventListener("click", () => {
     void testConnection();
   });
@@ -346,14 +332,12 @@ export function createAgentSettingsPanel(
       label: "Base URL",
       control: baseUrlInput,
       controlId: baseUrlInput.id,
-      hint: "OpenAI 兼容地址，末尾不需要 /chat/completions。",
       full: true,
     }).root,
     createField({
       label: "模型",
       control: modelInput,
       controlId: modelInput.id,
-      hint: "使用该服务实际提供的模型名。",
     }).root,
     createField({
       label: "默认模式",
@@ -365,22 +349,17 @@ export function createAgentSettingsPanel(
   const keyRow = el("div", "qs-agent-key-row", [
     keyInput,
     toggleKeyButton,
-    saveKeyButton,
-    clearKeyButton,
     keyStateLabel,
   ]);
+  const keyField = createField({
+    label: "API Key",
+    control: keyRow,
+    controlId: keyInput.id,
+  });
   const testRow = el("div", "qs-agent-test-row", [testButton, testStatus]);
 
   const element = el("div", "qs-settings__panel", [
-    settingsSection("Agent 配置", [enabledCheck.root, configGrid]),
-    settingsSection("API Key", [
-      keyRow,
-      settingsNote(
-        "i-shield-check",
-        "Key 只写入系统凭据库，不进入 SQLite；已保存的 Key 会回填并默认隐藏，可点眼睛查看。",
-      ),
-    ]),
-    settingsSection("连接测试", [testRow]),
+    settingsSection("模型服务", [configGrid, keyField.root, testRow]),
   ]);
   element.id = "qs-settings-panel-agent";
 
@@ -390,11 +369,8 @@ export function createAgentSettingsPanel(
   return {
     element,
     refresh,
+    commitApiKey,
     validate() {
-      const agent = currentAgent();
-      if (!agent.enabled) {
-        return null;
-      }
       const profile = currentProfile();
       if (!/^https?:\/\//i.test(profile.baseUrl.trim())) {
         return "Base URL 需以 http:// 或 https:// 开头";

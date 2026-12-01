@@ -724,6 +724,7 @@ export function openSettingsDialog(store: AppStore): void {
     dialog.setBeforeClose(() => false);
 
     try {
+      await agentSettingsPanel.commitApiKey();
       await store.saveSettings(draft.draft);
       const applied: AppSettings = store.snapshot().settings ?? draft.draft;
       applyAppearance(applied);

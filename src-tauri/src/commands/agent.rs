@@ -67,6 +67,17 @@ fn clear_key(
     Ok(())
 }
 
+fn reveal_key(
+    store: &klyro_store::Store,
+    vault: &dyn CredentialStore,
+    profile_id: &str,
+) -> Result<Option<String>, CommandError> {
+    ensure_profile(store, profile_id)?;
+    Ok(vault
+        .get(&agent_api_key_account(profile_id))?
+        .map(|key| key.expose_secret().to_string()))
+}
+
 #[tauri::command]
 pub async fn agent_api_key_state(
     state: State<'_, AppState>,
@@ -106,6 +117,17 @@ pub async fn agent_clear_api_key(
     .await?;
     log::info!("agent api key cleared: profile={id}");
     Ok(())
+}
+
+#[tauri::command]
+pub async fn agent_reveal_api_key(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Option<String>, CommandError> {
+    with_store_and_vault(state.inner(), move |store, vault| {
+        reveal_key(store, vault, &profile_id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -214,7 +236,7 @@ mod tests {
 
     use klyro_agent::probe::{ProbeOutcome, ProbeReport};
 
-    use super::{clear_key, ensure_profile, key_state, set_key};
+    use super::{clear_key, ensure_profile, key_state, reveal_key, set_key};
     use crate::dto::CredentialState;
     use crate::vault::MemoryCredentialStore;
 
@@ -301,6 +323,20 @@ mod tests {
 
         clear_key(&store, &vault, "default").unwrap();
         assert_eq!(key_state(&vault, "default"), CredentialState::Missing);
+    }
+
+    #[test]
+    fn reveal_returns_the_saved_key_only_for_known_profiles() {
+        let store = Store::open_in_memory().unwrap();
+        let vault = MemoryCredentialStore::default();
+
+        assert_eq!(reveal_key(&store, &vault, "default").unwrap(), None);
+        set_key(&store, &vault, "default", "  sk-test-reveal  ").unwrap();
+        assert_eq!(
+            reveal_key(&store, &vault, "default").unwrap().as_deref(),
+            Some("sk-test-reveal")
+        );
+        assert!(reveal_key(&store, &vault, "missing").is_err());
     }
 
     #[test]

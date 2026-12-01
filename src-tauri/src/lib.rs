@@ -95,6 +95,7 @@ pub fn run() {
             commands::settings::update_settings,
             commands::settings::get_app_info,
             commands::agent::agent_api_key_state,
+            commands::agent::agent_reveal_api_key,
             commands::agent::agent_set_api_key,
             commands::agent::agent_clear_api_key,
             commands::agent::agent_test_connection,

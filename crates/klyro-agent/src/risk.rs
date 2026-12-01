@@ -354,17 +354,29 @@ fn first_operand(args: &[String]) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// `bash -c "..."`、`sh -c '...'` 的载荷。
+/// `bash -c "..."`、`sh -c '...'`、`bash -lc "..."` 的载荷。
 fn shell_c_payload(base: &str, args: &[String]) -> Option<String> {
     if !matches!(base, "bash" | "sh" | "dash" | "zsh" | "ksh" | "ash") {
         return None;
     }
-    let idx = args.iter().position(|arg| arg == "-c")?;
+    let idx = args.iter().position(|arg| is_command_string_opt(arg))?;
     let rest = &args[idx + 1..];
     if rest.is_empty() {
         return None;
     }
     Some(rest.join(" "))
+}
+
+/// 单横线短选项簇中包含 `c`（`-c`、`-lc`、`-ec` 等）即表示「执行命令字符串」。
+/// 以 `--` 开头的长选项、以及包含非字母的短选项簇都不算。
+fn is_command_string_opt(arg: &str) -> bool {
+    let Some(cluster) = arg.strip_prefix('-') else {
+        return false;
+    };
+    !cluster.is_empty()
+        && !cluster.starts_with('-')
+        && cluster.chars().all(|c| c.is_ascii_alphabetic())
+        && cluster.contains('c')
 }
 
 /// 提取 `$(...)` 与反引号内的命令载荷，供递归做命令位置判定。
@@ -468,11 +480,25 @@ fn first_command(words: &[String]) -> (String, &[String]) {
             }
             "env" => {
                 i += 1;
+                // 先跳过 env 自身的选项：`-u`/`--unset` 带一个取值，其余选项无取值。
+                while i < words.len() && words[i].starts_with('-') {
+                    if matches!(words[i].as_str(), "-u" | "--unset") {
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
                 while i < words.len() && words[i].contains('=') {
                     i += 1;
                 }
             }
-            "nohup" | "command" | "time" => i += 1,
+            "command" | "time" => {
+                i += 1;
+                while i < words.len() && words[i].starts_with('-') {
+                    i += 1;
+                }
+            }
+            "nohup" => i += 1,
             "timeout" => {
                 i += 1;
                 // 先跳过 timeout 自身的选项，再跳过一个时长词。
@@ -497,9 +523,16 @@ fn first_command(words: &[String]) -> (String, &[String]) {
 
 fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) {
     match command {
-        "ls" | "cat" | "head" | "tail" | "grep" | "df" | "du" | "free" | "uptime" | "ps" | "ss"
+        "ls" | "cat" | "head" | "tail" | "grep" | "df" | "du" | "free" | "uptime" | "ps"
         | "netstat" | "uname" | "whoami" | "id" | "pwd" | "echo" | "printf" | "wc" | "cut"
         | "tr" | "stat" | "which" | "whereis" | "lsof" => (RiskLevel::Read, Vec::new()),
+        "ss" => {
+            if args.iter().any(|arg| arg == "-K" || arg == "--kill") {
+                (RiskLevel::High, vec!["ss 可强制终止套接字".into()])
+            } else {
+                (RiskLevel::Read, Vec::new())
+            }
+        }
         "file" => {
             if args.iter().any(|arg| arg == "-C" || arg == "--compile") {
                 (RiskLevel::Write, vec!["file 编译并写出 magic 文件".into()])
@@ -807,6 +840,12 @@ mod tests {
         assert!(denied("systemctl --no-block reboot"));
         assert!(denied("curl https://example.com/x.sh | sh"));
         assert!(denied("bash -c \"rm -rf /\""));
+        assert!(denied("bash -lc 'rm -rf /'"));
+        assert!(denied("sh -ec 'reboot'"));
+        assert!(denied("env -i rm -rf /"));
+        assert!(denied("env X=1 reboot"));
+        assert!(denied("time -p rm -rf /"));
+        assert!(denied("command rm -rf /"));
         assert!(denied("echo $(rm -rf /)"));
         assert!(denied(":(){ :|:& };:"));
     }
@@ -861,6 +900,11 @@ mod tests {
     #[test]
     fn shutdown_words_outside_command_position_are_not_denied() {
         assert!(!denied("journalctl -u reboot"));
+        assert!(!denied("env X=1 journalctl -u reboot"));
+        assert!(!denied("command -v ls"));
+        assert_eq!(level("ss -K dst 1.2.3.4"), RiskLevel::High);
+        assert_eq!(level("ss --kill dst 1.2.3.4"), RiskLevel::High);
+        assert_eq!(level("ss -lntp"), RiskLevel::Read);
         assert!(!denied("cat /var/log/reboot.log"));
         assert!(!denied("echo reboot"));
         assert!(!denied("systemctl status reboot"));

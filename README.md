@@ -4,8 +4,9 @@
 
 # Klyro
 
-**终端、会话、远端文件在同一个窗口里的 SSH 工作台。**
-启动不到半秒，凭据只留在本机。
+**把整个远端，收进一个窗口。**
+
+终端、会话与远端文件在同一 SSH 工作台自然衔接。冷启动不到半秒，凭据只留在本机。
 
 ![version](https://img.shields.io/badge/version-1.0.1-2563EB)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0F172A)

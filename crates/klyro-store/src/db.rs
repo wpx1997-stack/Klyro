@@ -11,6 +11,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/002_snippets.sql"),
     include_str!("../migrations/003_session_logs_opt_in.sql"),
     include_str!("../migrations/004_network.sql"),
+    include_str!("../migrations/005_agent.sql"),
 ];
 
 /// A handle to the Klyro SQLite database.
@@ -114,7 +115,7 @@ mod tests {
         let path = dir.path().join("klyro.db");
         // Simulate a future application that has applied more migrations.
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.pragma_update(None, "user_version", 5).unwrap();
+        conn.pragma_update(None, "user_version", 6).unwrap();
         drop(conn);
 
         match Store::open(&path) {
@@ -131,10 +132,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("klyro.db");
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
         drop(store);
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
     }
 
     #[test]
@@ -186,7 +187,7 @@ mod tests {
 
         let store = Store::open(&path).unwrap();
 
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
         let folders = store.list_folders().unwrap();
         assert_eq!(folders.len(), 1);
         assert_eq!(folders[0].name, "生产");
@@ -222,7 +223,7 @@ mod tests {
 
         let store = Store::open(&path).unwrap();
 
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
         let sessions = store.list_sessions().unwrap();
         assert_eq!(sessions.len(), 1);
         assert!(!sessions[0].log_enabled);
@@ -251,9 +252,74 @@ mod tests {
         }
 
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 4);
+        assert_eq!(store.schema_version().unwrap(), 5);
         let session = store.get_session("s-1").unwrap();
         assert_eq!(session.proxy_username, None);
         assert!(session.jump_sessions.is_empty());
+    }
+
+    #[test]
+    fn migration_4_to_5_adds_agent_tables_and_preserves_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("klyro.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(include_str!("../migrations/001_init.sql"))
+                .unwrap();
+            conn.execute_batch(include_str!("../migrations/002_snippets.sql"))
+                .unwrap();
+            conn.execute_batch(include_str!("../migrations/003_session_logs_opt_in.sql"))
+                .unwrap();
+            conn.execute_batch(include_str!("../migrations/004_network.sql"))
+                .unwrap();
+            conn.execute(
+                "INSERT INTO sessions \
+                 (id, name, host, port, user, auth_type, created_at, updated_at) \
+                 VALUES ('s-1', 'web', 'example.com', 22, 'root', 'password', 't', 't')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('app', ?1)",
+                rusqlite::params![serde_json::json!({
+                    "theme": "light",
+                    "accent": "blue",
+                    "density": "compact",
+                    "terminalFont": "monospace",
+                    "terminalFontSize": 14,
+                    "terminalLineHeight": 1.4,
+                    "terminalCursor": "block",
+                    "terminalCursorBlink": true,
+                    "scrollback": 10000,
+                    "confirmClose": true,
+                })
+                .to_string()],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 4).unwrap();
+        }
+
+        let store = Store::open(&path).unwrap();
+
+        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.get_session("s-1").unwrap().host, "example.com");
+        assert_eq!(store.get_settings().unwrap().theme, ThemeSetting::Light);
+        for table in [
+            "agent_sessions",
+            "agent_messages",
+            "agent_runs",
+            "agent_run_steps",
+            "agent_run_events",
+        ] {
+            let count: i64 = store
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    rusqlite::params![table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1, "missing table {table}");
+        }
     }
 }

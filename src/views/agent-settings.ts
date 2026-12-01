@@ -6,6 +6,7 @@
  */
 
 import { createField } from "../components/field";
+import { createSelect } from "../components/select";
 import { toIpcError } from "../ipc/errors";
 import type {
   AgentMode,
@@ -17,7 +18,7 @@ import type {
   CredentialState,
 } from "../ipc/types";
 import { el, icon } from "../lib/dom";
-import { checkRow, selectInput, settingsSection, textInput } from "./settings-section";
+import { checkRow, settingsSection, textInput } from "./settings-section";
 
 export interface AgentSettingsPanelOptions {
   getAgent(): AgentSettings;
@@ -113,25 +114,27 @@ export function createAgentSettingsPanel(
     options.setAgent({ enabled: enabledCheck.input.checked });
   });
 
-  const presetSelect = selectInput("qs-settings-agent-preset");
-  for (const preset of PRESETS) {
-    const node = document.createElement("option");
-    node.value = preset.value;
-    node.textContent = preset.label;
-    presetSelect.append(node);
-  }
-  presetSelect.addEventListener("change", () => {
-    const preset = PRESETS.find((item) => item.value === presetSelect.value);
-    if (!preset) {
-      return;
-    }
-    options.setProfile({
-      preset: preset.value,
-      ...(preset.value === "custom"
-        ? {}
-        : { baseUrl: preset.baseUrl, model: preset.model }),
-    });
-    syncProfileInputs();
+  const presetSelect = createSelect({
+    id: "qs-settings-agent-preset",
+    options: PRESETS.map((preset) => ({
+      value: preset.value,
+      label: preset.label,
+    })),
+    value: currentProfile().preset,
+    ariaLabel: "Provider 预设",
+    onChange: (value) => {
+      const preset = PRESETS.find((item) => item.value === value);
+      if (!preset) {
+        return;
+      }
+      options.setProfile({
+        preset: preset.value,
+        ...(preset.value === "custom"
+          ? {}
+          : { baseUrl: preset.baseUrl, model: preset.model }),
+      });
+      syncProfileInputs();
+    },
   });
 
   const baseUrlInput = textInput(
@@ -152,15 +155,17 @@ export function createAgentSettingsPanel(
     options.setProfile({ model: modelInput.value });
   });
 
-  const modeSelect = selectInput("qs-settings-agent-mode");
-  for (const mode of MODES) {
-    const node = document.createElement("option");
-    node.value = mode.value;
-    node.textContent = mode.label;
-    modeSelect.append(node);
-  }
-  modeSelect.addEventListener("change", () => {
-    options.setAgent({ defaultMode: modeSelect.value as AgentMode });
+  const modeSelect = createSelect({
+    id: "qs-settings-agent-mode",
+    options: MODES.map((mode) => ({
+      value: mode.value,
+      label: mode.label,
+    })),
+    value: currentAgent().defaultMode,
+    ariaLabel: "默认模式",
+    onChange: (value) => {
+      options.setAgent({ defaultMode: value as AgentMode });
+    },
   });
 
   const keyInput = textInput("qs-settings-agent-key", "", "输入新的 API Key");
@@ -202,14 +207,14 @@ export function createAgentSettingsPanel(
 
   function syncProfileInputs(): void {
     const profile = currentProfile();
-    presetSelect.value = profile.preset;
+    presetSelect.setValue(profile.preset);
     baseUrlInput.value = profile.baseUrl;
     modelInput.value = profile.model;
   }
 
   function refresh(): void {
     enabledCheck.input.checked = currentAgent().enabled;
-    modeSelect.value = currentAgent().defaultMode;
+    modeSelect.setValue(currentAgent().defaultMode);
     syncProfileInputs();
     setTestStatus("idle", "尚未测试");
   }
@@ -293,7 +298,12 @@ export function createAgentSettingsPanel(
     }
 
     const apiKey = keyInput.value.trim();
-    const testControls = [presetSelect, baseUrlInput, modelInput, keyInput];
+    const testControls = [
+      presetSelect.root,
+      baseUrlInput,
+      modelInput,
+      keyInput,
+    ];
     testButton.disabled = true;
     for (const control of testControls) {
       control.disabled = true;
@@ -327,8 +337,8 @@ export function createAgentSettingsPanel(
   const configGrid = el("div", "qs-settings-grid", [
     createField({
       label: "Provider 预设",
-      control: presetSelect,
-      controlId: presetSelect.id,
+      control: presetSelect.root,
+      controlId: presetSelect.root.id,
     }).root,
     createField({
       label: "Base URL",
@@ -343,8 +353,8 @@ export function createAgentSettingsPanel(
     }).root,
     createField({
       label: "默认模式",
-      control: modeSelect,
-      controlId: modeSelect.id,
+      control: modeSelect.root,
+      controlId: modeSelect.root.id,
     }).root,
   ]);
 

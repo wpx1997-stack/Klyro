@@ -110,8 +110,61 @@
     background-color: var(--qs-color-surface);
   }
   .qs-input:disabled,
-  .qs-select:disabled {
+  .qs-select:disabled,
+  .qs-combobox:disabled {
     opacity: 0.55;
+  }
+
+  /* Custom select trigger; the option list is rendered by the menu component. */
+  .qs-combobox {
+    width: 100%;
+    height: var(--qs-field-height);
+    padding: 0 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background-color: var(--qs-color-bg);
+    border: 1px solid var(--qs-color-border);
+    border-radius: 7px;
+    color: var(--qs-color-text);
+    font-family: inherit;
+    font-size: 11.5px;
+    text-align: left;
+    cursor: pointer;
+    outline: none;
+    transition: border-color var(--qs-t-fast), box-shadow var(--qs-t-fast),
+      background-color var(--qs-t-fast);
+  }
+  .qs-combobox:hover {
+    border-color: var(--qs-color-border-strong);
+    background-color: var(--qs-color-surface);
+  }
+  .qs-combobox[aria-expanded="true"],
+  .qs-combobox:focus-visible {
+    border-color: var(--qs-color-accent);
+    box-shadow: 0 0 0 3px var(--qs-color-accent-soft);
+    background-color: var(--qs-color-surface);
+  }
+  .qs-combobox:disabled {
+    cursor: not-allowed;
+  }
+  .qs-combobox__value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qs-combobox__chevron {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    color: var(--qs-color-text-faint);
+    transition: transform var(--qs-t-fast);
+  }
+  .qs-combobox[aria-expanded="true"] .qs-combobox__chevron {
+    transform: rotate(180deg);
   }
 
   /* Search field */

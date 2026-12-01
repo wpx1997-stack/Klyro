@@ -93,6 +93,17 @@ function button(label: string): HTMLButtonElement {
   return node;
 }
 
+function selectOption(trigger: HTMLElement, label: string): void {
+  trigger.click();
+  const item = Array.from(
+    document.querySelectorAll<HTMLButtonElement>(".qs-menu__item"),
+  ).find((node) => node.textContent?.trim() === label);
+  if (!item) {
+    throw new Error(`missing option ${label}`);
+  }
+  item.click();
+}
+
 async function settle(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
@@ -106,11 +117,12 @@ beforeEach(() => {
 describe("AgentSettingsPanel", () => {
   it("fills base url and model when a preset is chosen", () => {
     const { panel } = setup();
-    const preset = query<HTMLSelectElement>("#qs-settings-agent-preset");
+    const preset = query<HTMLButtonElement>("#qs-settings-agent-preset");
+    expect(preset.textContent).toContain("DeepSeek");
 
-    preset.value = "openai";
-    preset.dispatchEvent(new Event("change"));
+    selectOption(preset, "OpenAI");
 
+    expect(preset.textContent).toContain("OpenAI");
     expect(panel.validate()).toBeNull();
     expect(query<HTMLInputElement>("#qs-settings-agent-base-url").value).toBe(
       "https://api.openai.com/v1",
@@ -128,9 +140,8 @@ describe("AgentSettingsPanel", () => {
     const model = query<HTMLInputElement>("#qs-settings-agent-model");
     model.value = "custom-model";
     model.dispatchEvent(new Event("input"));
-    const mode = query<HTMLSelectElement>("#qs-settings-agent-mode");
-    mode.value = "plan";
-    mode.dispatchEvent(new Event("change"));
+    const mode = query<HTMLButtonElement>("#qs-settings-agent-mode");
+    selectOption(mode, "先计划后执行");
 
     expect(getAgent().profiles[0].baseUrl).toBe("https://example.com/v1");
     expect(getAgent().profiles[0].model).toBe("custom-model");
@@ -194,6 +205,9 @@ describe("AgentSettingsPanel", () => {
     keyInput.value = "sk-typed";
 
     button("测试连接").click();
+    expect(query<HTMLButtonElement>("#qs-settings-agent-preset").disabled).toBe(
+      true,
+    );
     expect(query<HTMLInputElement>("#qs-settings-agent-base-url").disabled).toBe(
       true,
     );
@@ -208,6 +222,9 @@ describe("AgentSettingsPanel", () => {
       model: "deepseek-chat",
       apiKey: "sk-typed",
     });
+    expect(query<HTMLButtonElement>("#qs-settings-agent-preset").disabled).toBe(
+      false,
+    );
     expect(query<HTMLInputElement>("#qs-settings-agent-base-url").disabled).toBe(
       false,
     );

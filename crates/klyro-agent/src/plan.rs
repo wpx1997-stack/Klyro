@@ -211,6 +211,14 @@ impl Plan {
             .map(|step| step.id.clone())
     }
 
+    /// 返回下一个需要处理的步骤：等待审批的步骤也属于未完成，避免重跑时被跳过。
+    pub fn next_action_id(&self) -> Option<String> {
+        self.steps
+            .iter()
+            .find(|step| matches!(step.status, StepStatus::Pending | StepStatus::Awaiting))
+            .map(|step| step.id.clone())
+    }
+
     pub fn step(&self, id: &str) -> Option<&PlanStep> {
         self.steps.iter().find(|step| step.id == id)
     }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppApi } from "../ipc/commands";
 import { IpcError } from "../ipc/errors";
 import type { AppInfo, AppSettings } from "../ipc/types";
+import { DEFAULT_AGENT_SETTINGS } from "../lib/settings-draft";
 import { AppStore } from "../store/app-store";
 import { openSettingsDialog } from "./settings-dialog";
 
@@ -19,6 +20,7 @@ const defaultSettings: AppSettings = {
   confirmClose: true,
   confirmRiskyPaste: true,
   shortcuts: {},
+  agent: DEFAULT_AGENT_SETTINGS,
 };
 
 const appInfo: AppInfo = {
@@ -41,6 +43,10 @@ function makeApi(overrides: Partial<AppApi> = {}): AppApi {
     duplicateSession: vi.fn(),
     updateSettings: vi.fn(async (settings: AppSettings) => settings),
     getAppInfo: vi.fn(async () => appInfo),
+    agentApiKeyState: vi.fn(async () => "present" as const),
+    agentSetApiKey: vi.fn(async () => undefined),
+    agentClearApiKey: vi.fn(async () => undefined),
+    agentTestConnection: vi.fn(),
     logFrontend: vi.fn(async () => undefined),
     openAppLogsFolder: vi.fn(async () => undefined),
     listSnippets: vi.fn(async () => []),
@@ -327,5 +333,55 @@ describe("settings dialog", () => {
     await settle();
 
     expect(api.openAppLogsFolder).toHaveBeenCalledOnce();
+  });
+
+  it("saves agent configuration with the shared settings action", async () => {
+    const { api, store } = await makeStore();
+    openSettingsDialog(store);
+
+    tab("Agent").click();
+    const model = dialog().querySelector<HTMLInputElement>(
+      "#qs-settings-agent-model",
+    );
+    if (!model) {
+      throw new Error("agent model input is missing");
+    }
+    model.value = "deepseek-reasoner";
+    model.dispatchEvent(new Event("input"));
+
+    dialog()
+      .querySelector<HTMLButtonElement>('[data-action="save-settings"]')
+      ?.click();
+    await settle();
+
+    expect(api.updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agent: expect.objectContaining({
+          profiles: [expect.objectContaining({ model: "deepseek-reasoner" })],
+        }),
+      }),
+    );
+  });
+
+  it("saves the agent api key without persisting settings", async () => {
+    const { api, store } = await makeStore();
+    openSettingsDialog(store);
+
+    tab("Agent").click();
+    const key = dialog().querySelector<HTMLInputElement>(
+      "#qs-settings-agent-key",
+    );
+    if (!key) {
+      throw new Error("agent key input is missing");
+    }
+    key.value = "sk-test";
+    const saveKey = Array.from(
+      dialog().querySelectorAll<HTMLButtonElement>("button"),
+    ).find((button) => button.textContent?.trim() === "保存 Key");
+    saveKey?.click();
+    await settle();
+
+    expect(api.agentSetApiKey).toHaveBeenCalledWith("default", "sk-test");
+    expect(api.updateSettings).not.toHaveBeenCalled();
   });
 });

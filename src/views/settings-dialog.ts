@@ -17,6 +17,14 @@ import { el, icon, showToast } from "../lib/dom";
 import { DEFAULT_SETTINGS, SettingsDraft } from "../lib/settings-draft";
 import { formatChord } from "../shortcuts/keymap";
 import { resolveTabNavigation } from "../lib/tab-navigation";
+import { createAgentSettingsPanel } from "./agent-settings";
+import {
+  checkRow,
+  selectInput,
+  settingsNote,
+  settingsSection,
+  textInput,
+} from "./settings-section";
 import { createShortcutEditor } from "./shortcuts-section";
 import {
   applyAppearance,
@@ -27,11 +35,12 @@ import {
 } from "../lib/theme";
 import type { AppStore } from "../store/app-store";
 
-type SettingsTab = "appearance" | "terminal" | "shortcuts" | "about";
+type SettingsTab = "appearance" | "terminal" | "agent" | "shortcuts" | "about";
 
 const TAB_DEFS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
   { id: "appearance", label: "外观" },
   { id: "terminal", label: "终端" },
+  { id: "agent", label: "Agent" },
   { id: "shortcuts", label: "快捷键" },
   { id: "about", label: "关于" },
 ];
@@ -80,17 +89,6 @@ const SHORTCUTS: ReadonlyArray<{ keys: string; action: string }> = [
   { keys: "Space", action: "切换当前勾选状态" },
 ];
 
-function settingsSection(title: string, children: Node[]): HTMLElement {
-  return el("section", "qs-settings-section", [
-    el("div", "qs-settings-section__title", [title]),
-    ...children,
-  ]);
-}
-
-function settingsNote(iconId: string, text: string): HTMLElement {
-  return el("div", "qs-settings-note", [icon(iconId), el("span", undefined, [text])]);
-}
-
 function clampNumber(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -136,44 +134,6 @@ function numberInput(
   input.value = String(value);
   input.inputMode = "decimal";
   return input;
-}
-
-function textInput(id: string, value: string, placeholder: string): HTMLInputElement {
-  const input = document.createElement("input");
-  input.id = id;
-  input.className = "qs-input";
-  input.type = "text";
-  input.value = value;
-  input.placeholder = placeholder;
-  input.spellcheck = false;
-  return input;
-}
-
-function selectInput(id: string): HTMLSelectElement {
-  const select = document.createElement("select");
-  select.id = id;
-  select.className = "qs-select";
-  return select;
-}
-
-function checkRow(
-  id: string,
-  checked: boolean,
-  label: string,
-  description: string,
-): { root: HTMLLabelElement; input: HTMLInputElement } {
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.id = id;
-  input.checked = checked;
-  const root = el("label", "qs-settings-check", [
-    input,
-    el("span", undefined, [
-      label,
-      el("small", undefined, [description]),
-    ]),
-  ]);
-  return { root, input };
 }
 
 function optionButton(
@@ -470,6 +430,27 @@ export function openSettingsDialog(store: AppStore): void {
   ]);
   terminalPanel.id = "qs-settings-panel-terminal";
 
+  // ---- Agent panel ----
+  const agentSettingsPanel = createAgentSettingsPanel({
+    getAgent: () => draft.draft.agent,
+    setAgent: (patch) => {
+      draft.set({ agent: { ...draft.draft.agent, ...patch } });
+    },
+    setProfile: (patch) => {
+      const agent = draft.draft.agent;
+      const profiles = agent.profiles.map((profile, index) =>
+        index === 0 ? { ...profile, ...patch } : profile,
+      );
+      draft.set({ agent: { ...agent, profiles } });
+    },
+    getApiKeyState: (profileId) => store.getAgentApiKeyState(profileId),
+    saveApiKey: (profileId, apiKey) =>
+      store.saveAgentApiKey(profileId, apiKey),
+    clearApiKey: (profileId) => store.clearAgentApiKey(profileId),
+    testConnection: (request) => store.testAgentConnection(request),
+  });
+  const agentPanel = agentSettingsPanel.element;
+
   // ---- Shortcuts panel ----
   const shortcutEditor = createShortcutEditor({
     getShortcuts: () => draft.draft.shortcuts,
@@ -533,6 +514,7 @@ export function openSettingsDialog(store: AppStore): void {
   const panelIds: Record<SettingsTab, HTMLElement> = {
     appearance: appearancePanel,
     terminal: terminalPanel,
+    agent: agentPanel,
     shortcuts: shortcutsPanel,
     about: aboutPanel,
   };
@@ -567,6 +549,7 @@ export function openSettingsDialog(store: AppStore): void {
   const panelHost = el("div", "qs-settings__panels", [
     appearancePanel,
     terminalPanel,
+    agentPanel,
     shortcutsPanel,
     aboutPanel,
   ]);
@@ -595,7 +578,7 @@ export function openSettingsDialog(store: AppStore): void {
 
   const dialog = openDialog({
     title: "设置",
-    description: "外观与终端偏好保存在本机；终端设置保存后立即生效。",
+    description: "外观、终端与 Agent 偏好保存在本机；终端设置保存后立即生效。",
     iconId: "i-settings",
     wide: true,
     body: settingsRoot,
@@ -726,6 +709,12 @@ export function openSettingsDialog(store: AppStore): void {
     }
     setStatus(undefined);
     normalizeTerminalDraft();
+    const agentError = agentSettingsPanel.validate();
+    if (agentError) {
+      setStatus(agentError);
+      selectTab("agent");
+      return;
+    }
 
     saving = true;
     saveButton.disabled = true;
@@ -740,7 +729,7 @@ export function openSettingsDialog(store: AppStore): void {
       saved = true;
       dialog.setBeforeClose(null);
       dialog.close();
-      showToast("success", "设置已保存", "外观与终端设置已更新");
+      showToast("success", "设置已保存", "外观、终端与 Agent 设置已更新");
     } catch (error) {
       const ipcError = toIpcError(error);
       // Roll the preview and the draft back to the persisted snapshot, keep the
@@ -750,6 +739,7 @@ export function openSettingsDialog(store: AppStore): void {
       syncChoiceStates();
       syncTerminalControls();
       shortcutEditor.refresh();
+      agentSettingsPanel.refresh();
       setStatus(ipcError.message);
       showToast("error", "保存设置失败", ipcError.message);
     } finally {

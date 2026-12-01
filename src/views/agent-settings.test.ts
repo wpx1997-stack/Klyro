@@ -1,0 +1,189 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  AgentProfile,
+  AgentSettings,
+  AgentTestConnectionResult,
+  CredentialState,
+} from "../ipc/types";
+import { DEFAULT_AGENT_SETTINGS } from "../lib/settings-draft";
+import { createAgentSettingsPanel } from "./agent-settings";
+
+function makeAgent(): AgentSettings {
+  return {
+    ...DEFAULT_AGENT_SETTINGS,
+    profiles: DEFAULT_AGENT_SETTINGS.profiles.map((profile) => ({ ...profile })),
+  };
+}
+
+function setup(overrides: {
+  keyState?: CredentialState;
+  testResult?: AgentTestConnectionResult;
+} = {}) {
+  let agent = makeAgent();
+  const getApiKeyState = vi.fn(async () => overrides.keyState ?? "present");
+  const saveApiKey = vi.fn(async () => undefined);
+  const clearApiKey = vi.fn(async () => undefined);
+  const testConnection = vi.fn(
+    async () =>
+      overrides.testResult ?? {
+        ok: true,
+        kind: "ok" as const,
+        message: "连接成功",
+        latencyMs: 8,
+      },
+  );
+  const setProfileCalls: Array<Partial<AgentProfile>> = [];
+
+  const panel = createAgentSettingsPanel({
+    getAgent: () => agent,
+    setAgent: (patch) => {
+      agent = { ...agent, ...patch };
+    },
+    setProfile: (patch) => {
+      setProfileCalls.push(patch);
+      agent = {
+        ...agent,
+        profiles: agent.profiles.map((profile, index) =>
+          index === 0 ? { ...profile, ...patch } : profile,
+        ),
+      };
+    },
+    getApiKeyState,
+    saveApiKey,
+    clearApiKey,
+    testConnection,
+  });
+  document.body.append(panel.element);
+
+  return {
+    panel,
+    getAgent: () => agent,
+    getApiKeyState,
+    saveApiKey,
+    clearApiKey,
+    testConnection,
+    setProfileCalls,
+  };
+}
+
+function query<T extends HTMLElement>(selector: string): T {
+  const node = document.querySelector<T>(selector);
+  if (!node) {
+    throw new Error(`missing element ${selector}`);
+  }
+  return node;
+}
+
+function button(label: string): HTMLButtonElement {
+  const node = Array.from(
+    document.querySelectorAll<HTMLButtonElement>("button"),
+  ).find((candidate) => candidate.textContent?.trim() === label);
+  if (!node) {
+    throw new Error(`missing button ${label}`);
+  }
+  return node;
+}
+
+async function settle(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+beforeEach(() => {
+  document.body.replaceChildren();
+});
+
+describe("AgentSettingsPanel", () => {
+  it("fills base url and model when a preset is chosen", () => {
+    const { panel } = setup();
+    const preset = query<HTMLSelectElement>("#qs-settings-agent-preset");
+
+    preset.value = "openai";
+    preset.dispatchEvent(new Event("change"));
+
+    expect(panel.validate()).toBeNull();
+    expect(query<HTMLInputElement>("#qs-settings-agent-base-url").value).toBe(
+      "https://api.openai.com/v1",
+    );
+    expect(query<HTMLInputElement>("#qs-settings-agent-model").value).toBe(
+      "gpt-4o-mini",
+    );
+  });
+
+  it("writes base url, model and mode edits into the draft", () => {
+    const { getAgent } = setup();
+    const baseUrl = query<HTMLInputElement>("#qs-settings-agent-base-url");
+    baseUrl.value = "https://example.com/v1";
+    baseUrl.dispatchEvent(new Event("input"));
+    const model = query<HTMLInputElement>("#qs-settings-agent-model");
+    model.value = "custom-model";
+    model.dispatchEvent(new Event("input"));
+    const mode = query<HTMLSelectElement>("#qs-settings-agent-mode");
+    mode.value = "plan";
+    mode.dispatchEvent(new Event("change"));
+
+    expect(getAgent().profiles[0].baseUrl).toBe("https://example.com/v1");
+    expect(getAgent().profiles[0].model).toBe("custom-model");
+    expect(getAgent().defaultMode).toBe("plan");
+  });
+
+  it("saves and clears the api key without touching settings", async () => {
+    const { saveApiKey, clearApiKey, getApiKeyState } = setup({
+      keyState: "missing",
+    });
+    const input = query<HTMLInputElement>("#qs-settings-agent-key");
+
+    input.value = " sk-test ";
+    button("保存 Key").click();
+    await settle();
+
+    expect(saveApiKey).toHaveBeenCalledWith("default", "sk-test");
+    expect(input.value).toBe("");
+    await settle();
+    expect(getApiKeyState).toHaveBeenCalledTimes(2);
+
+    button("清除 Key").click();
+    await settle();
+    expect(clearApiKey).toHaveBeenCalledWith("default");
+  });
+
+  it("tests the draft configuration with an unsaved key", async () => {
+    const { testConnection } = setup({
+      testResult: {
+        ok: false,
+        kind: "auth",
+        message: "API Key 无效或无权限",
+        latencyMs: 12,
+      },
+    });
+    query<HTMLInputElement>("#qs-settings-agent-key").value = "sk-typed";
+
+    button("测试连接").click();
+    await settle();
+
+    expect(testConnection).toHaveBeenCalledWith({
+      profileId: "default",
+      baseUrl: "https://api.deepseek.com",
+      model: "deepseek-chat",
+      apiKey: "sk-typed",
+    });
+    const status = query<HTMLElement>(".qs-agent-test-result");
+    expect(status.textContent).toContain("API Key 无效");
+    expect(status.classList.contains("is-error")).toBe(true);
+  });
+
+  it("rejects an invalid base url when the agent is enabled", () => {
+    const { panel } = setup();
+    const baseUrl = query<HTMLInputElement>("#qs-settings-agent-base-url");
+    baseUrl.value = "api.deepseek.com";
+    baseUrl.dispatchEvent(new Event("input"));
+
+    expect(panel.validate()).toContain("http://");
+
+    const enabled = query<HTMLInputElement>("#qs-settings-agent-enabled");
+    enabled.checked = false;
+    enabled.dispatchEvent(new Event("change"));
+    expect(panel.validate()).toBeNull();
+  });
+});

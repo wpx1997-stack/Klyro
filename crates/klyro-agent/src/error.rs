@@ -9,7 +9,7 @@ pub enum AgentError {
     Auth,
     #[error("模型或接口不存在：请检查 Base URL 与模型名")]
     NotFound,
-    #[error("模型限流，请稍后重试（retry_after={retry_after:?} 秒）")]
+    #[error("模型限流，请稍后重试")]
     RateLimit { retry_after: Option<u64> },
     #[error("模型服务错误：HTTP {status}，{body}")]
     Server { status: u16, body: String },
@@ -105,8 +105,27 @@ mod tests {
     fn body_is_truncated() {
         let err = map_http_status(500, None).with_body("x".repeat(400));
         match err {
-            AgentError::Server { body, .. } => assert!(body.chars().count() <= 301),
+            AgentError::Server { body, .. } => {
+                assert_eq!(body.chars().count(), 301);
+                assert!(body.ends_with('…'));
+            }
             other => panic!("expected Server, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn rate_limit_display_does_not_leak_debug_syntax() {
+        let displayed = map_http_status(429, Some(7)).to_string();
+        assert_eq!(displayed, "模型限流，请稍后重试");
+        assert!(!displayed.contains("Some"));
+        assert!(!displayed.contains("None"));
+    }
+
+    #[test]
+    fn with_body_keeps_other_variants() {
+        assert!(matches!(
+            map_http_status(401, None).with_body("ignored"),
+            AgentError::Auth
+        ));
     }
 }

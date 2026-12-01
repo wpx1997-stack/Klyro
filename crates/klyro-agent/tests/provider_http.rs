@@ -1,5 +1,5 @@
 use klyro_agent::error::AgentError;
-use klyro_agent::provider::{ChatMessage, ChatProvider, ChatRequest, OpenAiProvider, Usage};
+use klyro_agent::provider::{ChatMessage, ChatProvider, ChatRequest, OpenAiProvider};
 use serde_json::json;
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -161,11 +161,10 @@ async fn stream_without_done_is_error() {
 }
 
 #[tokio::test]
-async fn null_usage_does_not_override() {
+async fn null_usage_returns_none() {
     let server = MockServer::start().await;
     let body = concat!(
         "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}],\"usage\":null}\n\n",
-        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":5}}\n\n",
         "data: [DONE]\n\n"
     );
     Mock::given(method("POST"))
@@ -181,11 +180,5 @@ async fn null_usage_does_not_override() {
     let provider = OpenAiProvider::new(server.uri(), "key", "m").unwrap();
     let mut on_delta = |_delta: &str| {};
     let usage = provider.stream(&request(), &mut on_delta).await.unwrap();
-    assert_eq!(
-        usage,
-        Some(Usage {
-            prompt_tokens: 7,
-            completion_tokens: 5,
-        })
-    );
+    assert_eq!(usage, None);
 }

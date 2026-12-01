@@ -1,0 +1,263 @@
+/*
+ * Klyro — Agent conversation panel.
+ *
+ * The panel sits to the right of the workspace main column. Width is driven by
+ * `--qs-agent-width` (280–480 px); collapsed state keeps a 40 px rail. All
+ * colors come from semantic theme variables.
+ */
+
+@layer views {
+  .qs-agent-panel {
+    flex: 0 0 auto;
+    display: flex;
+    min-height: 0;
+    background: var(--qs-color-bg-elevated);
+    border-left: 1px solid var(--qs-color-border);
+  }
+  .qs-agent-panel[hidden],
+  .qs-agent-body[hidden],
+  .qs-agent-rail[hidden],
+  .qs-agent-resizer[hidden] {
+    display: none;
+  }
+  .qs-agent-panel.is-collapsed {
+    width: 40px;
+  }
+  .qs-agent-panel.is-collapsed .qs-agent-resizer {
+    display: none;
+  }
+
+  /* ---- Collapse rail ---- */
+  .qs-agent-rail {
+    width: 40px;
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: var(--qs-space-1);
+  }
+
+  /* ---- Resizer ---- */
+  .qs-agent-resizer {
+    flex: none;
+    width: 5px;
+    cursor: col-resize;
+    touch-action: none;
+    background: transparent;
+    border-left: 1px solid var(--qs-color-border);
+    transition: background var(--qs-t-fast);
+  }
+  .qs-agent-resizer:hover,
+  .qs-agent-resizer:focus-visible {
+    background: var(--qs-color-accent-soft);
+  }
+  .qs-agent-resizer:focus-visible {
+    outline: 2px solid var(--qs-color-accent);
+    outline-offset: -2px;
+  }
+
+  /* ---- Body ---- */
+  .qs-agent-body {
+    width: var(--qs-agent-width, 360px);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .qs-agent-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-1);
+    padding: var(--qs-space-2);
+    border-bottom: 1px solid var(--qs-color-border);
+  }
+  .qs-agent-session {
+    flex: 1;
+    min-width: 0;
+  }
+  .qs-agent-session:disabled,
+  .qs-agent-mode-select:disabled {
+    opacity: 0.6;
+  }
+  .qs-agent-context {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-2);
+    padding: 4px var(--qs-space-3);
+    border-bottom: 1px solid var(--qs-color-border);
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .qs-agent-status {
+    flex: none;
+    color: var(--qs-color-text-muted);
+    font-weight: 600;
+  }
+  .qs-agent-binding {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .qs-agent-mode {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-2);
+    padding: 4px var(--qs-space-3);
+    border-bottom: 1px solid var(--qs-color-border);
+    font-size: var(--qs-fs-xs);
+    color: var(--qs-color-text-faint);
+  }
+  .qs-agent-mode-select {
+    flex: none;
+  }
+  .qs-agent-mode-note {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ---- Config banner / error strip ---- */
+  .qs-agent-banner {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--qs-space-1);
+    padding: var(--qs-space-2) var(--qs-space-3);
+    border-bottom: 1px solid var(--qs-color-warning);
+    background: var(--qs-color-warning-soft);
+    color: var(--qs-color-text);
+    font-size: var(--qs-fs-md);
+  }
+  .qs-agent-banner[hidden] {
+    display: none;
+  }
+  .qs-agent-banner__text {
+    flex: 1;
+    min-width: 0;
+  }
+  .qs-agent-error {
+    flex: none;
+    padding: var(--qs-space-2) var(--qs-space-3);
+    border-bottom: 1px solid var(--qs-color-danger);
+    background: var(--qs-color-danger-soft);
+    color: var(--qs-color-text);
+    font-size: var(--qs-fs-md);
+  }
+  .qs-agent-error[hidden] {
+    display: none;
+  }
+
+  /* ---- Messages ---- */
+  .qs-agent-messages {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--qs-space-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--qs-space-3);
+  }
+  .qs-agent-msg {
+    max-width: 92%;
+    white-space: pre-wrap;
+    word-break: break-word;
+    padding: var(--qs-space-2) var(--qs-space-3);
+    border-radius: var(--qs-radius-md);
+    font-size: var(--qs-fs-md);
+    line-height: 1.5;
+  }
+  .qs-agent-msg.is-user {
+    align-self: flex-end;
+    background: var(--qs-color-accent-soft);
+    color: var(--qs-color-text);
+  }
+  .qs-agent-msg.is-assistant {
+    align-self: flex-start;
+    background: var(--qs-color-bg);
+    border: 1px solid var(--qs-color-border);
+  }
+  .qs-agent-msg.is-error {
+    border-color: var(--qs-color-danger);
+  }
+  .qs-agent-msg.is-streaming {
+    opacity: 0.9;
+  }
+  .qs-agent-chip {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--qs-fs-xs);
+    color: var(--qs-color-text-muted);
+  }
+  .qs-agent-msg.is-error .qs-agent-chip {
+    color: var(--qs-color-danger);
+  }
+
+  /* ---- Empty state ---- */
+  .qs-agent-empty {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--qs-space-2);
+    padding: 0 var(--qs-space-3) var(--qs-space-3);
+  }
+  .qs-agent-empty[hidden] {
+    display: none;
+  }
+  .qs-agent-empty__title {
+    font-size: var(--qs-fs-md);
+    font-weight: 600;
+    color: var(--qs-color-text-muted);
+  }
+  .qs-agent-suggestions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--qs-space-1);
+  }
+  .qs-agent-suggestion {
+    text-align: left;
+    padding: var(--qs-space-1) var(--qs-space-2);
+    border: 1px solid var(--qs-color-border);
+    border-radius: var(--qs-radius-sm);
+    background: var(--qs-color-surface);
+    color: var(--qs-color-text-muted);
+    font-size: var(--qs-fs-md);
+    transition: background var(--qs-t-fast), color var(--qs-t-fast);
+  }
+  .qs-agent-suggestion:hover,
+  .qs-agent-suggestion:focus-visible {
+    background: var(--qs-color-hover);
+    color: var(--qs-color-text);
+  }
+
+  /* ---- Composer ---- */
+  .qs-agent-composer {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--qs-space-1);
+    border-top: 1px solid var(--qs-color-border);
+    padding: var(--qs-space-2);
+  }
+  .qs-agent-composer textarea {
+    resize: none;
+    min-height: 64px;
+    max-height: 160px;
+    font-family: var(--qs-font-ui);
+  }
+  .qs-agent-composer__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--qs-space-1);
+  }
+  .qs-agent-footnote {
+    flex: none;
+    padding: 4px var(--qs-space-3) var(--qs-space-2);
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-xs);
+  }
+}

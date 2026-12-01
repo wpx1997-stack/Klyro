@@ -29,6 +29,7 @@
 @import "./views/session-editor.css" layer(views);
 @import "./views/settings.css" layer(views);
 @import "./views/workspace.css" layer(views);
+@import "./views/agent.css" layer(views);
 @import "./views/sftp.css" layer(views);
 @import "./views/palette.css" layer(views);
 @import "./views/snippets.css" layer(views);

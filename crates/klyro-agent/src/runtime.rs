@@ -38,8 +38,33 @@ pub async fn execute_plan(
     runner: &dyn CommandRunner,
     cancel: &CancelToken,
 ) -> Result<RunReport, AgentError> {
-    if plan.status == PlanStatus::Draft {
-        plan.start()?;
+    match plan.status {
+        PlanStatus::Draft | PlanStatus::Paused => plan.start()?,
+        PlanStatus::Done => {
+            return Ok(RunReport {
+                status: RunStatus::Completed,
+                executed: 0,
+                message: "计划已完成".into(),
+                pending_approval: None,
+            })
+        }
+        PlanStatus::Stopped => {
+            return Ok(RunReport {
+                status: RunStatus::Stopped,
+                executed: 0,
+                message: "已停止".into(),
+                pending_approval: None,
+            })
+        }
+        PlanStatus::Deviation => {
+            return Ok(RunReport {
+                status: RunStatus::Failed,
+                executed: 0,
+                message: "计划处于偏差状态".into(),
+                pending_approval: None,
+            })
+        }
+        PlanStatus::Running | PlanStatus::Awaiting => {}
     }
 
     let mut executed = 0;
@@ -111,10 +136,14 @@ pub async fn execute_plan(
                     plan.mark_done(&step_id, output.exit_code, output.duration_ms)?;
                 } else {
                     plan.mark_failed(&step_id, output.exit_code, output.duration_ms)?;
+                    let message = match output.exit_code {
+                        Some(code) => format!("步骤「{}」退出码 {code}", step.title),
+                        None => format!("步骤「{}」被信号终止", step.title),
+                    };
                     return Ok(RunReport {
                         status: RunStatus::Failed,
                         executed,
-                        message: format!("步骤「{}」退出码 {:?}", step.title, output.exit_code),
+                        message,
                         pending_approval: None,
                     });
                 }
@@ -271,6 +300,107 @@ mod tests {
         assert_eq!(plan.status, PlanStatus::Deviation);
         assert_eq!(runner.calls(), vec!["cat /nope"]);
         assert_eq!(plan.step("s2").unwrap().status, StepStatus::Pending);
+        assert!(report.message.contains("退出码 1"));
+        assert!(!report.message.contains("Some"));
+    }
+
+    #[tokio::test]
+    async fn runner_error_marks_plan_failed() {
+        let mut plan = Plan::from_draft(draft(&[("磁盘", "df -h /")]), "巡检", "h").unwrap();
+        let runner = FakeRunner::new(vec![Err(AgentError::Command("boom".into()))]);
+        let report = execute_plan(&mut plan, &runner, &CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(report.status, RunStatus::Failed);
+        assert_eq!(plan.status, PlanStatus::Deviation);
+        assert!(report.message.contains("boom"));
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_execution_stops() {
+        let mut plan = Plan::from_draft(draft(&[("磁盘", "df -h /")]), "巡检", "h").unwrap();
+        let runner = FakeRunner::new(vec![Err(AgentError::Cancelled)]);
+        let report = execute_plan(&mut plan, &runner, &CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(report.status, RunStatus::Stopped);
+        assert_eq!(plan.status, PlanStatus::Stopped);
+        assert_eq!(runner.calls(), vec!["df -h /"]);
+    }
+
+    #[tokio::test]
+    async fn stopped_plan_is_not_resurrected() {
+        let mut plan = Plan::from_draft(
+            draft(&[
+                ("磁盘", "df -h /"),
+                ("服务", "systemctl --failed --no-legend"),
+            ]),
+            "巡检",
+            "h",
+        )
+        .unwrap();
+        plan.start().unwrap();
+        plan.stop();
+        assert_eq!(plan.status, PlanStatus::Stopped);
+
+        let runner = FakeRunner::new(vec![ok(0), ok(0)]);
+        let report = execute_plan(&mut plan, &runner, &CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(report.status, RunStatus::Stopped);
+        assert_eq!(report.executed, 0);
+        assert!(runner.calls().is_empty());
+        assert_eq!(plan.status, PlanStatus::Stopped);
+    }
+
+    #[tokio::test]
+    async fn paused_plan_resets_interrupted_steps() {
+        let mut plan = Plan::from_draft(
+            draft(&[
+                ("磁盘", "df -h /"),
+                ("服务", "systemctl --failed --no-legend"),
+            ]),
+            "巡检",
+            "h",
+        )
+        .unwrap();
+        plan.start().unwrap();
+        plan.mark_running("s1").unwrap();
+        plan.normalize_for_restart();
+        assert_eq!(plan.status, PlanStatus::Paused);
+        assert_eq!(plan.step("s1").unwrap().status, StepStatus::Interrupted);
+
+        let runner = FakeRunner::new(vec![ok(0), ok(0)]);
+        let report = execute_plan(&mut plan, &runner, &CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(report.status, RunStatus::Completed);
+        assert_eq!(report.executed, 2);
+        assert_eq!(
+            runner.calls(),
+            vec!["df -h /", "systemctl --failed --no-legend"]
+        );
+        assert_eq!(plan.status, PlanStatus::Done);
+        assert_eq!(plan.step("s1").unwrap().status, StepStatus::Done);
+    }
+
+    #[tokio::test]
+    async fn read_steps_execute_before_write_pause() {
+        let mut plan = Plan::from_draft(
+            draft(&[("磁盘", "df -h /"), ("重启", "systemctl restart nginx")]),
+            "巡检",
+            "h",
+        )
+        .unwrap();
+        let runner = FakeRunner::new(vec![ok(0)]);
+        let report = execute_plan(&mut plan, &runner, &CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(report.status, RunStatus::AwaitingApproval);
+        assert_eq!(report.executed, 1);
+        assert_eq!(runner.calls(), vec!["df -h /"]);
+        assert_eq!(plan.step("s1").unwrap().status, StepStatus::Done);
+        assert_eq!(plan.step("s2").unwrap().status, StepStatus::Awaiting);
     }
 
     #[tokio::test]

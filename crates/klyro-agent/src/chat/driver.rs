@@ -91,7 +91,11 @@ where
     while classification_attempts < 2 {
         classification_attempts += 1;
         match guarded(cancel, CLASSIFY_TIMEOUT, provider.complete(&request)).await {
-            Ok(Step::Cancelled) => return ChatOutcome::Stopped { partial: String::new() },
+            Ok(Step::Cancelled) => {
+                return ChatOutcome::Stopped {
+                    partial: String::new(),
+                }
+            }
             Ok(Step::Done(completion)) => {
                 decision = Some(match parse_intent(&completion.content) {
                     Ok(value) => value,
@@ -116,7 +120,12 @@ where
                 decision = Some(IntentDecision::Reply);
                 break;
             }
-            Err(error) => return ChatOutcome::Failed { error, partial: String::new() },
+            Err(error) => {
+                return ChatOutcome::Failed {
+                    error,
+                    partial: String::new(),
+                }
+            }
         }
     }
 
@@ -257,10 +266,7 @@ mod tests {
     impl ChatProvider for FakeProvider {
         async fn complete(&self, request: &ChatRequest) -> Result<ChatCompletion, AgentError> {
             self.complete_calls.fetch_add(1, Ordering::SeqCst);
-            self.complete_requests
-                .lock()
-                .unwrap()
-                .push(request.clone());
+            self.complete_requests.lock().unwrap().push(request.clone());
             let script = self
                 .complete
                 .lock()
@@ -317,12 +323,12 @@ mod tests {
         }
     }
 
-    async fn run(
-        provider: &FakeProvider,
-        token: &CancelToken,
-    ) -> (ChatOutcome, Vec<DriverEvent>) {
+    async fn run(provider: &FakeProvider, token: &CancelToken) -> (ChatOutcome, Vec<DriverEvent>) {
         let mut events = Vec::new();
-        let outcome = run_turn(provider, token, &[], "测试", None, |event| events.push(event)).await;
+        let outcome = run_turn(provider, token, &[], "测试", None, |event| {
+            events.push(event)
+        })
+        .await;
         (outcome, events)
     }
 
@@ -352,12 +358,8 @@ mod tests {
                 DriverEvent::Intent {
                     kind: IntentKind::Reply
                 },
-                DriverEvent::Delta {
-                    text: "你".into()
-                },
-                DriverEvent::Delta {
-                    text: "好".into()
-                },
+                DriverEvent::Delta { text: "你".into() },
+                DriverEvent::Delta { text: "好".into() },
             ]
         );
     }
@@ -365,7 +367,9 @@ mod tests {
     #[tokio::test]
     async fn clarify_uses_one_delta_and_no_reply_call() {
         let provider = FakeProvider::new(
-            vec![ok(r#"{"kind":"clarify","needs_more_info":"要检查哪台主机？"}"#)],
+            vec![ok(
+                r#"{"kind":"clarify","needs_more_info":"要检查哪台主机？"}"#,
+            )],
             vec![],
         );
         let (outcome, events) = run(&provider, &token()).await;
@@ -502,14 +506,9 @@ mod tests {
         let cancel = token.clone();
         let task = tokio::spawn(async move {
             let mut events = Vec::new();
-            let outcome = run_turn(
-                provider.as_ref(),
-                &cancel,
-                &[],
-                "测试",
-                None,
-                |event| events.push(event),
-            )
+            let outcome = run_turn(provider.as_ref(), &cancel, &[], "测试", None, |event| {
+                events.push(event)
+            })
             .await;
             (outcome, events)
         });
@@ -533,14 +532,9 @@ mod tests {
         let cancel = token.clone();
         let task = tokio::spawn(async move {
             let mut events = Vec::new();
-            let outcome = run_turn(
-                provider.as_ref(),
-                &cancel,
-                &[],
-                "测试",
-                None,
-                |event| events.push(event),
-            )
+            let outcome = run_turn(provider.as_ref(), &cancel, &[], "测试", None, |event| {
+                events.push(event)
+            })
             .await;
             (outcome, events)
         });
@@ -608,15 +602,7 @@ mod tests {
         let token = CancelToken::new();
         let cancel = token.clone();
         let task = tokio::spawn(async move {
-            run_turn(
-                provider.as_ref(),
-                &cancel,
-                &[],
-                "测试",
-                None,
-                |_event| {},
-            )
-            .await
+            run_turn(provider.as_ref(), &cancel, &[], "测试", None, |_event| {}).await
         });
         tokio::time::sleep(Duration::from_millis(30)).await;
         token.cancel();

@@ -104,6 +104,8 @@ pub fn run() {
             commands::agent_chat::agent_delete_session,
             commands::agent_chat::agent_session_messages,
             commands::agent_chat::agent_set_session_mode,
+            commands::agent_chat::agent_chat,
+            commands::agent_chat::agent_chat_stop,
             commands::snippets::list_snippets,
             commands::snippets::create_snippet,
             commands::snippets::update_snippet,

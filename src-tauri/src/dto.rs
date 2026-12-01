@@ -3,10 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use klyro_core::{DirListing, RemoteEntry, TextEncoding, TextFile, TrustedHostKey};
+use klyro_store::agent::AgentMessage;
 use klyro_store::{
     AuthType, Folder, Forward, ForwardInput, ForwardType, ProxyType, Session, SessionInput, Snippet,
 };
-use klyro_store::agent::AgentMessage;
 
 /// A folder as returned to the frontend.
 #[derive(Debug, Clone, PartialEq, Serialize)]

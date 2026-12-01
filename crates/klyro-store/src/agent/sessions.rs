@@ -84,11 +84,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn set_agent_session_mode(
-        &mut self,
-        id: &str,
-        mode: AgentMode,
-    ) -> Result<(), StoreError> {
+    pub fn set_agent_session_mode(&mut self, id: &str, mode: AgentMode) -> Result<(), StoreError> {
         let now = now_rfc3339();
         let affected = self.conn.execute(
             "UPDATE agent_sessions SET chat_mode = ?1, updated_at = ?2 WHERE id = ?3",

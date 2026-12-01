@@ -97,6 +97,7 @@ pub fn run() {
             commands::agent::agent_api_key_state,
             commands::agent::agent_set_api_key,
             commands::agent::agent_clear_api_key,
+            commands::agent::agent_test_connection,
             commands::snippets::list_snippets,
             commands::snippets::create_snippet,
             commands::snippets::update_snippet,

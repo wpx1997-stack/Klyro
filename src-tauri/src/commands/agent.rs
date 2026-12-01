@@ -2,10 +2,14 @@
 //!
 //! API Key 只在 keyring 与本进程内存中出现；任何日志只记录 profile id 与结果。
 
+use secrecy::ExposeSecret;
 use tauri::State;
 
+use klyro_agent::probe::{ProbeOutcome, ProbeReport, classify_error, probe};
+use klyro_agent::provider::OpenAiProvider;
+
 use crate::commands::with_store_and_vault;
-use crate::dto::CredentialState;
+use crate::dto::{AgentTestConnectionRequest, AgentTestConnectionResult, CredentialState};
 use crate::error::CommandError;
 use crate::state::AppState;
 use crate::vault::{CredentialStore, agent_api_key_account};
@@ -104,15 +108,170 @@ pub async fn agent_clear_api_key(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn agent_test_connection(
+    state: State<'_, AppState>,
+    request: AgentTestConnectionRequest,
+) -> Result<AgentTestConnectionResult, CommandError> {
+    let typed_key = request
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty());
+
+    let key = match typed_key {
+        Some(key) => secrecy::SecretString::from(key.to_string()),
+        None => {
+            let profile_id = request.profile_id.clone();
+            let stored = with_store_and_vault(state.inner(), move |store, vault| {
+                ensure_profile(store, &profile_id)?;
+                Ok(vault.get(&agent_api_key_account(&profile_id))?)
+            })
+            .await?;
+            match stored {
+                Some(key) => key,
+                None => {
+                    return Ok(AgentTestConnectionResult {
+                        ok: false,
+                        kind: "missing_key".into(),
+                        message: "尚未保存 API Key".into(),
+                        latency_ms: 0,
+                    });
+                }
+            }
+        }
+    };
+
+    let provider = match OpenAiProvider::new(
+        request.base_url.trim(),
+        key.expose_secret(),
+        request.model.trim(),
+    ) {
+        Ok(provider) => provider,
+        Err(error) => {
+            let result = test_result(ProbeReport {
+                outcome: classify_error(&error),
+                latency_ms: 0,
+            });
+            log::info!("agent connection test: kind={}", result.kind);
+            return Ok(result);
+        }
+    };
+
+    let result = test_result(probe(&provider).await);
+    log::info!(
+        "agent connection test: kind={} latency_ms={}",
+        result.kind,
+        result.latency_ms
+    );
+    Ok(result)
+}
+
+fn test_result(report: ProbeReport) -> AgentTestConnectionResult {
+    let latency_ms = report.latency_ms;
+    let (ok, kind, message) = match report.outcome {
+        ProbeOutcome::Ok => (true, "ok", "连接成功".to_string()),
+        ProbeOutcome::Auth => (false, "auth", "API Key 无效或无权限".to_string()),
+        ProbeOutcome::NotFound => (false, "not_found", "Base URL 或模型名不存在".to_string()),
+        ProbeOutcome::RateLimit { retry_after } => {
+            let message = match retry_after {
+                Some(seconds) => format!("触发限流，请 {seconds} 秒后重试"),
+                None => "触发限流，请稍后重试".to_string(),
+            };
+            (false, "rate_limit", message)
+        }
+        ProbeOutcome::Network => (
+            false,
+            "network",
+            "网络不可达，请检查 Base URL 与网络".to_string(),
+        ),
+        ProbeOutcome::Timeout => (false, "timeout", "请求超时".to_string()),
+        ProbeOutcome::Config(message) => (false, "config", message),
+        ProbeOutcome::Server { status } => (
+            false,
+            "server",
+            format!("模型服务暂时不可用（HTTP {status}）"),
+        ),
+        ProbeOutcome::Http { status } => (false, "other", format!("请求失败（HTTP {status}）")),
+        ProbeOutcome::InvalidResponse(message) => {
+            (false, "other", format!("响应格式异常：{message}"))
+        }
+        ProbeOutcome::Other(message) => (false, "other", message),
+    };
+    AgentTestConnectionResult {
+        ok,
+        kind: kind.to_string(),
+        message,
+        latency_ms,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use klyro_store::Store;
 
+    use klyro_agent::probe::{ProbeOutcome, ProbeReport};
+
     use super::{clear_key, ensure_profile, key_state, set_key};
     use crate::dto::CredentialState;
     use crate::vault::MemoryCredentialStore;
+
+    fn report(outcome: ProbeOutcome) -> ProbeReport {
+        ProbeReport {
+            outcome,
+            latency_ms: 7,
+        }
+    }
+
+    #[test]
+    fn test_result_maps_every_outcome_to_a_user_message() {
+        let ok = super::test_result(report(ProbeOutcome::Ok));
+        assert!(ok.ok);
+        assert_eq!(ok.kind, "ok");
+        assert_eq!(ok.latency_ms, 7);
+
+        assert_eq!(super::test_result(report(ProbeOutcome::Auth)).kind, "auth");
+        assert_eq!(
+            super::test_result(report(ProbeOutcome::NotFound)).kind,
+            "not_found"
+        );
+        assert_eq!(
+            super::test_result(report(ProbeOutcome::Network)).kind,
+            "network"
+        );
+        assert_eq!(
+            super::test_result(report(ProbeOutcome::Timeout)).kind,
+            "timeout"
+        );
+        assert_eq!(
+            super::test_result(report(ProbeOutcome::Config("bad url".into()))).kind,
+            "config"
+        );
+        assert_eq!(
+            super::test_result(report(ProbeOutcome::Server { status: 503 })).kind,
+            "server"
+        );
+        assert_eq!(
+            super::test_result(report(ProbeOutcome::Http { status: 418 })).kind,
+            "other"
+        );
+        assert_eq!(
+            super::test_result(report(ProbeOutcome::InvalidResponse("bad".into()))).kind,
+            "other"
+        );
+        assert_eq!(
+            super::test_result(report(ProbeOutcome::Other("x".into()))).kind,
+            "other"
+        );
+
+        let limited = super::test_result(report(ProbeOutcome::RateLimit {
+            retry_after: Some(5),
+        }));
+        assert_eq!(limited.kind, "rate_limit");
+        assert!(limited.message.contains("5"));
+    }
 
     fn directory_contains(dir: &Path, needle: &[u8]) -> bool {
         for entry in std::fs::read_dir(dir).unwrap() {

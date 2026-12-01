@@ -386,6 +386,28 @@ pub struct TestConnectionResult {
     pub port: u16,
 }
 
+/// Agent 连接测试请求。携带可选的未保存 Key，因此不实现 `Debug`，也不得记录。
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTestConnectionRequest {
+    pub profile_id: String,
+    pub base_url: String,
+    pub model: String,
+    #[serde(default)]
+    pub api_key: Option<String>,
+}
+
+/// Agent 连接测试结果。`kind` 为 `ok | auth | not_found | rate_limit | network |
+/// timeout | missing_key | config | server | other`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTestConnectionResult {
+    pub ok: bool,
+    pub kind: String,
+    pub message: String,
+    pub latency_ms: u128,
+}
+
 /// A request to open an interactive terminal for a saved session.
 ///
 /// The request carries no secret material: credentials are resolved from the
@@ -610,6 +632,39 @@ mod tests {
         assert_eq!(request.proxy_username.as_deref(), Some("pu"));
         assert_eq!(request.jump_sessions, vec!["j-1", "j-2"]);
         assert_eq!(request.trusted_hosts.len(), 1);
+    }
+
+    #[test]
+    fn agent_test_request_deserializes_camel_case_and_optional_key() {
+        let request: super::AgentTestConnectionRequest = serde_json::from_str(
+            r#"{"profileId":"default","baseUrl":"https://api.deepseek.com","model":"deepseek-chat","apiKey":"sk-x"}"#,
+        )
+        .unwrap();
+        assert_eq!(request.profile_id, "default");
+        assert_eq!(request.base_url, "https://api.deepseek.com");
+        assert_eq!(request.model, "deepseek-chat");
+        assert_eq!(request.api_key.as_deref(), Some("sk-x"));
+
+        let request: super::AgentTestConnectionRequest = serde_json::from_str(
+            r#"{"profileId":"default","baseUrl":"https://api.deepseek.com","model":"deepseek-chat"}"#,
+        )
+        .unwrap();
+        assert_eq!(request.api_key, None);
+    }
+
+    #[test]
+    fn agent_test_result_serializes_camel_case() {
+        let result = super::AgentTestConnectionResult {
+            ok: false,
+            kind: "auth".into(),
+            message: "API Key 无效或无权限".into(),
+            latency_ms: 12,
+        };
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["kind"], "auth");
+        assert_eq!(value["latencyMs"], 12);
+        assert!(value.get("latency_ms").is_none());
     }
 
     #[test]

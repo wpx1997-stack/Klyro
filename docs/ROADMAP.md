@@ -245,12 +245,12 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 ## V2-M0 · Agent 核心 CLI 探针
 
-**状态：** 已完成。**计划：** [2026-12-01-v2-m0-agent-cli.md](superpowers/plans/2026-12-01-v2-m0-agent-cli.md)。
+**状态：** 实现与离线验收完成；真实模型与 WSL SSH 链路验收待执行。**计划：** [2026-12-01-v2-m0-agent-cli.md](superpowers/plans/2026-12-01-v2-m0-agent-cli.md)。
 **实测：** 离线 mock 验收通过：只读巡检自动执行并返回 0；写入步骤返回审批（退出码 3）；硬拒绝返回 4。真实模型与 WSL SSH 链路验收待手动执行（需 `KLYRO_API_KEY` 与 2222 端口 sshd）。
 
 **目标：** 不碰 UI，用 CLI 验证最高风险链路：模型 → 结构化计划 → 风险策略 → SSH 执行 → 结果判断。
 
-**交付：** `crates/klyro-agent`（OpenAI 兼容流式客户端、SSE、计划 Schema、状态机、风险引擎、`CommandRunner`）；`tools/agent-probe`；本地 mock SSE 服务器；风险表驱动测试。
+**交付：** `crates/klyro-agent`（OpenAI 兼容流式客户端、SSE、计划 Schema、状态机、风险引擎、`CommandRunner`）；`tools/agent-probe`；本地 mock HTTP/SSE 测试（wiremock）；风险表驱动测试。
 
 **验收：** 对 WSL sshd 跑通只读巡检；`rm -rf /` 硬拒绝；写入无审批不执行；401/429/超时/断流可区分；`cargo fmt/clippy/test` 通过。
 

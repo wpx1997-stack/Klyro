@@ -472,6 +472,10 @@
     flex: 1;
     min-width: 200px;
   }
+  .qs-agent-key-toggle {
+    flex: 0 0 auto;
+    padding-inline: 10px;
+  }
   .qs-agent-key-state {
     font-size: 10px;
     color: var(--qs-color-text-faint);

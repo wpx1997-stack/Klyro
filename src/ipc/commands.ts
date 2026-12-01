@@ -116,6 +116,8 @@ export interface AppApi {
   updateSettings(settings: AppSettings): Promise<AppSettings>;
   getAppInfo(): Promise<AppInfo>;
   agentApiKeyState(profileId: string): Promise<CredentialState>;
+  /** Reads the saved key so the masked input can be refilled. */
+  agentRevealApiKey(profileId: string): Promise<string | null>;
   /** Writes the key to the OS credential store; never persists it in SQLite. */
   agentSetApiKey(profileId: string, apiKey: string): Promise<void>;
   agentClearApiKey(profileId: string): Promise<void>;
@@ -202,6 +204,8 @@ export const api: AppApi & SftpApi = {
   getAppInfo: () => call<AppInfo>("get_app_info"),
   agentApiKeyState: (profileId) =>
     call<CredentialState>("agent_api_key_state", { profileId }),
+  agentRevealApiKey: (profileId) =>
+    call<string | null>("agent_reveal_api_key", { profileId }),
   agentSetApiKey: (profileId, apiKey) =>
     call<void>("agent_set_api_key", { profileId, apiKey }),
   agentClearApiKey: (profileId) =>

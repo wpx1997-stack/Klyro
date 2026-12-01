@@ -255,6 +255,15 @@ export class AppStore {
     }
   }
 
+  /** Reads the saved Agent API key so the masked input can be refilled. */
+  async revealAgentApiKey(profileId: string): Promise<string | null> {
+    try {
+      return await this.api.agentRevealApiKey(profileId);
+    } catch (error) {
+      throw toIpcError(error);
+    }
+  }
+
   /** Writes an Agent API key to the OS credential store. */
   async saveAgentApiKey(profileId: string, apiKey: string): Promise<void> {
     try {

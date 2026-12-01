@@ -29,6 +29,7 @@ export interface AgentSettingsPanelOptions {
   setAgent(patch: Partial<AgentSettings>): void;
   setProfile(patch: Partial<AgentProfile>): void;
   getApiKeyState(profileId: string): Promise<CredentialState>;
+  revealApiKey(profileId: string): Promise<string | null>;
   saveApiKey(profileId: string, apiKey: string): Promise<void>;
   clearApiKey(profileId: string): Promise<void>;
   testConnection(
@@ -170,6 +171,24 @@ export function createAgentSettingsPanel(
   keyInput.autocomplete = "off";
   keyInput.setAttribute("aria-label", "API Key");
 
+  const toggleKeyButton = el("button", "qs-btn qs-btn-secondary qs-agent-key-toggle", [
+    icon("i-eye"),
+  ]);
+  toggleKeyButton.type = "button";
+  toggleKeyButton.setAttribute("aria-label", "显示 API Key");
+  toggleKeyButton.setAttribute("aria-pressed", "false");
+  let keyVisible = false;
+  toggleKeyButton.addEventListener("click", () => {
+    keyVisible = !keyVisible;
+    keyInput.type = keyVisible ? "text" : "password";
+    toggleKeyButton.replaceChildren(icon(keyVisible ? "i-eye-off" : "i-eye"));
+    toggleKeyButton.setAttribute(
+      "aria-label",
+      keyVisible ? "隐藏 API Key" : "显示 API Key",
+    );
+    toggleKeyButton.setAttribute("aria-pressed", String(keyVisible));
+  });
+
   const keyStateLabel = el("span", "qs-agent-key-state", ["读取中…"]);
   keyStateLabel.setAttribute("role", "status");
   keyStateLabel.setAttribute("aria-live", "polite");
@@ -202,9 +221,10 @@ export function createAgentSettingsPanel(
   }
 
   async function refreshKeyState(): Promise<void> {
+    const profileId = currentProfile().id;
     let state: CredentialState = "unavailable";
     try {
-      state = await options.getApiKeyState(currentProfile().id);
+      state = await options.getApiKeyState(profileId);
     } catch {
       state = "unavailable";
     }
@@ -214,6 +234,16 @@ export function createAgentSettingsPanel(
         : state === "missing"
           ? "未保存"
           : "凭据库不可用";
+    if (state === "present") {
+      try {
+        const saved = await options.revealApiKey(profileId);
+        keyInput.value = saved ?? "";
+      } catch {
+        // 读取失败时保留输入框现状，避免覆盖用户正在输入的新 Key。
+      }
+    } else {
+      keyInput.value = "";
+    }
   }
 
   async function saveKey(): Promise<void> {
@@ -225,7 +255,6 @@ export function createAgentSettingsPanel(
     saveKeyButton.disabled = true;
     try {
       await options.saveApiKey(currentProfile().id, key);
-      keyInput.value = "";
       await refreshKeyState();
       showToast("success", "API Key 已保存", "凭据只保存在本机系统凭据库");
     } catch (error) {
@@ -335,6 +364,7 @@ export function createAgentSettingsPanel(
 
   const keyRow = el("div", "qs-agent-key-row", [
     keyInput,
+    toggleKeyButton,
     saveKeyButton,
     clearKeyButton,
     keyStateLabel,
@@ -347,7 +377,7 @@ export function createAgentSettingsPanel(
       keyRow,
       settingsNote(
         "i-shield-check",
-        "Key 只写入系统凭据库，不进入 SQLite；输入新 Key 后即使配置尚未保存也可以测试连接。",
+        "Key 只写入系统凭据库，不进入 SQLite；已保存的 Key 会回填并默认隐藏，可点眼睛查看。",
       ),
     ]),
     settingsSection("连接测试", [testRow]),

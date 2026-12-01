@@ -17,12 +17,19 @@ function makeAgent(): AgentSettings {
 
 function setup(overrides: {
   keyState?: CredentialState;
+  revealKey?: string | null;
   testResult?: AgentTestConnectionResult;
 } = {}) {
   let agent = makeAgent();
-  const getApiKeyState = vi.fn(async () => overrides.keyState ?? "present");
-  const saveApiKey = vi.fn(async () => undefined);
-  const clearApiKey = vi.fn(async () => undefined);
+  let keyState: CredentialState = overrides.keyState ?? "present";
+  const getApiKeyState = vi.fn(async () => keyState);
+  const revealApiKey = vi.fn(async () => overrides.revealKey ?? "sk-test");
+  const saveApiKey = vi.fn(async () => {
+    keyState = "present";
+  });
+  const clearApiKey = vi.fn(async () => {
+    keyState = "missing";
+  });
   const testConnection = vi.fn(
     async () =>
       overrides.testResult ?? {
@@ -49,6 +56,7 @@ function setup(overrides: {
       };
     },
     getApiKeyState,
+    revealApiKey,
     saveApiKey,
     clearApiKey,
     testConnection,
@@ -59,6 +67,7 @@ function setup(overrides: {
     panel,
     getAgent: () => agent,
     getApiKeyState,
+    revealApiKey,
     saveApiKey,
     clearApiKey,
     testConnection,
@@ -139,13 +148,32 @@ describe("AgentSettingsPanel", () => {
     await settle();
 
     expect(saveApiKey).toHaveBeenCalledWith("default", "sk-test");
-    expect(input.value).toBe("");
+    expect(input.value).toBe("sk-test");
     await settle();
     expect(getApiKeyState).toHaveBeenCalledTimes(2);
 
     button("清除 Key").click();
     await settle();
     expect(clearApiKey).toHaveBeenCalledWith("default");
+  });
+
+  it("refills the saved key and toggles its visibility", async () => {
+    setup({ revealKey: "sk-test-saved" });
+    await settle();
+    const input = query<HTMLInputElement>("#qs-settings-agent-key");
+    const toggle = query<HTMLButtonElement>(".qs-agent-key-toggle");
+
+    expect(input.value).toBe("sk-test-saved");
+    expect(input.type).toBe("password");
+    expect(toggle.getAttribute("aria-label")).toBe("显示 API Key");
+
+    toggle.click();
+    expect(input.type).toBe("text");
+    expect(toggle.getAttribute("aria-label")).toBe("隐藏 API Key");
+
+    toggle.click();
+    expect(input.type).toBe("password");
+    expect(toggle.getAttribute("aria-label")).toBe("显示 API Key");
   });
 
   it("tests the draft configuration with an unsaved key", async () => {

@@ -444,6 +444,7 @@ export function openSettingsDialog(store: AppStore): void {
       draft.set({ agent: { ...agent, profiles } });
     },
     getApiKeyState: (profileId) => store.getAgentApiKeyState(profileId),
+    revealApiKey: (profileId) => store.revealAgentApiKey(profileId),
     saveApiKey: (profileId, apiKey) =>
       store.saveAgentApiKey(profileId, apiKey),
     clearApiKey: (profileId) => store.clearAgentApiKey(profileId),

@@ -94,6 +94,7 @@ function makeApi(overrides: Partial<AppApi> = {}): AppApi {
     updateSettings: vi.fn(),
     getAppInfo: vi.fn(),
     agentApiKeyState: vi.fn(async () => "present" as const),
+    agentRevealApiKey: vi.fn(async () => "sk-test"),
     agentSetApiKey: vi.fn(async () => undefined),
     agentClearApiKey: vi.fn(async () => undefined),
     agentTestConnection: vi.fn(),
@@ -557,6 +558,7 @@ describe("AppStore", () => {
   it("delegates agent key and connection calls", async () => {
     const api = makeApi({
       agentApiKeyState: vi.fn(async () => "missing" as const),
+      agentRevealApiKey: vi.fn(async () => "sk-test"),
       agentSetApiKey: vi.fn(async () => undefined),
       agentClearApiKey: vi.fn(async () => undefined),
       agentTestConnection: vi.fn(async () => ({
@@ -569,6 +571,7 @@ describe("AppStore", () => {
     const store = new AppStore(api);
 
     await expect(store.getAgentApiKeyState("default")).resolves.toBe("missing");
+    await expect(store.revealAgentApiKey("default")).resolves.toBe("sk-test");
     await store.saveAgentApiKey("default", "sk-test");
     await store.clearAgentApiKey("default");
     await expect(
@@ -580,6 +583,7 @@ describe("AppStore", () => {
     ).resolves.toMatchObject({ ok: true });
 
     expect(api.agentSetApiKey).toHaveBeenCalledWith("default", "sk-test");
+    expect(api.agentRevealApiKey).toHaveBeenCalledWith("default");
     expect(api.agentClearApiKey).toHaveBeenCalledWith("default");
   });
 });

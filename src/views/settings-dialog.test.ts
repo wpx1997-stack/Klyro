@@ -44,6 +44,7 @@ function makeApi(overrides: Partial<AppApi> = {}): AppApi {
     updateSettings: vi.fn(async (settings: AppSettings) => settings),
     getAppInfo: vi.fn(async () => appInfo),
     agentApiKeyState: vi.fn(async () => "present" as const),
+    agentRevealApiKey: vi.fn(async () => null),
     agentSetApiKey: vi.fn(async () => undefined),
     agentClearApiKey: vi.fn(async () => undefined),
     agentTestConnection: vi.fn(),

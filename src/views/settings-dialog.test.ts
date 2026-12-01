@@ -412,4 +412,15 @@ describe("settings dialog", () => {
     expect(api.agentClearApiKey).toHaveBeenCalledWith("default");
     expect(api.updateSettings).toHaveBeenCalledTimes(1);
   });
+
+  it("opens directly on the Agent tab when initialTab is agent", async () => {
+    const { store } = await makeStore();
+    openSettingsDialog(store, { initialTab: "agent" });
+    await settle();
+
+    const selected = document.querySelector(
+      '[role="tab"][aria-selected="true"]',
+    );
+    expect(selected?.textContent?.trim()).toBe("Agent");
+  });
 });

@@ -35,7 +35,17 @@ import {
 } from "../lib/theme";
 import type { AppStore } from "../store/app-store";
 
-type SettingsTab = "appearance" | "terminal" | "agent" | "shortcuts" | "about";
+export type SettingsTab =
+  | "appearance"
+  | "terminal"
+  | "agent"
+  | "shortcuts"
+  | "about";
+
+export interface SettingsDialogOptions {
+  /** Tab shown on open; defaults to appearance. */
+  initialTab?: SettingsTab;
+}
 
 const TAB_DEFS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
   { id: "appearance", label: "外观" },
@@ -197,12 +207,15 @@ function aboutRow(label: string, value: Node): HTMLElement {
 }
 
 /** Opens the centered settings dialog for `store`. */
-export function openSettingsDialog(store: AppStore): void {
+export function openSettingsDialog(
+  store: AppStore,
+  options: SettingsDialogOptions = {},
+): void {
   const savedSettings = store.snapshot().settings ?? DEFAULT_SETTINGS;
   const draft = new SettingsDraft(savedSettings);
   applyAppearance(draft.draft);
 
-  let currentTab: SettingsTab = "appearance";
+  let currentTab: SettingsTab = options.initialTab ?? "appearance";
   let saving = false;
   let saved = false;
   let isOpen = true;
@@ -584,7 +597,7 @@ export function openSettingsDialog(store: AppStore): void {
     wide: true,
     body: settingsRoot,
     footer,
-    initialFocus: tabButtons.get("appearance"),
+    initialFocus: tabButtons.get(currentTab),
     onClose: () => {
       isOpen = false;
       stopWatchingSystem();

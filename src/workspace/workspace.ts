@@ -73,6 +73,12 @@ export interface SplitPaneCallbacks {
   onError(message: string): void;
 }
 
+/** Structural slice of the Agent panel the layout mounts and toggles. */
+export interface AgentPanelLike {
+  readonly element: HTMLElement;
+  setVisible(visible: boolean): void;
+}
+
 export interface WorkspaceViewOptions {
   /**
    * Closes a tab through the terminal controller (confirm/disconnect/dispose).
@@ -94,6 +100,8 @@ export interface WorkspaceViewOptions {
   promptSplitPath?: (defaultPath: string) => Promise<string | null>;
   /** Surfaces pane failures (toast in the app shell). */
   onSplitError?: (message: string) => void;
+  /** Right-hand Agent panel; hidden on the home tab but kept mounted. */
+  agentPanel?: AgentPanelLike;
 }
 
 const STATUS_LABELS: Record<TabStatus, string> = {
@@ -289,7 +297,14 @@ export class WorkspaceView {
 
     this.empty = createEmptyState();
 
-    const body = el("div", "qs-workspace-body", [this.workspace, this.statusbar]);
+    const main = el("div", "qs-workspace-main", [
+      this.workspace,
+      this.statusbar,
+    ]);
+    const body = el("div", "qs-workspace-body", [main]);
+    if (this.options.agentPanel) {
+      body.append(this.options.agentPanel.element);
+    }
     this.element = el("div", "qs-workspace-view", [tabbar, body]);
 
     this.unsubscribeWorkspace = this.workspaceStore.subscribe(() => this.render());
@@ -744,6 +759,7 @@ export class WorkspaceView {
     this.updateTabbar();
     this.syncPanes(tabs, activeTabId);
     this.renderStatusbar();
+    this.options.agentPanel?.setVisible(!isHome);
   }
 
   private createHomeTab(active: boolean): HTMLElement {

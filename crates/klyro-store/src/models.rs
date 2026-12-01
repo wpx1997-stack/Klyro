@@ -342,16 +342,6 @@ pub enum AgentPreset {
 }
 
 impl AgentPreset {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            AgentPreset::OpenAi => "openai",
-            AgentPreset::DeepSeek => "deepseek",
-            AgentPreset::DashScope => "dashscope",
-            AgentPreset::Moonshot => "moonshot",
-            AgentPreset::Custom => "custom",
-        }
-    }
-
     /// 预设对应的默认 OpenAI 兼容 Base URL；自定义预设没有默认值。
     pub(crate) fn default_base_url(self) -> &'static str {
         match self {

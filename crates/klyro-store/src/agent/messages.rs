@@ -125,7 +125,10 @@ mod tests {
 
         assert_eq!(first.seq, 1);
         assert_eq!(second.seq, 2);
-        assert_eq!(second.payload.as_deref(), Some(r#"{"kind":"plan","steps":[]}"#));
+        assert_eq!(
+            second.payload.as_deref(),
+            Some(r#"{"kind":"plan","steps":[]}"#)
+        );
 
         let all = store.list_agent_messages("s-1").unwrap();
         assert_eq!(all.len(), 2);
@@ -190,13 +193,7 @@ mod tests {
             Err(StoreError::InvalidInput(_))
         ));
         assert!(matches!(
-            store.append_agent_message(
-                "m-2",
-                "s-1",
-                AgentRole::Assistant,
-                "x",
-                Some("{bad json"),
-            ),
+            store.append_agent_message("m-2", "s-1", AgentRole::Assistant, "x", Some("{bad json"),),
             Err(StoreError::InvalidInput(_))
         ));
         assert!(matches!(

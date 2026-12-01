@@ -18,7 +18,9 @@ impl Store {
         terminal_session_id: Option<&str>,
     ) -> Result<AgentSession, StoreError> {
         let title = validated_title(title)?;
-        let terminal_session_id = terminal_session_id.map(str::trim).filter(|value| !value.is_empty());
+        let terminal_session_id = terminal_session_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         let now = now_rfc3339();
         self.conn.execute(
             "INSERT INTO agent_sessions \
@@ -53,7 +55,11 @@ impl Store {
             .ok_or(StoreError::NotFound)
     }
 
-    pub fn rename_agent_session(&mut self, id: &str, title: &str) -> Result<AgentSession, StoreError> {
+    pub fn rename_agent_session(
+        &mut self,
+        id: &str,
+        title: &str,
+    ) -> Result<AgentSession, StoreError> {
         let title = validated_title(title)?;
         let now = now_rfc3339();
         let affected = self.conn.execute(

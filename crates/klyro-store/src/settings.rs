@@ -243,31 +243,33 @@ mod tests {
 
     #[test]
     fn agent_profiles_are_cleaned_and_active_id_is_repaired() {
-        let mut settings = AgentSettings::default();
-        settings.profiles = vec![
-            AgentProfile {
-                id: "  ".into(),
-                name: "空 id".into(),
-                preset: AgentPreset::Custom,
-                base_url: "".into(),
-                model: "".into(),
-            },
-            AgentProfile {
-                id: " p-1 ".into(),
-                name: "".into(),
-                preset: AgentPreset::OpenAi,
-                base_url: "".into(),
-                model: " gpt-4o-mini ".into(),
-            },
-            AgentProfile {
-                id: "p-1".into(),
-                name: "重复".into(),
-                preset: AgentPreset::DeepSeek,
-                base_url: "https://api.deepseek.com".into(),
-                model: "deepseek-chat".into(),
-            },
-        ];
-        settings.active_profile_id = "missing".into();
+        let settings = AgentSettings {
+            profiles: vec![
+                AgentProfile {
+                    id: "  ".into(),
+                    name: "空 id".into(),
+                    preset: AgentPreset::Custom,
+                    base_url: "".into(),
+                    model: "".into(),
+                },
+                AgentProfile {
+                    id: " p-1 ".into(),
+                    name: "".into(),
+                    preset: AgentPreset::OpenAi,
+                    base_url: "".into(),
+                    model: " gpt-4o-mini ".into(),
+                },
+                AgentProfile {
+                    id: "p-1".into(),
+                    name: "重复".into(),
+                    preset: AgentPreset::DeepSeek,
+                    base_url: "https://api.deepseek.com".into(),
+                    model: "deepseek-chat".into(),
+                },
+            ],
+            active_profile_id: "missing".into(),
+            ..AgentSettings::default()
+        };
 
         let cleaned = settings.sanitized();
         assert_eq!(cleaned.profiles.len(), 1);

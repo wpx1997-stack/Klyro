@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
+  <title>Klyro 2.0 · Agent 终端预览</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script>
+    // Apply theme before first paint.
+    (function () {
+      try {
+        var t = localStorage.getItem('klyro.agent.theme');
+        document.documentElement.dataset.theme = (t === 'light' || t === 'dark') ? t : 'dark';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M6 14l1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H18a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+    <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+    <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m20 6-11 11-5-5"/></symbol>
+    <symbol id="i-alert-triangle" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+    <symbol id="i-alert-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9Z"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 2.4 6.1 6.6.5-5 4.3 1.5 6.5L12 16l-5.5 3.4L8 12.9 3 8.6l6.6-.5Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+    <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 0 0 0-6Z"/></symbol>
+  </svg>
+
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-mark" src="../favicon.svg" alt="" width="22" height="22">
+        <span class="brand-name">Klyro</span>
+        <span class="preview-badge">2.0 预览</span>
+      </div>
+      <div class="top-tabs" role="tablist" aria-label="窗口标签">
+        <button class="top-tab" type="button" role="tab">
+          <svg class="icon"><use href="#i-grid"></use></svg>
+          会话管理
+        </button>
+        <button class="top-tab active" type="button" role="tab" aria-selected="true">
+          <span class="online-dot"></span>
+          prod-web-01
+          <svg class="icon tab-close"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <div class="top-actions">
+        <button class="agent-chip" id="agentChip" type="button" title="展开或收起 Klyro Agent 面板">
+          <span class="chip-orb"><svg class="icon"><use href="#i-star"></use></svg></span>
+          <span id="agentChipText">Klyro 就绪</span>
+          <span class="chip-dot" id="agentChipDot"></span>
+        </button>
+        <button class="icon-btn" id="themeBtn" type="button" title="切换深浅主题">
+          <svg class="icon theme-icon-dark"><use href="#i-moon"></use></svg>
+          <svg class="icon theme-icon-light"><use href="#i-sun"></use></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="contextbar">
+      <div class="ctx-left">
+        <span class="online-dot"></span>
+        <strong class="ctx-name">prod-web-01</strong>
+        <span class="ctx-host">deploy@10.0.12.21:22</span>
+        <span class="ctx-tag">Ubuntu 22.04</span>
+        <span class="ctx-latency"><svg class="icon"><use href="#i-activity"></use></svg> 26 ms</span>
+      </div>
+      <div class="ctx-right">
+        <span class="ctx-tag ctx-sftp"><svg class="icon"><use href="#i-layers"></use></svg> SFTP 已连接</span>
+        <button class="ctx-btn is-on" id="agentToggle" type="button" title="显示或隐藏 Agent 面板">
+          <svg class="icon"><use href="#i-panel-right"></use></svg>
+          Klyro
+        </button>
+      </div>
+    </div>
+
+    <main class="workspace">
+      <aside class="file-panel" id="filePanel">
+        <div class="file-head">
+          <div class="file-title">
+            远端文件
+            <span class="mini-badge">SFTP</span>
+          </div>
+          <button class="icon-btn sm" type="button" title="刷新（原型）">
+            <svg class="icon"><use href="#i-refresh"></use></svg>
+          </button>
+        </div>
+        <div class="file-path">
+          <span class="path-crumb">/</span>
+          <span class="path-crumb">var</span>
+          <span class="path-crumb current">log</span>
+        </div>
+        <div class="file-list" id="fileList">
+          <div class="file-row folder" data-folder="nginx">
+            <svg class="icon chev"><use href="#i-chevron-down"></use></svg>
+            <svg class="icon file-ico folder-ico"><use href="#i-folder-open"></use></svg>
+            <span class="file-name">nginx</span>
+            <span class="file-size">4 项</span>
+          </div>
+          <div class="file-children" data-children="nginx">
+            <div class="file-row">
+              <span class="file-indent"></span>
+              <svg class="icon file-ico"><use href="#i-file-text"></use></svg>
+              <span class="file-name">access.log</span>
+              <span class="file-size">1.2 MB</span>
+            </div>
+            <div class="file-row">
+              <span class="file-indent"></span>
+              <svg class="icon file-ico"><use href="#i-file-text"></use></svg>
+              <span class="file-name">error.log</span>
+              <span class="file-size">284 KB</span>
+            </div>
+            <div class="file-row old-log">
+              <span class="file-indent"></span>
+              <svg class="icon file-ico archive-ico"><use href="#i-archive"></use></svg>
+              <span class="file-name">access.log.3.gz</span>
+              <span class="file-size">512 MB</span>
+            </div>
+            <div class="file-row old-log">
+              <span class="file-indent"></span>
+              <svg class="icon file-ico archive-ico"><use href="#i-archive"></use></svg>
+              <span class="file-name">access.log.4.gz</span>
+              <span class="file-size">508 MB</span>
+            </div>
+          </div>
+          <div class="file-row">
+            <span class="file-indent"></span>
+            <svg class="icon file-ico"><use href="#i-file-text"></use></svg>
+            <span class="file-name">syslog</span>
+            <span class="file-size">18 MB</span>
+          </div>
+          <div class="file-row old-log">
+            <span class="file-indent"></span>
+            <svg class="icon file-ico archive-ico"><use href="#i-archive"></use></svg>
+            <span class="file-name">syslog.4.gz</span>
+            <span class="file-size">256 MB</span>
+          </div>
+          <div class="file-row">
+            <span class="file-indent"></span>
+            <svg class="icon file-ico"><use href="#i-file-text"></use></svg>
+            <span class="file-name">auth.log</span>
+            <span class="file-size">42 MB</span>
+          </div>
+          <div class="file-row old-log">
+            <span class="file-indent"></span>
+            <svg class="icon file-ico archive-ico"><use href="#i-archive"></use></svg>
+            <span class="file-name">kern.log.2.gz</span>
+            <span class="file-size">196 MB</span>
+          </div>
+        </div>
+        <div class="disk-card" id="diskCard">
+          <div class="disk-head">
+            <span>磁盘 /</span>
+            <strong id="diskPct">95%</strong>
+          </div>
+          <div class="disk-bar"><i id="diskFill" class="is-hot" style="width:95%"></i></div>
+          <div class="disk-meta">
+            <span id="diskUsed">75.0 / 79.0 GB</span>
+            <span class="disk-note" id="diskNote">空间不足</span>
+          </div>
+        </div>
+      </aside>
+
+      <section class="main">
+        <div class="terminal-head">
+          <div class="terminal-title">
+            <svg class="icon"><use href="#i-terminal"></use></svg>
+            deploy@prod-web-01
+            <span class="terminal-sub">— bash</span>
+          </div>
+          <div class="terminal-actions">
+            <span class="run-badge" id="runBadge" hidden>
+              <i class="run-badge-dot"></i>
+              <span id="runBadgeText">执行中 1/5</span>
+            </span>
+            <button class="terminal-btn danger" id="stopRunBtn" type="button" hidden>
+              <svg class="icon"><use href="#i-stop"></use></svg>
+              停止
+            </button>
+            <button class="terminal-btn" id="clearBtn" type="button" title="清屏不影响运行记录">
+              <svg class="icon"><use href="#i-refresh"></use></svg>
+              清屏
+            </button>
+          </div>
+        </div>
+
+        <div class="terminal" id="terminal" role="log" aria-live="polite" aria-label="终端输出"></div>
+
+        <div class="composer" id="composer">
+          <div class="composer-box">
+            <div class="composer-main">
+              <span class="composer-orb"><svg class="icon"><use href="#i-star"></use></svg></span>
+              <textarea id="intentInput" rows="1" placeholder="描述目标，例如：磁盘快满了，帮我看看"></textarea>
+              <button class="plan-btn" id="planBtn" type="button">
+                <span>生成计划</span>
+                <kbd>↵</kbd>
+              </button>
+            </div>
+            <div class="composer-tools">
+              <div class="cmode" id="chatMode">
+                <button class="cmode-btn" id="chatModeBtn" type="button" data-mode="auto" aria-haspopup="listbox" aria-expanded="false" title="选择本轮处理方式">
+                  <span class="cmode-dot"></span>
+                  <span id="chatModeLabel">自动识别</span>
+                  <svg class="icon cmode-chev"><use href="#i-chevron-down"></use></svg>
+                </button>
+                <div class="cmode-pop" id="chatModePop" role="listbox" aria-label="本轮处理方式" hidden>
+                  <div class="cmode-pop-head">本轮处理方式</div>
+                  <button class="cmode-opt" type="button" role="option" data-chat-mode="auto" aria-selected="true">
+                    <span class="cmode-opt-ico"><svg class="icon"><use href="#i-zap"></use></svg></span>
+                    <span class="cmode-opt-main"><strong>自动识别</strong><small>识别为任务后直接执行；问句直接回答</small></span>
+                    <svg class="icon cmode-check"><use href="#i-check"></use></svg>
+                  </button>
+                  <button class="cmode-opt" type="button" role="option" data-chat-mode="plan" aria-selected="false">
+                    <span class="cmode-opt-ico"><svg class="icon"><use href="#i-file-text"></use></svg></span>
+                    <span class="cmode-opt-main"><strong>先计划后执行</strong><small>只生成计划；确认后才运行命令</small></span>
+                    <svg class="icon cmode-check"><use href="#i-check"></use></svg>
+                  </button>
+                  <button class="cmode-opt" type="button" role="option" data-chat-mode="flow" aria-selected="false">
+                    <span class="cmode-opt-ico"><svg class="icon"><use href="#i-activity"></use></svg></span>
+                    <span class="cmode-opt-main"><strong>边执行边观察</strong><small>不出计划；一次一条命令，按结果判断</small></span>
+                    <svg class="icon cmode-check"><use href="#i-check"></use></svg>
+                  </button>
+                  <div class="cmode-pop-foot">模式只影响本轮处理方式，会话与历史不变。</div>
+                </div>
+              </div>
+              <span class="composer-mode-note" id="composerModeNote">识别任务后直接执行，问题直接回答</span>
+            </div>
+          </div>
+          <div class="composer-suggests" id="suggests">
+            <button class="suggest" type="button" data-suggest="logs">
+              <svg class="icon"><use href="#i-zap"></use></svg>
+              清理旧日志并验证 nginx
+            </button>
+            <button class="suggest" type="button" data-suggest="nginx">
+              <svg class="icon"><use href="#i-search"></use></svg>
+              排查 nginx 最近的 5xx
+            </button>
+            <button class="suggest" type="button" data-suggest="disk">
+              <svg class="icon"><use href="#i-cpu"></use></svg>
+              找出最占空间的目录（只读）
+            </button>
+          </div>
+          <div class="composer-foot">
+            <span id="composerHint">会话不会结束：任务完成、失败或停止后，都可以接着处理下一件事。</span>
+            <span class="esc-hint"><kbd>Esc</kbd> 中断运行</span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="agent-panel" id="agentPanel">
+        <div class="agent-head">
+          <div class="agent-title">
+            <span class="orb orb-sm"><svg class="icon"><use href="#i-star"></use></svg></span>
+            <span class="agent-name">Klyro Agent</span>
+            <span class="preview-pill">2.0</span>
+          </div>
+          <div class="agent-head-right">
+            <span class="status-pill" id="agentStatusPill">
+              <i class="status-dot"></i>
+              <span id="agentStatusText">就绪</span>
+            </span>
+            <button class="icon-btn sm" id="agentCollapse" type="button" title="收起面板">
+              <svg class="icon"><use href="#i-x"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="agent-modebar">
+          <div class="mode-switch" id="modeSwitch" role="tablist" aria-label="Agent 视图">
+            <button class="mode-btn active" type="button" role="tab" aria-selected="true" data-agent-mode="session">会话</button>
+            <button class="mode-btn" type="button" role="tab" aria-selected="false" data-agent-mode="history">历史</button>
+          </div>
+          <span class="mode-caption" id="modeCaption">一个会话 · 任务多轮</span>
+        </div>
+        <div class="task-bar" id="taskBar" hidden></div>
+        <div class="agent-body" id="agentBody"></div>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <div class="status-left">
+        <span class="status-item ok"><i></i> 已连接</span>
+        <span>1 个会话</span>
+        <span>UTF-8</span>
+        <span>80×24</span>
+        <span id="statusAgent">Agent · 就绪</span>
+      </div>
+      <div class="status-right">Klyro 2.0 原型 · 命令与输出均为模拟</div>
+    </footer>
+  </div>
+
+  <div id="replayRoot"></div>
+  <div class="toast-root" id="toastRoot" aria-live="polite"></div>
+
+  <script src="data.js"></script>
+  <script src="agent.js"></script>
+  <script src="replay.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

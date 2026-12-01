@@ -1,6 +1,6 @@
 use crate::error::AgentError;
 use crate::plan::{command_hash, Plan, PlanStatus};
-use crate::risk::RiskLevel;
+use crate::risk::{self, RiskDecision, RiskLevel};
 use crate::runner::{CancelToken, CommandRequest, CommandRunner};
 use std::time::Duration;
 
@@ -101,7 +101,21 @@ pub async fn execute_plan(
             .cloned()
             .ok_or_else(|| AgentError::Config(format!("未知步骤：{step_id}")))?;
 
-        if step.risk != RiskLevel::Read && !plan.is_approved(&step) {
+        // 执行前按当前命令文本重新判定，防止审批后命令被改写绕过策略。
+        let level = match risk::assess(&step.command) {
+            RiskDecision::Deny { reason } => {
+                plan.mark_failed(&step_id, None, 0)?;
+                return Ok(RunReport {
+                    status: RunStatus::Failed,
+                    executed,
+                    message: format!("命令被安全策略拒绝：{reason}"),
+                    pending_approval: None,
+                });
+            }
+            RiskDecision::Allow { level, .. } => level,
+        };
+
+        if level != RiskLevel::Read && !plan.is_approved(&step) {
             plan.mark_awaiting(&step_id)?;
             return Ok(RunReport {
                 status: RunStatus::AwaitingApproval,
@@ -117,7 +131,7 @@ pub async fn execute_plan(
         }
 
         plan.mark_running(&step_id)?;
-        let timeout = if step.risk == RiskLevel::Read {
+        let timeout = if level == RiskLevel::Read {
             READ_TIMEOUT
         } else {
             WRITE_TIMEOUT
@@ -401,6 +415,33 @@ mod tests {
         assert_eq!(runner.calls(), vec!["df -h /"]);
         assert_eq!(plan.step("s1").unwrap().status, StepStatus::Done);
         assert_eq!(plan.step("s2").unwrap().status, StepStatus::Awaiting);
+    }
+
+    #[tokio::test]
+    async fn mutated_command_is_reassessed_before_run() {
+        let mut plan = Plan::from_draft(draft(&[("磁盘", "df -h /")]), "巡检", "h").unwrap();
+        plan.steps[0].command = "rm -rf /".into();
+        let runner = FakeRunner::new(vec![]);
+        let report = execute_plan(&mut plan, &runner, &CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(report.status, RunStatus::Failed);
+        assert!(report.message.contains("安全策略拒绝"));
+        assert_eq!(plan.status, PlanStatus::Deviation);
+        assert!(runner.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn mutated_to_write_command_requires_approval() {
+        let mut plan = Plan::from_draft(draft(&[("磁盘", "df -h /")]), "巡检", "h").unwrap();
+        plan.steps[0].command = "rm -rf /var/log/old.log".into();
+        let runner = FakeRunner::new(vec![]);
+        let report = execute_plan(&mut plan, &runner, &CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(report.status, RunStatus::AwaitingApproval);
+        assert_eq!(plan.status, PlanStatus::Awaiting);
+        assert!(runner.calls().is_empty());
     }
 
     #[tokio::test]

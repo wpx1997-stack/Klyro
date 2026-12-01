@@ -1,5 +1,6 @@
 //! Tauri command modules.
 
+pub mod agent;
 pub mod app_logs;
 pub mod clipboard;
 pub mod connection;

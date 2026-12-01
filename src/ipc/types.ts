@@ -268,6 +268,84 @@ export interface AgentTestConnectionResult {
   latencyMs: number;
 }
 
+export type AgentRole = "user" | "assistant" | "system";
+
+/** A saved Agent conversation; `chatMode` defaults to the settings mode. */
+export interface AgentSession {
+  id: string;
+  title: string;
+  chatMode: AgentMode;
+  terminalSessionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentMessage {
+  id: string;
+  sessionId: string;
+  seq: number;
+  role: AgentRole;
+  content: string;
+  /** plan / status / usage JSON；普通用户消息为 null。 */
+  payload: string | null;
+  createdAt: string;
+}
+
+export interface AgentChatAccepted {
+  runId: string;
+}
+
+export interface AgentChatStopResult {
+  stopped: boolean;
+}
+
+export interface AgentUsage {
+  promptTokens: number;
+  completionTokens: number;
+}
+
+export type AgentIntentKind = "reply" | "task" | "clarify";
+
+/** Events streamed by `agent_chat` through a Channel. */
+export type AgentChatEvent =
+  | {
+      type: "started";
+      payload: { runId: string; sessionId: string; userMessage: AgentMessage };
+    }
+  | {
+      type: "intent";
+      payload: { runId: string; sessionId: string; kind: AgentIntentKind };
+    }
+  | { type: "delta"; payload: { runId: string; sessionId: string; text: string } }
+  | {
+      type: "done";
+      payload: {
+        runId: string;
+        sessionId: string;
+        message: AgentMessage;
+        usage?: AgentUsage | null;
+      };
+    }
+  | {
+      type: "stopped";
+      payload: {
+        runId: string;
+        sessionId: string;
+        message?: AgentMessage | null;
+        reason: string;
+      };
+    }
+  | {
+      type: "error";
+      payload: {
+        runId: string;
+        sessionId: string;
+        kind: string;
+        message: string;
+        partial?: AgentMessage | null;
+      };
+    };
+
 /** Reason reported by the backend when a PTY session ends (design §7.5). */
 export type TerminalCloseCause = "user" | "remote_exit" | "network" | "unknown";
 

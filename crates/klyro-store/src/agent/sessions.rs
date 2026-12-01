@@ -84,6 +84,22 @@ impl Store {
         Ok(())
     }
 
+    pub fn set_agent_session_mode(
+        &mut self,
+        id: &str,
+        mode: AgentMode,
+    ) -> Result<(), StoreError> {
+        let now = now_rfc3339();
+        let affected = self.conn.execute(
+            "UPDATE agent_sessions SET chat_mode = ?1, updated_at = ?2 WHERE id = ?3",
+            params![mode.as_str(), now, id],
+        )?;
+        if affected == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
     /// 删除会话；消息、运行、步骤与事件由外键级联删除。
     pub fn delete_agent_session(&mut self, id: &str) -> Result<(), StoreError> {
         let affected = self
@@ -165,6 +181,18 @@ mod tests {
 
         store.rename_agent_session("s-2", "排查 nginx").unwrap();
         assert_eq!(store.get_agent_session("s-2").unwrap().title, "排查 nginx");
+
+        store
+            .set_agent_session_mode("s-2", AgentMode::Flow)
+            .unwrap();
+        assert_eq!(
+            store.get_agent_session("s-2").unwrap().chat_mode,
+            AgentMode::Flow
+        );
+        assert!(matches!(
+            store.set_agent_session_mode("missing", AgentMode::Plan),
+            Err(StoreError::NotFound)
+        ));
 
         store.delete_agent_session("s-2").unwrap();
         assert!(matches!(

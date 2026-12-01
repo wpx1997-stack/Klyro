@@ -6,6 +6,7 @@ use klyro_core::{DirListing, RemoteEntry, TextEncoding, TextFile, TrustedHostKey
 use klyro_store::{
     AuthType, Folder, Forward, ForwardInput, ForwardType, ProxyType, Session, SessionInput, Snippet,
 };
+use klyro_store::agent::AgentMessage;
 
 /// A folder as returned to the frontend.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -574,6 +575,85 @@ pub struct SftpWriteTextRequest {
     /// Overwrite even when the remote file no longer matches the baseline.
     #[serde(default)]
     pub force: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCreateSessionRequest {
+    pub terminal_session_id: Option<String>,
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentChatAccepted {
+    pub run_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentChatStopResult {
+    pub stopped: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentIntentKind {
+    Reply,
+    Task,
+    Clarify,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUsage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(
+    tag = "type",
+    content = "payload",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AgentChatEvent {
+    Started {
+        run_id: String,
+        session_id: String,
+        user_message: AgentMessage,
+    },
+    Intent {
+        run_id: String,
+        session_id: String,
+        kind: AgentIntentKind,
+    },
+    Delta {
+        run_id: String,
+        session_id: String,
+        text: String,
+    },
+    Done {
+        run_id: String,
+        session_id: String,
+        message: AgentMessage,
+        usage: Option<AgentUsage>,
+    },
+    Stopped {
+        run_id: String,
+        session_id: String,
+        message: Option<AgentMessage>,
+        reason: String,
+    },
+    Error {
+        run_id: String,
+        session_id: String,
+        kind: String,
+        message: String,
+        #[serde(rename = "partial")]
+        message_record: Option<AgentMessage>,
+    },
 }
 
 #[cfg(test)]

@@ -65,7 +65,7 @@ fn deny_rules() -> &'static Vec<DenyRule> {
             DenyRule::new(r"(?i)\bmkfs(\.\w+)?\b", "拒绝格式化文件系统"),
             DenyRule::new(r"(?i)\bdd\b[^\n]*\bof=/dev/", "拒绝写入块设备"),
             DenyRule::new(
-                r"(?i)\b(shutdown|reboot|poweroff|halt)\b",
+                r"(?im)(^|[;&|]\s*)(?:sudo\s+(?:-\S+\s+)*)?(?:\S*/)?(?:systemctl\s+)?(shutdown|reboot|poweroff|halt)(?:$|[\s;&|])",
                 "拒绝关机或重启主机",
             ),
             DenyRule::new(r"(?i)\binit\s+[06]\b", "拒绝切换运行级别"),
@@ -115,10 +115,19 @@ fn split_segments(input: &str) -> Vec<String> {
                 quote = Some(c);
                 current.push(c);
             }
-            '&' if chars.peek() == Some(&'&') => {
-                chars.next();
-                push_segment(&mut segments, &mut current);
-            }
+            '&' => match chars.peek() {
+                // `&&` 是逻辑与，切段。
+                Some('&') => {
+                    chars.next();
+                    push_segment(&mut segments, &mut current);
+                }
+                // `&>file` 是重定向，交给重定向检测，不切段。
+                Some('>') => current.push('&'),
+                // `2>&1`、`>&2` 是 fd 复制，不切段。
+                Some(next) if next.is_ascii_digit() => current.push('&'),
+                // 其余情况（含后接空格或结尾）是后台分隔符，切段。
+                _ => push_segment(&mut segments, &mut current),
+            },
             '|' => {
                 if chars.peek() == Some(&'|') {
                     chars.next();
@@ -217,10 +226,52 @@ fn first_command(words: &[String]) -> (String, &[String]) {
 
 fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) {
     match command {
-        "ls" | "cat" | "head" | "tail" | "grep" | "rg" | "df" | "du" | "free" | "uptime"
-        | "ps" | "ss" | "netstat" | "ip" | "uname" | "whoami" | "id" | "date" | "hostname"
-        | "pwd" | "echo" | "printf" | "wc" | "sort" | "uniq" | "cut" | "tr" | "stat" | "file"
-        | "which" | "whereis" | "lsof" | "mount" => (RiskLevel::Read, Vec::new()),
+        "ls" | "cat" | "head" | "tail" | "grep" | "rg" | "df" | "du" | "free" | "uptime" | "ps"
+        | "ss" | "netstat" | "uname" | "whoami" | "id" | "pwd" | "echo" | "printf" | "wc"
+        | "sort" | "uniq" | "cut" | "tr" | "stat" | "file" | "which" | "whereis" | "lsof" => {
+            (RiskLevel::Read, Vec::new())
+        }
+        "ip" => {
+            if args.iter().any(|arg| {
+                matches!(
+                    arg.as_str(),
+                    "set"
+                        | "add"
+                        | "del"
+                        | "delete"
+                        | "flush"
+                        | "change"
+                        | "replace"
+                        | "append"
+                        | "prepend"
+                        | "up"
+                        | "down"
+                )
+            }) {
+                (RiskLevel::Write, vec!["网络配置变更".into()])
+            } else {
+                (RiskLevel::Read, Vec::new())
+            }
+        }
+        "date" => {
+            let setting = args.iter().any(|arg| {
+                arg.starts_with("-s")
+                    || arg.starts_with("--set")
+                    || (!arg.starts_with('-') && !arg.starts_with('+'))
+            });
+            if setting {
+                (RiskLevel::Write, vec!["修改系统时间".into()])
+            } else {
+                (RiskLevel::Read, Vec::new())
+            }
+        }
+        "hostname" => {
+            if args.iter().any(|arg| !arg.starts_with('-')) {
+                (RiskLevel::Write, vec!["修改主机名".into()])
+            } else {
+                (RiskLevel::Read, Vec::new())
+            }
+        }
         "systemctl" => {
             let subcommand = args
                 .iter()
@@ -262,7 +313,11 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
             }
         }
         "sed" => {
-            if args.iter().any(|arg| arg == "-i" || arg.starts_with("-i")) {
+            let in_place = args.iter().any(|arg| {
+                arg.starts_with("--in-place")
+                    || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('i'))
+            });
+            if in_place {
                 (RiskLevel::Write, vec!["sed 原地修改文件".into()])
             } else {
                 (RiskLevel::Read, Vec::new())
@@ -315,16 +370,40 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
 fn redirect_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?m)(^|[^0-9])>{1,2}\s*([^\s;|]+)").expect("valid redirect regex")
+        Regex::new(r"(?m)(^|[^0-9])[0-9]?>{1,2}\s*([^\s;|&]+)").expect("valid redirect regex")
     })
 }
 
+/// 丢弃单双引号及其内部内容，与 `split_segments` 的引号模型保持一致。
+fn strip_quoted(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut quote: Option<char> = None;
+    for c in input.chars() {
+        match quote {
+            Some(active) => {
+                if c == active {
+                    quote = None;
+                }
+            }
+            None => {
+                if c == '\'' || c == '"' {
+                    quote = Some(c);
+                } else {
+                    out.push(c);
+                }
+            }
+        }
+    }
+    out
+}
+
 fn has_file_redirect(segment: &str) -> bool {
-    redirect_regex().captures_iter(segment).any(|captures| {
+    let stripped = strip_quoted(segment);
+    redirect_regex().captures_iter(&stripped).any(|captures| {
         captures
             .get(2)
             .map(|target| target.as_str())
-            .is_some_and(|target| target != "/dev/null")
+            .is_some_and(|target| target != "/dev/null" && !target.starts_with('&'))
     })
 }
 
@@ -399,5 +478,54 @@ mod tests {
     fn pipe_uses_highest_segment() {
         assert_eq!(level("cat /tmp/x | grep foo"), RiskLevel::Read);
         assert_eq!(level("cat /tmp/x | tee /tmp/y"), RiskLevel::Write);
+    }
+
+    #[test]
+    fn background_separator_is_not_bypassed() {
+        assert_eq!(level("ls & rm -rf /tmp/x"), RiskLevel::High);
+        assert_eq!(level("ls &"), RiskLevel::Read);
+    }
+
+    #[test]
+    fn quoted_redirect_and_awk_comparison_are_read() {
+        assert_eq!(level("echo \"a > b\""), RiskLevel::Read);
+        assert_eq!(level("awk 'NR>1{print}'"), RiskLevel::Read);
+    }
+
+    #[test]
+    fn fd_redirects_are_classified_correctly() {
+        assert_eq!(level("ls 2> /tmp/x"), RiskLevel::Write);
+        assert_eq!(level("echo hi 2>&1"), RiskLevel::Read);
+        assert_eq!(level("echo hi &> /tmp/x"), RiskLevel::Write);
+        assert_eq!(level("echo hi > /dev/null"), RiskLevel::Read);
+    }
+
+    #[test]
+    fn shutdown_words_outside_command_position_are_not_denied() {
+        assert!(!denied("journalctl -u reboot"));
+        assert!(!denied("cat /var/log/reboot.log"));
+        assert!(!denied("echo reboot"));
+        assert!(denied("reboot"));
+        assert!(denied("systemctl reboot"));
+        assert!(denied("sudo shutdown -h now"));
+        assert!(denied("/sbin/reboot"));
+    }
+
+    #[test]
+    fn narrowed_whitelist_classifies_writes() {
+        assert_eq!(level("mount /dev/sdb1 /mnt"), RiskLevel::High);
+        assert_eq!(level("ip link set eth0 down"), RiskLevel::Write);
+        assert_eq!(level("ip addr show"), RiskLevel::Read);
+        assert_eq!(level("date -s \"2026-01-01\""), RiskLevel::Write);
+        assert_eq!(level("date +%F"), RiskLevel::Read);
+        assert_eq!(level("hostname newname"), RiskLevel::Write);
+        assert_eq!(level("hostname -f"), RiskLevel::Read);
+    }
+
+    #[test]
+    fn sed_in_place_variants_are_write() {
+        assert_eq!(level("sed --in-place 's/a/b/' f"), RiskLevel::Write);
+        assert_eq!(level("sed -Ei 's/a/b/' f"), RiskLevel::Write);
+        assert_eq!(level("sed -n '1p' f"), RiskLevel::Read);
     }
 }

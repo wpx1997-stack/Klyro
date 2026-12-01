@@ -256,11 +256,12 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 ## V2-M1 · 配置、凭据与数据层
 
-**状态：** 未开始。
+**状态：** 已完成；自动化门禁与真实 GUI 验收均通过。**计划：** [2026-12-01-v2-m1-config-credentials-data.md](superpowers/plans/2026-12-01-v2-m1-config-credentials-data.md)。
+**实测：** 全量门禁：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、前端 660 项测试、`tsc --noEmit`、样式检查与 `npm run build` 全部通过。真实 GUI（dev 2.0）：保存后重启，Provider / Base URL / 模型 / 模式与 Key 状态均保留；正确配置连接成功，模型不存在、网络不可达、错误 Key 三类分别返回对应提示；app-data 字节扫描未发现 Key。1.0.1 数据库（schema 4）副本升级至 5：五张 `agent_*` 表创建成功，原有会话、分组与主题设置保留，`known_hosts` 哈希前后一致；GUI 连接已知主机未重复执行。界面按用户反馈精简：Key 随设置保存、输入框回填并支持眼睛查看，默认启用 Agent。
 
 **目标：** 模型可配置、Key 安全落库、运行数据可持久化。
 
-**交付：** 设置页 Agent 标签（Provider / Base URL / 模型 / Key / 测试连接）；keyring；`005_agent.sql` 与五个仓储；Tauri 配置命令。
+**交付：** 设置页 Agent 标签（Provider / Base URL / 模型 / Key / 测试连接）；keyring；`005_agent.sql` 与五个仓储；Tauri 配置命令；`klyro-agent` 连接探针。
 
 **验收：** 重启后配置仍在；字节扫描不到 Key；测试连接区分鉴权/模型/网络错误；1.0.1 数据库升级不受影响。
 
@@ -270,7 +271,7 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 **目标：** 建立 Agent 交互容器与最小价值：问答、流式输出、会话历史。
 
-**交付：** 右侧可折叠面板、流式回答、停止生成、会话新建/切换/删除、消息持久化、意图分类（问答/澄清）。
+**交付：** 右侧可折叠面板、流式回答、停止生成、会话新建/切换/删除、消息持久化、意图分类（问答/澄清）；Agent 未配置时引导用户完成 Provider / 模型 / Key 设置（默认启用 Agent）。
 
 **验收：** 问答流式返回且可停止；重启后会话恢复；任务执行路径断言不产生任何 SSH 命令。
 

@@ -1,7 +1,7 @@
 use klyro_agent::error::AgentError;
-use klyro_agent::provider::{ChatMessage, ChatProvider, ChatRequest, OpenAiProvider};
+use klyro_agent::provider::{ChatMessage, ChatProvider, ChatRequest, OpenAiProvider, Usage};
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn request() -> ChatRequest {
@@ -18,6 +18,13 @@ async fn complete_parses_content_and_usage() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
+        .and(header("authorization", "Bearer test-key"))
+        .and(body_partial_json(json!({
+            "model": "test-model",
+            "stream": false,
+            "max_tokens": 32,
+            "response_format": { "type": "json_object" }
+        })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "choices": [{ "message": { "content": "{\"ok\":true}" } }],
             "usage": { "prompt_tokens": 12, "completion_tokens": 4 }
@@ -109,6 +116,10 @@ async fn stream_collects_deltas_and_usage() {
     );
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
+        .and(body_partial_json(json!({
+            "stream": true,
+            "stream_options": { "include_usage": true }
+        })))
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "text/event-stream")
@@ -125,4 +136,56 @@ async fn stream_collects_deltas_and_usage() {
     };
     assert_eq!(text, "你好");
     assert_eq!(usage.unwrap().prompt_tokens, 3);
+}
+
+#[tokio::test]
+async fn stream_without_done_is_error() {
+    let server = MockServer::start().await;
+    let body = "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n";
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+
+    let provider = OpenAiProvider::new(server.uri(), "key", "m").unwrap();
+    let mut on_delta = |_delta: &str| {};
+    assert!(matches!(
+        provider.stream(&request(), &mut on_delta).await,
+        Err(AgentError::Stream(_))
+    ));
+}
+
+#[tokio::test]
+async fn null_usage_does_not_override() {
+    let server = MockServer::start().await;
+    let body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}],\"usage\":null}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":5}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+
+    let provider = OpenAiProvider::new(server.uri(), "key", "m").unwrap();
+    let mut on_delta = |_delta: &str| {};
+    let usage = provider.stream(&request(), &mut on_delta).await.unwrap();
+    assert_eq!(
+        usage,
+        Some(Usage {
+            prompt_tokens: 7,
+            completion_tokens: 5,
+        })
+    );
 }

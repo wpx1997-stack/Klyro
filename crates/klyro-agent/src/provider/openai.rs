@@ -33,7 +33,8 @@ impl OpenAiProvider {
             return Err(AgentError::Config("模型名不能为空".into()));
         }
         let client = Client::builder()
-            .timeout(Duration::from_secs(120))
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(60))
             .build()
             .map_err(|error| AgentError::Network(error.to_string()))?;
         Ok(Self {
@@ -60,6 +61,9 @@ impl OpenAiProvider {
         }
         if request.json_mode {
             body["response_format"] = json!({ "type": "json_object" });
+        }
+        if stream {
+            body["stream_options"] = json!({ "include_usage": true });
         }
         body
     }
@@ -102,6 +106,9 @@ fn map_reqwest_error(error: reqwest::Error) -> AgentError {
 
 fn parse_usage(value: &Value) -> Option<Usage> {
     let usage = value.get("usage")?;
+    if usage.is_null() {
+        return None;
+    }
     Some(Usage {
         prompt_tokens: usage
             .get("prompt_tokens")
@@ -141,11 +148,16 @@ impl ChatProvider for OpenAiProvider {
         let mut response = self.send(request, true).await?;
         let mut decoder = SseDecoder::default();
         let mut usage = None;
+        let mut finished = false;
 
-        while let Some(chunk) = response.chunk().await.map_err(map_reqwest_error)? {
+        while !finished {
+            let Some(chunk) = response.chunk().await.map_err(map_reqwest_error)? else {
+                break;
+            };
             for event in decoder.push(&chunk) {
                 if event.data.trim() == "[DONE]" {
-                    return Ok(usage);
+                    finished = true;
+                    break;
                 }
                 let value: Value = serde_json::from_str(&event.data)
                     .map_err(|error| AgentError::Stream(error.to_string()))?;
@@ -159,6 +171,9 @@ impl ChatProvider for OpenAiProvider {
                     on_delta(text);
                 }
             }
+        }
+        if !finished {
+            return Err(AgentError::Stream("流式响应在结束标记前中断".into()));
         }
         Ok(usage)
     }

@@ -7,10 +7,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { toIpcError } from "./errors";
 import type {
+  AgentTestConnectionRequest,
+  AgentTestConnectionResult,
   AppInfo,
   AppSettings,
   ConnectSessionRequest,
   ConnectSessionResult,
+  CredentialState,
   DirListing,
   Folder,
   NetworkSession,
@@ -112,6 +115,13 @@ export interface AppApi {
   duplicateSession(id: string): Promise<Session>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
   getAppInfo(): Promise<AppInfo>;
+  agentApiKeyState(profileId: string): Promise<CredentialState>;
+  /** Writes the key to the OS credential store; never persists it in SQLite. */
+  agentSetApiKey(profileId: string, apiKey: string): Promise<void>;
+  agentClearApiKey(profileId: string): Promise<void>;
+  agentTestConnection(
+    request: AgentTestConnectionRequest,
+  ): Promise<AgentTestConnectionResult>;
   logFrontend(
     level: "trace" | "debug" | "info" | "warn" | "error",
     message: string,
@@ -190,6 +200,14 @@ export const api: AppApi & SftpApi = {
   duplicateSession: (id) => call<Session>("duplicate_session", { id }),
   updateSettings: (settings) => call<AppSettings>("update_settings", { settings }),
   getAppInfo: () => call<AppInfo>("get_app_info"),
+  agentApiKeyState: (profileId) =>
+    call<CredentialState>("agent_api_key_state", { profileId }),
+  agentSetApiKey: (profileId, apiKey) =>
+    call<void>("agent_set_api_key", { profileId, apiKey }),
+  agentClearApiKey: (profileId) =>
+    call<void>("agent_clear_api_key", { profileId }),
+  agentTestConnection: (request) =>
+    call<AgentTestConnectionResult>("agent_test_connection", { request }),
   logFrontend: (level, message, context) =>
     call<void>("log_frontend", { level, message, context }),
   openAppLogsFolder: () => call<void>("open_app_logs_folder"),

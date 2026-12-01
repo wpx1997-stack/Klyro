@@ -165,6 +165,28 @@ export interface SessionForm {
   clearProxyPassword: boolean;
 }
 
+export type AgentPreset = "openai" | "deepseek" | "dashscope" | "moonshot" | "custom";
+export type AgentMode = "auto" | "plan" | "flow";
+
+export interface AgentProfile {
+  id: string;
+  name: string;
+  preset: AgentPreset;
+  baseUrl: string;
+  model: string;
+}
+
+export interface AgentSettings {
+  enabled: boolean;
+  activeProfileId: string;
+  profiles: AgentProfile[];
+  defaultMode: AgentMode;
+  maxSteps: number;
+  readTimeoutSeconds: number;
+  writeTimeoutSeconds: number;
+  maxOutputKb: number;
+}
+
 /** Global application settings; extends the appearance fields with terminal. */
 export interface AppSettings extends AppearanceSettings {
   terminalFont: string;
@@ -178,6 +200,7 @@ export interface AppSettings extends AppearanceSettings {
   confirmRiskyPaste: boolean;
   /** Shortcut overrides keyed by action id; missing entries use defaults. */
   shortcuts: Record<string, string>;
+  agent: AgentSettings;
 }
 
 export interface AppInfo {
@@ -216,6 +239,33 @@ export interface TestConnectionResult {
   latencyMs: number;
   host: string;
   port: number;
+}
+
+export type AgentTestKind =
+  | "ok"
+  | "auth"
+  | "not_found"
+  | "rate_limit"
+  | "network"
+  | "timeout"
+  | "missing_key"
+  | "config"
+  | "server"
+  | "other";
+
+export interface AgentTestConnectionRequest {
+  profileId: string;
+  baseUrl: string;
+  model: string;
+  /** 未保存的新 Key；留空时后端使用已保存的 Key。 */
+  apiKey?: string;
+}
+
+export interface AgentTestConnectionResult {
+  ok: boolean;
+  kind: AgentTestKind;
+  message: string;
+  latencyMs: number;
 }
 
 /** Reason reported by the backend when a PTY session ends (design §7.5). */

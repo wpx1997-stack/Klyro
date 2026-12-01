@@ -7,7 +7,27 @@
  * `base`, so the shell returns to the saved appearance.
  */
 
-import type { AppSettings } from "../ipc/types";
+import type { AgentSettings, AppSettings } from "../ipc/types";
+
+/** Mirrors the backend `AgentSettings::default()` values. */
+export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
+  enabled: true,
+  activeProfileId: "default",
+  profiles: [
+    {
+      id: "default",
+      name: "DeepSeek",
+      preset: "deepseek",
+      baseUrl: "https://api.deepseek.com",
+      model: "deepseek-chat",
+    },
+  ],
+  defaultMode: "auto",
+  maxSteps: 20,
+  readTimeoutSeconds: 30,
+  writeTimeoutSeconds: 120,
+  maxOutputKb: 64,
+};
 
 /** Mirrors the backend `AppSettings::default()` values. */
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -23,6 +43,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   confirmClose: true,
   confirmRiskyPaste: true,
   shortcuts: {},
+  agent: cloneAgent(DEFAULT_AGENT_SETTINGS),
 };
 
 function shortcutMapsEqual(
@@ -37,8 +58,42 @@ function shortcutMapsEqual(
   );
 }
 
+function cloneAgent(agent: AgentSettings): AgentSettings {
+  return {
+    ...agent,
+    profiles: agent.profiles.map((profile) => ({ ...profile })),
+  };
+}
+
+function agentEqual(a: AgentSettings, b: AgentSettings): boolean {
+  return (
+    a.enabled === b.enabled &&
+    a.activeProfileId === b.activeProfileId &&
+    a.defaultMode === b.defaultMode &&
+    a.maxSteps === b.maxSteps &&
+    a.readTimeoutSeconds === b.readTimeoutSeconds &&
+    a.writeTimeoutSeconds === b.writeTimeoutSeconds &&
+    a.maxOutputKb === b.maxOutputKb &&
+    a.profiles.length === b.profiles.length &&
+    a.profiles.every((profile, index) => {
+      const other = b.profiles[index];
+      return (
+        profile.id === other.id &&
+        profile.name === other.name &&
+        profile.preset === other.preset &&
+        profile.baseUrl === other.baseUrl &&
+        profile.model === other.model
+      );
+    })
+  );
+}
+
 function cloneSettings(settings: AppSettings): AppSettings {
-  return { ...settings, shortcuts: { ...settings.shortcuts } };
+  return {
+    ...settings,
+    shortcuts: { ...settings.shortcuts },
+    agent: cloneAgent(settings.agent),
+  };
 }
 
 function settingsEqual(a: AppSettings, b: AppSettings): boolean {
@@ -54,7 +109,8 @@ function settingsEqual(a: AppSettings, b: AppSettings): boolean {
     a.scrollback === b.scrollback &&
     a.confirmClose === b.confirmClose &&
     a.confirmRiskyPaste === b.confirmRiskyPaste &&
-    shortcutMapsEqual(a.shortcuts, b.shortcuts)
+    shortcutMapsEqual(a.shortcuts, b.shortcuts) &&
+    agentEqual(a.agent, b.agent)
   );
 }
 

@@ -45,19 +45,44 @@
   .qs-select,
   .qs-textarea {
     width: 100%;
-    background: var(--qs-color-bg);
+    background-color: var(--qs-color-bg);
     border: 1px solid var(--qs-color-border);
     border-radius: 7px;
     color: var(--qs-color-text);
+    font-family: inherit;
     font-size: 11.5px;
     transition: border-color var(--qs-t-fast), box-shadow var(--qs-t-fast),
-      background var(--qs-t-fast);
+      background-color var(--qs-t-fast);
     outline: none;
   }
   .qs-input,
   .qs-select {
     height: var(--qs-field-height);
     padding: 0 9px;
+  }
+  .qs-select {
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+    padding-right: 30px;
+    background-image: linear-gradient(
+        45deg,
+        transparent 50%,
+        var(--qs-color-text-faint) 50%
+      ),
+      linear-gradient(
+        135deg,
+        var(--qs-color-text-faint) 50%,
+        transparent 50%
+      );
+    background-position: calc(100% - 16px) calc(50% + 1px),
+      calc(100% - 11px) calc(50% + 1px);
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+  }
+  .qs-select option {
+    background-color: var(--qs-color-surface);
+    color: var(--qs-color-text);
   }
   .qs-textarea {
     min-height: 76px;
@@ -74,12 +99,15 @@
   .qs-textarea:hover {
     border-color: var(--qs-color-border-strong);
   }
+  .qs-select:hover {
+    background-color: var(--qs-color-surface);
+  }
   .qs-input:focus,
   .qs-select:focus,
   .qs-textarea:focus {
     border-color: var(--qs-color-accent);
     box-shadow: 0 0 0 3px var(--qs-color-accent-soft);
-    background: var(--qs-color-surface);
+    background-color: var(--qs-color-surface);
   }
   .qs-input:disabled,
   .qs-select:disabled {

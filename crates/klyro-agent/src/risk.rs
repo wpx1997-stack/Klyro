@@ -254,11 +254,26 @@ fn classify_command(command: &str, args: &[String]) -> (RiskLevel, Vec<String>) 
             }
         }
         "date" => {
-            let setting = args.iter().any(|arg| {
-                arg.starts_with("-s")
-                    || arg.starts_with("--set")
+            let mut setting = false;
+            let mut i = 0;
+            while i < args.len() {
+                let arg = args[i].as_str();
+                // 只读查询的参数值：跳过其后的取值。
+                if matches!(
+                    arg,
+                    "-d" | "--date" | "-f" | "--file" | "-r" | "--reference"
+                ) {
+                    i += 2;
+                    continue;
+                }
+                if arg.starts_with("--set")
+                    || arg.starts_with("-s")
                     || (!arg.starts_with('-') && !arg.starts_with('+'))
-            });
+                {
+                    setting = true;
+                }
+                i += 1;
+            }
             if setting {
                 (RiskLevel::Write, vec!["修改系统时间".into()])
             } else {
@@ -374,8 +389,9 @@ fn redirect_regex() -> &'static Regex {
     })
 }
 
-/// 丢弃单双引号及其内部内容，与 `split_segments` 的引号模型保持一致。
-fn strip_quoted(input: &str) -> String {
+/// 用占位符遮住每个单双引号区间，与 `split_segments` 的引号模型保持一致：
+/// 引号内的 `>`、`|`、`&` 不参与判定，但引号区间本身仍算一个非空目标。
+fn mask_quoted(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut quote: Option<char> = None;
     for c in input.chars() {
@@ -388,6 +404,7 @@ fn strip_quoted(input: &str) -> String {
             None => {
                 if c == '\'' || c == '"' {
                     quote = Some(c);
+                    out.push('_');
                 } else {
                     out.push(c);
                 }
@@ -398,8 +415,8 @@ fn strip_quoted(input: &str) -> String {
 }
 
 fn has_file_redirect(segment: &str) -> bool {
-    let stripped = strip_quoted(segment);
-    redirect_regex().captures_iter(&stripped).any(|captures| {
+    let masked = mask_quoted(segment);
+    redirect_regex().captures_iter(&masked).any(|captures| {
         captures
             .get(2)
             .map(|target| target.as_str())
@@ -490,6 +507,15 @@ mod tests {
     fn quoted_redirect_and_awk_comparison_are_read() {
         assert_eq!(level("echo \"a > b\""), RiskLevel::Read);
         assert_eq!(level("awk 'NR>1{print}'"), RiskLevel::Read);
+        assert_eq!(level("echo \"a > b\" > /tmp/x"), RiskLevel::Write);
+    }
+
+    #[test]
+    fn quoted_redirect_targets_are_detected() {
+        assert_eq!(level("echo hi > 'out.txt'"), RiskLevel::Write);
+        assert_eq!(level("ls > \"my file\""), RiskLevel::Write);
+        // `cmd` 未在白名单中，命中重定向后仍按更高档的 High 处理。
+        assert_ne!(level("cmd > \"my file\""), RiskLevel::Read);
     }
 
     #[test]
@@ -518,6 +544,8 @@ mod tests {
         assert_eq!(level("ip addr show"), RiskLevel::Read);
         assert_eq!(level("date -s \"2026-01-01\""), RiskLevel::Write);
         assert_eq!(level("date +%F"), RiskLevel::Read);
+        assert_eq!(level("date -d \"2026-01-01\" +%F"), RiskLevel::Read);
+        assert_eq!(level("date 2026-01-01"), RiskLevel::Write);
         assert_eq!(level("hostname newname"), RiskLevel::Write);
         assert_eq!(level("hostname -f"), RiskLevel::Read);
     }

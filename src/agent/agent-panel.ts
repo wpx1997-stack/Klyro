@@ -30,8 +30,10 @@ export interface AgentPanelOptions {
 }
 
 export interface AgentPanelView {
-  /** 右侧面板本体（含折叠 rail、对话区和输入区）。 */
+  /** 右侧面板本体（含折叠 rail、对话区）。 */
   readonly element: HTMLElement;
+  /** 终端列底部的输入区；由工作区插入到当前标签的终端下方。 */
+  readonly composer: HTMLElement;
   /** 首页隐藏面板；不销毁 DOM。 */
   setVisible(visible: boolean): void;
   dispose(): void;
@@ -454,7 +456,6 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     modebar,
     banner,
     scrollEl,
-    composer,
   ]);
   const element = el("aside", "qs-agent-panel", [resizer, rail, shell]);
   element.setAttribute("aria-label", "Klyro Agent");
@@ -928,6 +929,7 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
 
   return {
     element,
+    composer,
     setVisible(next: boolean): void {
       element.hidden = !next;
       if (next) {

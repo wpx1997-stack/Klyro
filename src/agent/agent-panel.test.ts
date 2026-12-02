@@ -202,6 +202,28 @@ describe("AgentPanel", () => {
     );
   });
 
+  it("switching the chat mode updates the composer label", async () => {
+    const api = makeApi({
+      agentListSessions: vi.fn(async () => [session("s-1")]),
+    });
+    const { panel } = mount({ api });
+    await flush();
+
+    const button =
+      panel.composer.querySelector<HTMLButtonElement>(".qs-agent-cmode-btn")!;
+    expect(button.textContent).toContain("自动识别");
+
+    button.click();
+    panel.composer
+      .querySelector<HTMLButtonElement>('[data-chat-mode="plan"]')!
+      .click();
+    await flush();
+
+    expect(api.agentSetSessionMode).toHaveBeenCalledWith("s-1", "plan");
+    expect(button.dataset.mode).toBe("plan");
+    expect(button.textContent).toContain("先计划后执行");
+  });
+
   it("shows the stop button only while streaming", async () => {
     let emit!: (event: AgentChatEvent) => void;
     const api = makeApi({
@@ -228,7 +250,8 @@ describe("AgentPanel", () => {
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
     );
     await flush();
-    expect(stopButton.hidden).toBe(true);
+    // 分类阶段也可以停止，避免用户等待首 token 时无法中断。
+    expect(stopButton.hidden).toBe(false);
 
     emit(started());
     expect(stopButton.hidden).toBe(false);

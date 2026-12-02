@@ -221,6 +221,7 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
   let tab: AgentTab = "session";
   let configBanner: string | null = null;
   let disposed = false;
+  let shown = true;
 
   // ---- 折叠 rail ----
   const railButton = el("button", "qs-agent-rail-btn", [icon("i-star")]);
@@ -350,9 +351,10 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     sendButton,
   ]);
 
+  const modeLabel = el("span", "qs-agent-cmode-label", ["自动识别"]);
   const modeButton = el("button", "qs-agent-cmode-btn", [
     el("span", "qs-agent-cmode-dot"),
-    el("span", "qs-agent-cmode-label", ["自动识别"]),
+    modeLabel,
     icon("i-chevron-down", "qs-agent-cmode-chev"),
   ]);
   modeButton.type = "button";
@@ -690,6 +692,8 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     const mode = modeInfo(active?.chatMode ?? "auto");
     modeButton.dataset.mode = mode.value;
     modeButton.disabled = active === null;
+    modeButton.title = `本轮处理方式：${mode.label}`;
+    modeLabel.textContent = mode.label;
     modeNote.textContent = mode.note;
     modePop
       .querySelectorAll<HTMLElement>(".qs-agent-cmode-opt")
@@ -700,7 +704,10 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
         );
       });
     sendButton.disabled = busy;
-    stopButton.hidden = state.status !== "streaming" && state.status !== "stopping";
+    stopButton.hidden =
+      state.status !== "sending" &&
+      state.status !== "streaming" &&
+      state.status !== "stopping";
     suggestRow.hidden = state.messages.length > 0;
   }
 
@@ -932,9 +939,12 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     composer,
     setVisible(next: boolean): void {
       element.hidden = !next;
-      if (next) {
+      // 工作区每次渲染都会调用 setVisible；只在重新出现时检查一次配置，
+      // 避免每次状态变化都触发一次凭据库 IPC。
+      if (next && !shown) {
         void checkConfiguration();
       }
+      shown = next;
     },
     dispose(): void {
       disposed = true;

@@ -336,6 +336,22 @@ describe("AgentPanel", () => {
     expect(banner.hidden).toBe(true);
   });
 
+  it("renders assistant messages as markdown", async () => {
+    const api = makeApi({
+      agentListSessions: vi.fn(async () => [session("s-1")]),
+      agentSessionMessages: vi.fn(async () => [
+        message("a-1", "assistant", "**重要**\n\n- 一\n- 二"),
+      ]),
+    });
+    const { panel } = mount({ api });
+    await flush();
+
+    expect(
+      panel.element.querySelector(".qs-agent-md strong")?.textContent,
+    ).toBe("重要");
+    expect(panel.element.querySelectorAll(".qs-agent-md li")).toHaveLength(2);
+  });
+
   it("renders stopped and failed messages with status meta", async () => {
     const api = makeApi({
       agentListSessions: vi.fn(async () => [session("s-1")]),

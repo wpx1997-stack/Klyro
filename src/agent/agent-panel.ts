@@ -15,6 +15,7 @@ import type {
 } from "../ipc/types";
 import { el, icon } from "../lib/dom";
 import { AgentStore, type AgentState } from "./agent-store";
+import { renderMarkdown } from "./markdown";
 
 export interface AgentPanelContext {
   sessionId: string;
@@ -195,6 +196,13 @@ function messageMeta(message: AgentMessage): { text: string; tone: string } | nu
 
 function modeInfo(mode: AgentMode) {
   return MODES.find((item) => item.value === mode) ?? MODES[0];
+}
+
+/** 助手消息按 Markdown 渲染；用户消息保持纯文本。 */
+function markdownText(content: string): HTMLElement {
+  const container = el("div", "qs-agent-text qs-agent-md");
+  container.append(renderMarkdown(content));
+  return container;
 }
 
 function formatUpdated(iso: string): string {
@@ -794,9 +802,7 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
         ]),
       ]);
     }
-    const bubble = el("div", "qs-agent-bubble", [
-      el("div", "qs-agent-text", [message.content]),
-    ]);
+    const bubble = el("div", "qs-agent-bubble", [markdownText(message.content)]);
     if (meta) {
       bubble.append(
         el("span", `qs-agent-meta ${meta.tone}`, [meta.text]),
@@ -811,7 +817,7 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
   function streamingNode(text: string): HTMLElement {
     const bubble = el("div", "qs-agent-bubble");
     if (text) {
-      bubble.append(el("div", "qs-agent-text", [text]));
+      bubble.append(markdownText(text));
     } else {
       bubble.classList.add("is-typing");
       for (let index = 0; index < 3; index += 1) {

@@ -1,8 +1,8 @@
 /**
- * Agent 对话面板：会话选择、消息流、输入框、停止按钮与配置引导。
+ * Agent 对话面板 + 输入区（按 prototype/v2 的设计还原）。
  *
- * 面板只消费 `AgentStore` 的状态；所有流式事件先进入 store，再由订阅统一
- * 渲染，避免组件里保存第二份会话状态。
+ * 结构：右侧面板只负责会话历史与对话流；输入区位于工作区主列底部，
+ * 与终端上下排列。两者共享同一个 `AgentStore`，流式事件只进入 store。
  */
 
 import type { AgentChatApi } from "../ipc/commands";
@@ -30,11 +30,16 @@ export interface AgentPanelOptions {
 }
 
 export interface AgentPanelView {
+  /** 右侧面板本体（含折叠 rail 与拖拽条）。 */
   readonly element: HTMLElement;
-  /** 首页隐藏；不销毁 DOM。 */
+  /** 主列底部的输入区；由工作区插入到状态栏上方。 */
+  readonly composer: HTMLElement;
+  /** 首页隐藏面板；不销毁 DOM。 */
   setVisible(visible: boolean): void;
   dispose(): void;
 }
+
+type AgentTab = "session" | "history";
 
 const COLLAPSED_KEY = "klyro.agent.collapsed";
 const WIDTH_KEY = "klyro.agent.width";
@@ -44,24 +49,67 @@ const DEFAULT_WIDTH = 360;
 const WIDTH_STEP = 8;
 const WIDTH_STEP_FAST = 24;
 
-const MODES: ReadonlyArray<{ value: AgentMode; label: string }> = [
-  { value: "auto", label: "自动识别" },
-  { value: "plan", label: "先计划后执行" },
-  { value: "flow", label: "边执行边观察" },
+const MODES: ReadonlyArray<{
+  value: AgentMode;
+  label: string;
+  desc: string;
+  icon: string;
+  note: string;
+}> = [
+  {
+    value: "auto",
+    label: "自动识别",
+    desc: "识别为任务后直接执行；问句直接回答",
+    icon: "i-zap",
+    note: "识别任务后直接执行，问题直接回答",
+  },
+  {
+    value: "plan",
+    label: "先计划后执行",
+    desc: "只生成计划；确认后才运行命令",
+    icon: "i-file-text",
+    note: "只生成计划，确认后才运行命令",
+  },
+  {
+    value: "flow",
+    label: "边执行边观察",
+    desc: "不出计划；一次一条命令，按结果判断",
+    icon: "i-activity",
+    note: "一次一条命令，按结果判断",
+  },
 ];
 
-const SUGGESTIONS = [
-  "怎么查看当前磁盘占用？",
-  "如何排查 nginx 的 502？",
-  "解释 systemctl status 的输出",
+const STARTERS: ReadonlyArray<{
+  title: string;
+  desc: string;
+  icon: string;
+  prompt: string;
+}> = [
+  {
+    title: "磁盘快满了，帮我看看",
+    desc: "先生成计划，删除前单独确认",
+    icon: "i-cpu",
+    prompt: "磁盘快满了，帮我看看",
+  },
+  {
+    title: "nginx 最近有 5xx 吗？",
+    desc: "只读排查，不会修改配置",
+    icon: "i-search",
+    prompt: "nginx 最近有 5xx 吗？",
+  },
+  {
+    title: "做一次只读巡检",
+    desc: "检查负载、磁盘和失败服务",
+    icon: "i-activity",
+    prompt: "做一次只读巡检",
+  },
 ];
 
-/** 发送被拒绝时映射到配置引导的 kind。 */
-const CONFIG_ERROR_KINDS = new Set(["disabled", "missing_key", "config", "auth"]);
-
-interface BannerState {
-  text: string;
-}
+const COMPOSER_SUGGESTS: ReadonlyArray<{ text: string; icon: string }> = [
+  { text: "清理旧日志并验证 nginx", icon: "i-zap" },
+  { text: "排查 nginx 最近的 5xx", icon: "i-search" },
+  { text: "找出最占空间的目录（只读）", icon: "i-cpu" },
+];
 
 function clampWidth(width: number): number {
   if (!Number.isFinite(width)) {
@@ -117,8 +165,8 @@ function parsePayload(message: AgentMessage): Record<string, unknown> | null {
   }
 }
 
-/** 助手消息的状态 chip：已停止 / 出错 / token 用量。 */
-function messageChip(message: AgentMessage): string | null {
+/** 助手消息的状态 meta：已停止 / 出错 / token 用量。 */
+function messageMeta(message: AgentMessage): { text: string; tone: string } | null {
   if (message.role !== "assistant") {
     return null;
   }
@@ -127,11 +175,11 @@ function messageChip(message: AgentMessage): string | null {
     return null;
   }
   if (payload.status === "stopped") {
-    return "已停止";
+    return { text: "已停止", tone: "is-stop" };
   }
   if (payload.status === "error") {
     const kind = typeof payload.kind === "string" ? payload.kind : "";
-    return kind ? `出错 · ${kind}` : "出错";
+    return { text: kind ? `出错 · ${kind}` : "出错", tone: "is-error" };
   }
   const usage = payload.usage;
   if (typeof usage === "object" && usage !== null) {
@@ -139,10 +187,30 @@ function messageChip(message: AgentMessage): string | null {
     const prompt = Number(record.promptTokens);
     const completion = Number(record.completionTokens);
     if (Number.isFinite(prompt) && Number.isFinite(completion)) {
-      return `${prompt} + ${completion} tokens`;
+      return { text: `${prompt} + ${completion} tokens`, tone: "is-usage" };
     }
   }
   return null;
+}
+
+function modeInfo(mode: AgentMode) {
+  return MODES.find((item) => item.value === mode) ?? MODES[0];
+}
+
+function formatUpdated(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  const clock = date.toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return sameDay
+    ? `今天 ${clock}`
+    : `${date.getMonth() + 1} 月 ${date.getDate()} 日 ${clock}`;
 }
 
 export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
@@ -150,18 +218,17 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
 
   let width = readStoredWidth();
   let collapsed = readStoredCollapsed();
-  let configBanner: BannerState | null = null;
-  let visible = true;
-  let sessionSignature = "";
+  let tab: AgentTab = "session";
+  let configBanner: string | null = null;
   let disposed = false;
 
   // ---- 折叠 rail ----
-  const expandButton = el("button", "qs-icon-btn", [icon("i-panel-right")]);
-  expandButton.type = "button";
-  expandButton.setAttribute("aria-label", "展开 Agent 面板");
-  expandButton.title = "展开 Agent";
-  expandButton.addEventListener("click", () => setCollapsed(false));
-  const rail = el("div", "qs-agent-rail", [expandButton]);
+  const railButton = el("button", "qs-agent-rail-btn", [icon("i-star")]);
+  railButton.type = "button";
+  railButton.setAttribute("aria-label", "展开 Agent 面板");
+  railButton.title = "展开 Klyro Agent";
+  railButton.addEventListener("click", () => setCollapsed(false));
+  const rail = el("div", "qs-agent-rail", [railButton]);
   rail.hidden = true;
 
   const resizer = el("div", "qs-agent-resizer");
@@ -169,142 +236,186 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
   resizer.setAttribute("role", "separator");
   resizer.setAttribute("aria-orientation", "vertical");
   resizer.setAttribute("aria-label", "调整 Agent 面板宽度");
+  resizer.setAttribute("aria-valuemin", String(MIN_WIDTH));
+  resizer.setAttribute("aria-valuemax", String(MAX_WIDTH));
+  resizer.setAttribute("aria-valuenow", String(width));
+  resizer.setAttribute("aria-valuetext", `${width}px`);
 
   // ---- Header ----
-  const sessionSelect = document.createElement("select");
-  sessionSelect.className = "qs-agent-session";
-  sessionSelect.setAttribute("aria-label", "选择 Agent 会话");
-  sessionSelect.addEventListener("change", () => {
-    const id = sessionSelect.value;
-    if (id) {
-      void store.selectSession(id);
-    }
-  });
+  const headOrb = el("span", "qs-agent-orb", [icon("i-star")]);
+  const headName = el("span", "qs-agent-name", ["Klyro Agent"]);
+  const headPill = el("span", "qs-agent-pill", ["2.0"]);
+  const headTitle = el("div", "qs-agent-title", [headOrb, headName, headPill]);
 
-  const newButton = el("button", "qs-icon-btn", [icon("i-plus")]);
-  newButton.type = "button";
-  newButton.setAttribute("aria-label", "新建会话");
-  newButton.title = "新建会话";
-  newButton.dataset.action = "new";
-  newButton.addEventListener("click", () => {
-    void createSession();
-  });
-
-  const deleteButton = el("button", "qs-icon-btn", [icon("i-trash")]);
-  deleteButton.type = "button";
-  deleteButton.setAttribute("aria-label", "删除会话");
-  deleteButton.title = "删除会话";
-  deleteButton.dataset.action = "delete";
-  deleteButton.addEventListener("click", () => {
-    void deleteSession();
-  });
-
-  const collapseButton = el("button", "qs-icon-btn", [icon("i-panel-right")]);
+  const statusPill = el("span", "qs-agent-status-pill", [
+    el("i", "qs-agent-status-dot"),
+    el("span", "qs-agent-status-text", ["就绪"]),
+  ]);
+  const collapseButton = el("button", "qs-icon-btn", [icon("i-x")]);
   collapseButton.type = "button";
   collapseButton.setAttribute("aria-label", "折叠 Agent 面板");
-  collapseButton.title = "折叠";
+  collapseButton.title = "收起面板";
   collapseButton.dataset.action = "collapse";
   collapseButton.addEventListener("click", () => setCollapsed(true));
-
-  const head = el("header", "qs-agent-head", [
-    sessionSelect,
-    newButton,
-    deleteButton,
+  const headRight = el("div", "qs-agent-head-right", [
+    statusPill,
     collapseButton,
   ]);
+  const head = el("header", "qs-agent-head", [headTitle, headRight]);
 
-  // ---- 状态与绑定 ----
-  const statusLabel = el("span", "qs-agent-status", ["空闲"]);
-  const bindingLabel = el("span", "qs-agent-binding", [""]);
-  const contextRow = el("div", "qs-agent-context", [
-    statusLabel,
-    bindingLabel,
-  ]);
+  // ---- Modebar ----
+  const sessionTabButton = el("button", "qs-agent-mode-btn is-active", ["会话"]);
+  sessionTabButton.type = "button";
+  sessionTabButton.setAttribute("role", "tab");
+  sessionTabButton.setAttribute("aria-selected", "true");
+  sessionTabButton.dataset.tab = "session";
+  sessionTabButton.addEventListener("click", () => selectTab("session"));
 
-  // ---- 模式 ----
-  const modeSelect = document.createElement("select");
-  modeSelect.className = "qs-agent-mode-select";
-  modeSelect.setAttribute("aria-label", "对话模式");
-  for (const mode of MODES) {
-    const option = document.createElement("option");
-    option.value = mode.value;
-    option.textContent = mode.label;
-    modeSelect.append(option);
-  }
-  modeSelect.addEventListener("change", () => {
-    void store.setMode(modeSelect.value as AgentMode).catch(() => {
-      // 错误由 store 写入，渲染层统一展示。
-    });
-  });
-  const modeRow = el("div", "qs-agent-mode", [
-    el("label", "qs-agent-mode-label", ["模式"]),
-    modeSelect,
-    el("span", "qs-agent-mode-note", ["模式将在任务执行阶段生效"]),
+  const historyTabButton = el("button", "qs-agent-mode-btn", ["历史"]);
+  historyTabButton.type = "button";
+  historyTabButton.setAttribute("role", "tab");
+  historyTabButton.setAttribute("aria-selected", "false");
+  historyTabButton.dataset.tab = "history";
+  historyTabButton.addEventListener("click", () => selectTab("history"));
+
+  const modeSwitch = el("div", "qs-agent-switch", [
+    sessionTabButton,
+    historyTabButton,
   ]);
+  modeSwitch.setAttribute("role", "tablist");
+  modeSwitch.setAttribute("aria-label", "Agent 视图");
+  const modeCaption = el("span", "qs-agent-caption", ["一个会话 · 任务多轮"]);
+  const modebar = el("div", "qs-agent-modebar", [modeSwitch, modeCaption]);
 
   // ---- 配置引导 ----
-  const bannerText = el("span", "qs-agent-banner__text", [""]);
-  const recheckButton = el("button", "qs-btn qs-btn-sm qs-btn-secondary", [
-    "重新检查",
-  ]);
+  const bannerText = el("span", "qs-agent-banner-text", [""]);
+  const recheckButton = el("button", "qs-agent-banner-btn", ["重新检查"]);
   recheckButton.type = "button";
   recheckButton.dataset.action = "recheck";
   recheckButton.addEventListener("click", () => {
     void checkConfiguration();
   });
-  const settingsButton = el("button", "qs-btn qs-btn-sm qs-btn-primary", [
+  const settingsButton = el("button", "qs-agent-banner-btn is-primary", [
     "打开设置",
   ]);
   settingsButton.type = "button";
   settingsButton.dataset.action = "open-settings";
   settingsButton.addEventListener("click", () => options.openSettings());
   const banner = el("div", "qs-agent-banner", [
+    icon("i-alert-circle"),
     bannerText,
     recheckButton,
     settingsButton,
   ]);
   banner.hidden = true;
 
-  // ---- 消息 ----
-  const messagesEl = el("div", "qs-agent-messages");
-  messagesEl.setAttribute("role", "log");
-  messagesEl.setAttribute("aria-live", "polite");
-
+  // ---- Body ----
   const errorEl = el("div", "qs-agent-error");
   errorEl.hidden = true;
+  const body = el("div", "qs-agent-body");
+  const scrollEl = el("div", "qs-agent-scroll", [errorEl, body]);
 
-  // ---- 空状态 ----
-  const suggestionBox = el("div", "qs-agent-suggestions");
-  for (const suggestion of SUGGESTIONS) {
-    const chip = el("button", "qs-agent-suggestion", [suggestion]);
-    chip.type = "button";
-    chip.addEventListener("click", () => {
-      textarea.value = suggestion;
-      textarea.focus();
-    });
-    suggestionBox.append(chip);
-  }
-  const emptyEl = el("div", "qs-agent-empty", [
-    el("div", "qs-agent-empty__title", ["从一个问题开始"]),
-    suggestionBox,
+  const shell = el("div", "qs-agent-shell", [
+    head,
+    modebar,
+    banner,
+    scrollEl,
   ]);
 
-  // ---- 输入区 ----
+  const element = el("aside", "qs-agent-panel", [resizer, rail, shell]);
+  element.setAttribute("aria-label", "Klyro Agent");
+  element.style.setProperty("--qs-agent-width", `${width}px`);
+
+  // ---- Composer（主列底部） ----
+  const composerOrb = el("span", "qs-agent-composer-orb", [icon("i-star")]);
   const textarea = document.createElement("textarea");
   textarea.setAttribute("aria-label", "Agent 输入");
-  textarea.placeholder = "问点什么…（Enter 发送，Shift+Enter 换行）";
-  textarea.rows = 3;
+  textarea.rows = 1;
+  textarea.placeholder = "描述目标，例如：磁盘快满了，帮我看看";
   textarea.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && isBusy(store.snapshot())) {
+      event.preventDefault();
+      void store.stop();
+      return;
+    }
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) {
       return;
     }
     event.preventDefault();
     void submit();
   });
+  textarea.addEventListener("input", () => {
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.min(118, textarea.scrollHeight)}px`;
+  });
 
-  const sendButton = el("button", "qs-btn qs-btn-primary", ["发送"]);
+  const sendButton = el("button", "qs-agent-send", [
+    el("span", "", ["发送"]),
+    el("kbd", "", ["↵"]),
+  ]);
   sendButton.type = "submit";
-  const stopButton = el("button", "qs-btn qs-btn-secondary", ["停止"]);
+
+  const mainRow = el("div", "qs-agent-composer-main", [
+    composerOrb,
+    textarea,
+    sendButton,
+  ]);
+
+  const modeButton = el("button", "qs-agent-cmode-btn", [
+    el("span", "qs-agent-cmode-dot"),
+    el("span", "qs-agent-cmode-label", ["自动识别"]),
+    icon("i-chevron-down", "qs-agent-cmode-chev"),
+  ]);
+  modeButton.type = "button";
+  modeButton.setAttribute("aria-haspopup", "listbox");
+  modeButton.setAttribute("aria-expanded", "false");
+  modeButton.dataset.mode = "auto";
+
+  const modePop = el("div", "qs-agent-cmode-pop");
+  modePop.setAttribute("role", "listbox");
+  modePop.hidden = true;
+  modePop.append(el("div", "qs-agent-cmode-head", ["本轮处理方式"]));
+  for (const mode of MODES) {
+    const option = el("button", "qs-agent-cmode-opt", [
+      el("span", "qs-agent-cmode-ico", [icon(mode.icon)]),
+      el("span", "qs-agent-cmode-main", [
+        el("strong", "", [mode.label]),
+        el("small", "", [mode.desc]),
+      ]),
+      icon("i-check", "qs-agent-cmode-check"),
+    ]);
+    option.type = "button";
+    option.setAttribute("role", "option");
+    option.setAttribute("aria-selected", String(mode.value === "auto"));
+    option.dataset.chatMode = mode.value;
+    option.addEventListener("click", () => {
+      closeModePop();
+      void store.setMode(mode.value).catch(() => {
+        // 错误由 store 写入，渲染层统一展示。
+      });
+    });
+    modePop.append(option);
+  }
+  modePop.append(
+    el("div", "qs-agent-cmode-foot", ["模式只影响本轮处理方式，会话与历史不变。"]),
+  );
+
+  const modeWrap = el("div", "qs-agent-cmode", [modeButton, modePop]);
+  modeButton.addEventListener("click", () => {
+    if (modePop.hidden) {
+      openModePop();
+    } else {
+      closeModePop();
+    }
+  });
+  const onDocumentClick = (event: MouseEvent): void => {
+    if (!modePop.hidden && !modeWrap.contains(event.target as Node)) {
+      closeModePop();
+    }
+  };
+  document.addEventListener("click", onDocumentClick);
+
+  const stopButton = el("button", "qs-agent-stop", ["停止"]);
   stopButton.type = "button";
   stopButton.dataset.action = "stop";
   stopButton.hidden = true;
@@ -312,30 +423,44 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     void store.stop();
   });
 
+  const modeNote = el("span", "qs-agent-mode-note", [
+    "识别任务后直接执行，问题直接回答",
+  ]);
+  const toolsRow = el("div", "qs-agent-composer-tools", [
+    modeWrap,
+    modeNote,
+    stopButton,
+  ]);
+
+  const composerBox = el("div", "qs-agent-composer-box", [mainRow, toolsRow]);
+
+  const suggestRow = el("div", "qs-agent-suggests");
+  for (const suggest of COMPOSER_SUGGESTS) {
+    const chip = el("button", "qs-agent-suggest", [
+      icon(suggest.icon),
+      suggest.text,
+    ]);
+    chip.type = "button";
+    chip.addEventListener("click", () => {
+      fillComposer(suggest.text);
+    });
+    suggestRow.append(chip);
+  }
+
+  const composerFoot = el("div", "qs-agent-composer-foot", [
+    el("span", "", ["会话不会结束：任务完成、失败或停止后，都可以接着处理下一件事。"]),
+    el("span", "qs-agent-esc-hint", [el("kbd", "", ["Esc"]), " 中断运行"]),
+  ]);
+
   const composer = el("form", "qs-agent-composer", [
-    textarea,
-    el("div", "qs-agent-composer__actions", [sendButton, stopButton]),
+    composerBox,
+    suggestRow,
+    composerFoot,
   ]);
   composer.addEventListener("submit", (event) => {
     event.preventDefault();
     void submit();
   });
-
-  const body = el("div", "qs-agent-body", [
-    head,
-    contextRow,
-    modeRow,
-    banner,
-    errorEl,
-    messagesEl,
-    emptyEl,
-    composer,
-    el("footer", "qs-agent-footnote", ["对话内容会发送到设置中选择的模型服务。"]),
-  ]);
-
-  const element = el("aside", "qs-agent-panel", [resizer, rail, body]);
-  element.setAttribute("aria-label", "Agent 对话");
-  element.style.setProperty("--qs-agent-width", `${width}px`);
 
   const unsubscribe = store.subscribe(() => render());
   applyCollapsedState();
@@ -343,12 +468,22 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
   void loadInitial();
   void checkConfiguration();
 
+  function selectTab(next: AgentTab): void {
+    tab = next;
+    sessionTabButton.classList.toggle("is-active", tab === "session");
+    historyTabButton.classList.toggle("is-active", tab === "history");
+    sessionTabButton.setAttribute("aria-selected", String(tab === "session"));
+    historyTabButton.setAttribute("aria-selected", String(tab === "history"));
+    modeCaption.textContent =
+      tab === "session" ? "一个会话 · 任务多轮" : "会话自动保存 · 可随时继续";
+    render();
+  }
+
   function applyCollapsedState(): void {
     element.classList.toggle("is-collapsed", collapsed);
     rail.hidden = !collapsed;
-    body.hidden = collapsed;
+    shell.hidden = collapsed;
     resizer.hidden = collapsed;
-    collapseButton.setAttribute("aria-expanded", String(!collapsed));
     element.setAttribute("aria-expanded", String(!collapsed));
   }
 
@@ -359,19 +494,13 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     render();
   }
 
-  function applyWidth(next: number): number {
+  function applyWidth(next: number): void {
     width = clampWidth(next);
     element.style.setProperty("--qs-agent-width", `${width}px`);
     resizer.setAttribute("aria-valuenow", String(width));
     resizer.setAttribute("aria-valuetext", `${width}px`);
     storeWidth(width);
-    return width;
   }
-
-  resizer.setAttribute("aria-valuemin", String(MIN_WIDTH));
-  resizer.setAttribute("aria-valuemax", String(MAX_WIDTH));
-  resizer.setAttribute("aria-valuenow", String(width));
-  resizer.setAttribute("aria-valuetext", `${width}px`);
 
   resizer.addEventListener("mousedown", (event) => {
     if (event.button !== 0 || collapsed) {
@@ -397,9 +526,24 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     }
     event.preventDefault();
     const step = event.shiftKey ? WIDTH_STEP_FAST : WIDTH_STEP;
-    const delta = event.key === "ArrowLeft" ? step : -step;
-    applyWidth(width + delta);
+    applyWidth(width + (event.key === "ArrowLeft" ? step : -step));
   });
+
+  function openModePop(): void {
+    modePop.hidden = false;
+    modeButton.setAttribute("aria-expanded", "true");
+  }
+
+  function closeModePop(): void {
+    modePop.hidden = true;
+    modeButton.setAttribute("aria-expanded", "false");
+  }
+
+  function fillComposer(text: string): void {
+    textarea.value = text;
+    textarea.focus();
+    textarea.dispatchEvent(new Event("input"));
+  }
 
   async function loadInitial(): Promise<void> {
     await store.loadSessions();
@@ -415,23 +559,19 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
   async function createSession(): Promise<void> {
     try {
       await store.createSession(options.currentSession()?.sessionId ?? null);
+      selectTab("session");
       textarea.focus();
     } catch (error) {
-      // 错误由 store 记录；这里只保证没有未处理的 rejection。
       toIpcError(error);
     }
   }
 
-  async function deleteSession(): Promise<void> {
-    const activeId = store.snapshot().activeId;
-    if (!activeId || store.snapshot().status !== "ready") {
-      return;
-    }
+  async function deleteSession(id: string): Promise<void> {
     if (!window.confirm("删除该会话及其消息？")) {
       return;
     }
     try {
-      await store.deleteSession(activeId);
+      await store.deleteSession(id);
     } catch (error) {
       toIpcError(error);
     }
@@ -442,9 +582,20 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     if (!text) {
       return;
     }
+    if (store.snapshot().activeId === null) {
+      try {
+        await store.createSession(
+          options.currentSession()?.sessionId ?? null,
+        );
+      } catch (error) {
+        toIpcError(error);
+        return;
+      }
+    }
     const sent = await store.send(text);
     if (sent) {
       textarea.value = "";
+      textarea.style.height = "auto";
     }
   }
 
@@ -452,12 +603,12 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
   async function checkConfiguration(): Promise<void> {
     const settings = options.getSettings();
     if (!settings) {
-      configBanner = { text: "Agent 配置读取失败" };
+      configBanner = "Agent 配置读取失败";
       render();
       return;
     }
     if (!settings.agent.enabled) {
-      configBanner = { text: "Agent 未启用" };
+      configBanner = "Agent 未启用";
       render();
       return;
     }
@@ -465,7 +616,7 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
       (item) => item.id === settings.agent.activeProfileId,
     );
     if (!profile) {
-      configBanner = { text: "Agent 配置不存在" };
+      configBanner = "Agent 配置不存在";
       render();
       return;
     }
@@ -475,14 +626,14 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
         return;
       }
       if (state === "unavailable") {
-        configBanner = { text: "系统凭据库不可用" };
+        configBanner = "系统凭据库不可用";
       } else if (state !== "present") {
-        configBanner = { text: "尚未保存 API Key" };
+        configBanner = "尚未保存 API Key，配置后即可开始对话";
       } else {
         configBanner = null;
       }
     } catch {
-      configBanner = { text: "系统凭据库不可用" };
+      configBanner = "系统凭据库不可用";
     }
     render();
   }
@@ -493,134 +644,282 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     }
     const state = store.snapshot();
     const busy = isBusy(state);
-
-    renderSessionSelect(state);
     const active = activeSession(state);
-    sessionSelect.disabled = busy;
-    newButton.disabled = busy;
-    deleteButton.disabled = busy || active === null;
-    modeSelect.disabled = busy || active === null;
-    modeSelect.value = active?.chatMode ?? "auto";
-    sendButton.disabled = busy || active === null;
-    stopButton.hidden = state.status !== "streaming" && state.status !== "stopping";
-    textarea.disabled = false;
 
-    statusLabel.textContent = statusText(state);
-    bindingLabel.textContent = bindingText(active);
-
+    renderStatus(state);
     banner.hidden = configBanner === null;
-    if (configBanner) {
-      bannerText.textContent = configBanner.text;
-    }
+    bannerText.textContent = configBanner ?? "";
 
-    const errorHint =
-      state.error && CONFIG_ERROR_KINDS.has(state.error.kind)
-        ? state.error.message
-        : null;
-    errorEl.hidden = state.error === null;
-    errorEl.textContent = state.error ? errorHint ?? state.error.message : "";
+    const errorHint = state.error ? state.error.message : null;
+    errorEl.hidden = errorHint === null;
+    errorEl.textContent = errorHint ?? "";
 
-    renderMessages(state);
+    renderComposer(state, active, busy);
+    renderBody(state, busy, active);
   }
 
-  function renderSessionSelect(state: Readonly<AgentState>): void {
-    const signature = state.sessions.map((session) => session.id).join("\u0000");
-    if (signature !== sessionSignature) {
-      sessionSignature = signature;
-      sessionSelect.replaceChildren(
-        ...state.sessions.map((session) => {
-          const option = document.createElement("option");
-          option.value = session.id;
-          option.textContent = session.title;
-          return option;
-        }),
-      );
+  function renderStatus(state: Readonly<AgentState>): void {
+    const pill = statusPill;
+    pill.classList.remove("is-live", "is-wait", "is-done", "is-error");
+    let text = "就绪";
+    if (state.status === "loading") {
+      text = "加载中";
+      pill.classList.add("is-live");
+    } else if (state.status === "sending") {
+      text = "发送中";
+      pill.classList.add("is-live");
+    } else if (state.status === "streaming") {
+      text = "生成中";
+      pill.classList.add("is-live");
+    } else if (state.status === "stopping") {
+      text = "停止中";
+      pill.classList.add("is-wait");
+    } else if (state.error) {
+      text = "出错";
+      pill.classList.add("is-error");
     }
-    if (state.activeId !== null) {
-      sessionSelect.value = state.activeId;
-    }
-    if (state.sessions.length === 0) {
-      sessionSelect.replaceChildren();
-      sessionSelect.disabled = true;
-    }
+    (pill.querySelector(".qs-agent-status-text") as HTMLElement).textContent =
+      text;
+    headOrb.classList.toggle("is-live", isBusy(state));
   }
 
-  function renderMessages(state: Readonly<AgentState>): void {
-    const stick = isNearBottom(messagesEl);
-    const nodes: HTMLElement[] = state.messages.map(messageNode);
-    const streamingText = state.streaming?.text ?? "";
-    if (state.streaming) {
-      const bubble = el("div", "qs-agent-msg is-assistant is-streaming", [
-        streamingText || "…",
-      ]);
-      nodes.push(bubble);
-    }
-    messagesEl.replaceChildren(...nodes);
-    emptyEl.hidden = nodes.length > 0;
+  function renderComposer(
+    state: Readonly<AgentState>,
+    active: AgentSession | null,
+    busy: boolean,
+  ): void {
+    const mode = modeInfo(active?.chatMode ?? "auto");
+    modeButton.dataset.mode = mode.value;
+    modeButton.disabled = active === null;
+    modeNote.textContent = mode.note;
+    modePop
+      .querySelectorAll<HTMLElement>(".qs-agent-cmode-opt")
+      .forEach((option) => {
+        option.setAttribute(
+          "aria-selected",
+          String(option.dataset.chatMode === mode.value),
+        );
+      });
+    sendButton.disabled = busy;
+    stopButton.hidden = state.status !== "streaming" && state.status !== "stopping";
+    suggestRow.hidden = state.messages.length > 0;
+  }
+
+  function renderBody(
+    state: Readonly<AgentState>,
+    busy: boolean,
+    active: AgentSession | null,
+  ): void {
+    const stick = isNearBottom(scrollEl);
+    body.replaceChildren(
+      ...(tab === "history"
+        ? historyNodes(state, active, busy)
+        : sessionNodes(state, active, busy)),
+    );
     if (stick) {
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+      scrollEl.scrollTop = scrollEl.scrollHeight;
     }
+  }
+
+  function sessionNodes(
+    state: Readonly<AgentState>,
+    _active: AgentSession | null,
+    busy: boolean,
+  ): HTMLElement[] {
+    const hasContent =
+      state.messages.length > 0 || state.streaming !== null;
+    if (!hasContent) {
+      return [emptyState()];
+    }
+    const toolbar = el("div", "qs-agent-toolbar", [
+      el("span", "qs-agent-note", [
+        icon("i-history"),
+        "会话自动保存 · 任务可跨轮继续",
+      ]),
+      newSessionButton(busy),
+    ]);
+    const thread = el("div", "qs-agent-thread");
+    for (const message of state.messages) {
+      thread.append(messageNode(message));
+    }
+    if (state.streaming) {
+      thread.append(streamingNode(state.streaming.text));
+    }
+    return [toolbar, thread];
+  }
+
+  function emptyState(): HTMLElement {
+    const head = el("div", "qs-agent-empty-head", [
+      el("span", "qs-agent-orb-big", [icon("i-star")]),
+      el("div", "qs-agent-empty-copy", [
+        el("h2", "", ["一个会话，任务可以多轮推进"]),
+        el("p", "", [
+          "Klyro 会把目标变成计划；每一步的结果都会反过来修改计划。失败、暂停、调整都留在同一条会话里。",
+        ]),
+      ]),
+    ]);
+    const starters = el("div", "qs-agent-starters");
+    for (const starter of STARTERS) {
+      starters.append(starterButton(starter));
+    }
+    return el("div", "qs-agent-empty", [head, starters]);
+  }
+
+  function starterButton(starter: (typeof STARTERS)[number]): HTMLElement {
+    const button = el("button", "qs-agent-starter", [
+      el("span", "qs-agent-starter-icon", [icon(starter.icon)]),
+      el("span", "qs-agent-starter-main", [
+        el("span", "qs-agent-starter-title", [starter.title]),
+        el("span", "qs-agent-starter-desc", [starter.desc]),
+      ]),
+      icon("i-arrow-right", "qs-agent-starter-arrow"),
+    ]);
+    button.type = "button";
+    button.addEventListener("click", () => fillComposer(starter.prompt));
+    return button;
   }
 
   function messageNode(message: AgentMessage): HTMLElement {
-    const chip = messageChip(message);
-    const bubble = el(
+    const meta = messageMeta(message);
+    if (message.role === "user") {
+      return el("div", "qs-agent-msg is-user", [
+        el("div", "qs-agent-bubble", [
+          el("div", "qs-agent-text", [message.content]),
+        ]),
+      ]);
+    }
+    const bubble = el("div", "qs-agent-bubble", [
+      el("div", "qs-agent-text", [message.content]),
+    ]);
+    if (meta) {
+      bubble.append(
+        el("span", `qs-agent-meta ${meta.tone}`, [meta.text]),
+      );
+    }
+    return el("div", "qs-agent-msg is-assistant", [
+      el("div", "qs-agent-avatar", [icon("i-star")]),
+      bubble,
+    ]);
+  }
+
+  function streamingNode(text: string): HTMLElement {
+    const bubble = el("div", "qs-agent-bubble");
+    if (text) {
+      bubble.append(el("div", "qs-agent-text", [text]));
+    } else {
+      bubble.classList.add("is-typing");
+      for (let index = 0; index < 3; index += 1) {
+        bubble.append(el("span", "qs-agent-typing-dot"));
+      }
+    }
+    return el("div", "qs-agent-msg is-assistant", [
+      el("div", "qs-agent-avatar", [icon("i-star")]),
+      bubble,
+    ]);
+  }
+
+  function historyNodes(
+    state: Readonly<AgentState>,
+    active: AgentSession | null,
+    busy: boolean,
+  ): HTMLElement[] {
+    const head = el("div", "qs-agent-history-head", [
+      el("div", "", [
+        el("h2", "", ["会话历史"]),
+        el("p", "", ["每个会话都会自动保存；打开后可以接着聊。"]),
+      ]),
+      newSessionButton(busy),
+    ]);
+    if (state.sessions.length === 0) {
+      return [
+        head,
+        el("div", "qs-agent-history-empty", [
+          icon("i-history"),
+          el("strong", "", ["还没有会话"]),
+          el("span", "", ["回到「会话」开始第一个问题。"]),
+        ]),
+      ];
+    }
+    const list = el("div", "qs-agent-session-list");
+    for (const session of state.sessions) {
+      list.append(sessionItem(session, session.id === active?.id, busy));
+    }
+    return [
+      head,
+      list,
+      el("div", "qs-agent-history-foot", [
+        icon("i-lock"),
+        "会话与消息只保存在本机",
+      ]),
+    ];
+  }
+
+  function sessionItem(
+    session: AgentSession,
+    isActive: boolean,
+    busy: boolean,
+  ): HTMLElement {
+    const item = el(
       "div",
-      `qs-agent-msg is-${message.role}`,
-      [message.content],
+      `qs-agent-session${isActive ? " is-active" : ""}`,
     );
-    bubble.dataset.messageId = message.id;
-    if (chip) {
-      if (chip.startsWith("出错")) {
-        bubble.classList.add("is-error");
+    item.tabIndex = 0;
+    item.setAttribute("role", "button");
+    item.dataset.sessionId = session.id;
+    item.addEventListener("click", () => {
+      selectTab("session");
+      void store.selectSession(session.id);
+    });
+    item.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        selectTab("session");
+        void store.selectSession(session.id);
       }
-      bubble.append(el("span", "qs-agent-chip", [chip]));
-    }
-    return bubble;
+    });
+
+    const main = el("div", "qs-agent-session-main", [
+      el("div", "qs-agent-session-top", [
+        el("span", "qs-agent-session-title", [session.title]),
+        el("span", "qs-agent-session-time", [formatUpdated(session.updatedAt)]),
+      ]),
+      el("div", "qs-agent-session-sub", [
+        session.terminalSessionId ? "绑定 SSH 会话" : "未绑定 SSH 会话",
+        session.chatMode === "auto"
+          ? " · 自动识别"
+          : session.chatMode === "plan"
+            ? " · 先计划后执行"
+            : " · 边执行边观察",
+      ]),
+    ]);
+
+    const remove = el("button", "qs-agent-session-del", [icon("i-trash")]);
+    remove.type = "button";
+    remove.title = "删除会话";
+    remove.setAttribute("aria-label", "删除会话");
+    remove.disabled = busy;
+    remove.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void deleteSession(session.id);
+    });
+
+    item.append(
+      el("span", "qs-agent-session-ico", [icon("i-history")]),
+      main,
+      remove,
+    );
+    return item;
   }
 
-  function statusText(state: Readonly<AgentState>): string {
-    switch (state.status) {
-      case "loading":
-        return "加载中…";
-      case "sending":
-        return "发送中…";
-      case "streaming":
-        return "生成中";
-      case "stopping":
-        return "正在停止…";
-      default:
-        break;
-    }
-    for (let index = state.messages.length - 1; index >= 0; index -= 1) {
-      const message = state.messages[index];
-      if (message.role !== "assistant") {
-        continue;
-      }
-      const payload = parsePayload(message);
-      if (payload?.status === "stopped") {
-        return "已停止";
-      }
-      if (payload?.status === "error") {
-        return "出错";
-      }
-      break;
-    }
-    return "空闲";
-  }
-
-  function bindingText(active: AgentSession | null): string {
-    const current = options.currentSession();
-    if (!active) {
-      return current ? `新会话将关联 ${current.title}` : "未绑定会话";
-    }
-    if (!active.terminalSessionId) {
-      return "未绑定 SSH 会话";
-    }
-    if (current && active.terminalSessionId === current.sessionId) {
-      return `绑定：${current.title}`;
-    }
-    return "未绑定当前标签页";
+  function newSessionButton(busy: boolean): HTMLElement {
+    const button = el("button", "qs-agent-new-btn", ["＋ 新会话"]);
+    button.type = "button";
+    button.dataset.action = "new";
+    button.disabled = busy;
+    button.addEventListener("click", () => {
+      void createSession();
+    });
+    return button;
   }
 
   function activeSession(state: Readonly<AgentState>): AgentSession | null {
@@ -631,16 +930,17 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
 
   return {
     element,
+    composer,
     setVisible(next: boolean): void {
-      visible = next;
-      element.hidden = !visible;
-      if (visible) {
+      element.hidden = !next;
+      if (next) {
         void checkConfiguration();
       }
     },
     dispose(): void {
       disposed = true;
       unsubscribe();
+      document.removeEventListener("click", onDocumentClick);
     },
   };
 }

@@ -99,6 +99,7 @@ async function boot(): Promise<void> {
     let controller: TerminalController | null = null;
     const workspaceView = createWorkspaceView(workspaceStore, store, {
       agentPanel,
+      agentComposer: agentPanel.composer,
       onCloseTab: (tabId) => {
         void controller?.closeTab(tabId);
       },

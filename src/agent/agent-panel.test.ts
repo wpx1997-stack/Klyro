@@ -38,7 +38,7 @@ function session(
     chatMode: "auto",
     terminalSessionId: null,
     createdAt: "t",
-    updatedAt: "t",
+    updatedAt: "2026-12-02T10:00:00Z",
     ...overrides,
   };
 }
@@ -77,7 +77,7 @@ function mount(
     getSettings: overrides.getSettings ?? settings,
     openSettings,
   });
-  document.body.append(panel.element);
+  document.body.append(panel.element, panel.composer);
   return { panel, api, openSettings };
 }
 
@@ -124,27 +124,24 @@ afterEach(() => {
 });
 
 describe("AgentPanel", () => {
-  it("shows the empty state and suggestion chips", async () => {
+  it("shows the empty state and starter cards", async () => {
     const { panel } = mount();
     await flush();
 
-    expect(
-      panel.element.querySelector<HTMLElement>(".qs-agent-empty")?.hidden,
-    ).toBe(false);
-    const chips = panel.element.querySelectorAll(".qs-agent-suggestion");
-    expect(chips).toHaveLength(3);
+    expect(panel.element.querySelector(".qs-agent-empty")).not.toBeNull();
+    expect(panel.element.querySelectorAll(".qs-agent-starter")).toHaveLength(3);
   });
 
-  it("clicking a suggestion fills the composer without sending", async () => {
+  it("clicking a starter fills the composer without sending", async () => {
     const { panel, api } = mount();
     await flush();
 
     panel.element
-      .querySelectorAll<HTMLButtonElement>(".qs-agent-suggestion")[0]
+      .querySelectorAll<HTMLButtonElement>(".qs-agent-starter")[0]
       .click();
 
-    const textarea = panel.element.querySelector("textarea")!;
-    expect(textarea.value).toBe("怎么查看当前磁盘占用？");
+    const textarea = panel.composer.querySelector("textarea")!;
+    expect(textarea.value).toBe("磁盘快满了，帮我看看");
     expect(api.agentChat).not.toHaveBeenCalled();
   });
 
@@ -153,7 +150,7 @@ describe("AgentPanel", () => {
     const { panel } = mount({ api });
     await flush();
 
-    const textarea = panel.element.querySelector("textarea")!;
+    const textarea = panel.composer.querySelector("textarea")!;
     textarea.value = "你好";
     const enter = new KeyboardEvent("keydown", {
       key: "Enter",
@@ -185,6 +182,26 @@ describe("AgentPanel", () => {
     expect(api.agentChat).toHaveBeenCalledTimes(1);
   });
 
+  it("creates a session on the first send when none exists", async () => {
+    const api = makeApi();
+    const { panel } = mount({ api });
+    await flush();
+
+    const textarea = panel.composer.querySelector("textarea")!;
+    textarea.value = "你好";
+    textarea.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await flush();
+
+    expect(api.agentCreateSession).toHaveBeenCalledTimes(1);
+    expect(api.agentChat).toHaveBeenCalledWith(
+      "s-1",
+      "你好",
+      expect.any(Function),
+    );
+  });
+
   it("shows the stop button only while streaming", async () => {
     let emit!: (event: AgentChatEvent) => void;
     const api = makeApi({
@@ -203,9 +220,9 @@ describe("AgentPanel", () => {
     const { panel } = mount({ api });
     await flush();
 
-    const textarea = panel.element.querySelector("textarea")!;
+    const textarea = panel.composer.querySelector("textarea")!;
     const stopButton =
-      panel.element.querySelector<HTMLButtonElement>('[data-action="stop"]')!;
+      panel.composer.querySelector<HTMLButtonElement>('[data-action="stop"]')!;
     textarea.value = "你好";
     textarea.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
@@ -238,7 +255,7 @@ describe("AgentPanel", () => {
     const { panel } = mount({ api });
     await flush();
 
-    const textarea = panel.element.querySelector("textarea")!;
+    const textarea = panel.composer.querySelector("textarea")!;
     textarea.value = "你好";
     textarea.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
@@ -247,7 +264,7 @@ describe("AgentPanel", () => {
     emit(started());
 
     const stopButton =
-      panel.element.querySelector<HTMLButtonElement>('[data-action="stop"]')!;
+      panel.composer.querySelector<HTMLButtonElement>('[data-action="stop"]')!;
     stopButton.click();
     await flush();
 
@@ -296,7 +313,7 @@ describe("AgentPanel", () => {
     expect(banner.hidden).toBe(true);
   });
 
-  it("renders a stopped message with a status chip and a failed message with an error chip", async () => {
+  it("renders stopped and failed messages with status meta", async () => {
     const api = makeApi({
       agentListSessions: vi.fn(async () => [session("s-1")]),
       agentSessionMessages: vi.fn(async () => [
@@ -311,11 +328,29 @@ describe("AgentPanel", () => {
     const { panel } = mount({ api });
     await flush();
 
-    const chips = Array.from(
-      panel.element.querySelectorAll(".qs-agent-chip"),
-    ).map((chip) => chip.textContent ?? "");
-    expect(chips.some((text) => text.includes("已停止"))).toBe(true);
-    expect(chips.some((text) => text.includes("出错"))).toBe(true);
+    const meta = Array.from(
+      panel.element.querySelectorAll(".qs-agent-meta"),
+    ).map((item) => item.textContent ?? "");
+    expect(meta.some((text) => text.includes("已停止"))).toBe(true);
+    expect(meta.some((text) => text.includes("出错"))).toBe(true);
+  });
+
+  it("lists saved sessions in the history tab", async () => {
+    const api = makeApi({
+      agentListSessions: vi.fn(async () => [
+        session("s-1", { title: "磁盘排查" }),
+        session("s-2", { title: "nginx 5xx" }),
+      ]),
+    });
+    const { panel } = mount({ api });
+    await flush();
+
+    panel.element
+      .querySelector<HTMLButtonElement>('[data-tab="history"]')!
+      .click();
+
+    expect(panel.element.querySelectorAll(".qs-agent-session")).toHaveLength(2);
+    expect(panel.element.textContent).toContain("磁盘排查");
   });
 
   it("collapses to a rail and restores the saved width", async () => {

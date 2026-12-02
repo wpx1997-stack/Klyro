@@ -1,53 +1,74 @@
 import { describe, expect, it } from "vitest";
 import { markdownToHtml, renderMarkdown } from "./markdown";
 
-function html(source: string): string {
-  const template = document.createElement("template");
-  template.innerHTML = markdownToHtml(source);
-  return template.innerHTML;
+function render(source: string): HTMLElement {
+  const host = document.createElement("div");
+  host.append(renderMarkdown(source));
+  return host;
 }
 
 describe("markdown", () => {
-  it("renders paragraphs, bold and inline code", () => {
-    const out = html("你好 **世界**，用 `date` 查看。");
-    expect(out).toBe("<p>你好 <strong>世界</strong>，用 <code>date</code> 查看。</p>");
+  it("renders paragraphs, bold, italic and inline code", () => {
+    const host = render("你好 **世界**，*斜体*，用 `date` 查看。");
+    expect(host.querySelector("strong")?.textContent).toBe("世界");
+    expect(host.querySelector("em")?.textContent).toBe("斜体");
+    expect(host.querySelector("code")?.textContent).toBe("date");
   });
 
   it("renders fenced code blocks without interpreting their content", () => {
-    const out = html("```bash\nls <dir>\n```");
-    expect(out).toContain('<pre class="qs-md-pre"><code class="language-bash">');
-    expect(out).toContain("ls &lt;dir&gt;");
+    const host = render("```bash\nls <dir>\n```");
+    const code = host.querySelector("pre code");
+    expect(code?.textContent?.trim()).toBe("ls <dir>");
+    expect(code?.classList.contains("language-bash")).toBe(true);
   });
 
-  it("renders unordered and ordered lists", () => {
-    const out = html("- 一\n- 二\n\n1. 甲\n2. 乙");
-    expect(out).toContain("<ul><li>一</li><li>二</li></ul>");
-    expect(out).toContain("<ol><li>甲</li><li>乙</li></ol>");
+  it("renders nested lists", () => {
+    const host = render("- 一\n    - 子项\n- 二");
+    expect(host.querySelectorAll("ul")).toHaveLength(2);
+    expect(host.querySelector("li ul li")?.textContent).toBe("子项");
   });
 
-  it("renders headings and horizontal rules", () => {
-    const out = html("## 输出\n\n---");
-    expect(out).toContain("<h2>输出</h2>");
-    expect(out).toContain("<hr>");
+  it("renders ordered lists and task lists", () => {
+    const host = render("1. 甲\n2. 乙\n\n- [x] 已完成\n- [ ] 未完成");
+    expect(host.querySelectorAll("ol > li")).toHaveLength(2);
+    expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
   });
 
-  it("escapes raw HTML from the model", () => {
-    const out = html('<img src=x onerror="alert(1)">');
-    expect(out).toContain("&lt;img");
-    expect(out).not.toContain("<img");
+  it("renders tables", () => {
+    const host = render(
+      "| 字段 | 含义 |\n| --- | --- |\n| Wed | 星期三 |\n| Dec | 12 月 |",
+    );
+    expect(host.querySelectorAll("table th")).toHaveLength(2);
+    expect(host.querySelectorAll("table td")).toHaveLength(4);
+    expect(host.querySelector("table")?.textContent).toContain("星期三");
   });
 
-  it("keeps only http(s)/mailto links", () => {
-    const out = html("[点我](javascript:alert(1)) 和 [文档](https://example.com)");
-    expect(out).not.toContain("javascript:");
-    expect(out).not.toContain('href="javascript');
-    expect(out).toContain('<a href="https://example.com" target="_blank"');
+  it("renders headings, blockquotes, strikethrough and rules", () => {
+    const host = render("## 输出\n\n> 引用\n\n~~删掉~~\n\n---");
+    expect(host.querySelector("h2")?.textContent).toBe("输出");
+    expect(host.querySelector("blockquote")?.textContent).toContain("引用");
+    expect(host.querySelector("del")?.textContent).toBe("删掉");
+    expect(host.querySelector("hr")).not.toBeNull();
   });
 
-  it("returns a fragment usable in the DOM", () => {
-    const fragment = renderMarkdown("**粗体**");
-    const host = document.createElement("div");
-    host.append(fragment);
-    expect(host.querySelector("strong")?.textContent).toBe("粗体");
+  it("removes scripts and event handlers from model output", () => {
+    const out = markdownToHtml(
+      '<script>alert(1)</script>\n\n<img src="https://x.test/a.png" onerror="alert(1)">',
+    );
+    expect(out).not.toContain("<script");
+    expect(out).not.toContain("onerror");
+  });
+
+  it("strips javascript: links", () => {
+    const out = markdownToHtml("[点我](javascript:alert(1))");
+    expect(out.toLowerCase()).not.toContain("javascript:");
+  });
+
+  it("marks external links as safe new-tab links", () => {
+    const host = render("[文档](https://example.com)");
+    const anchor = host.querySelector("a")!;
+    expect(anchor.getAttribute("href")).toBe("https://example.com");
+    expect(anchor.getAttribute("target")).toBe("_blank");
+    expect(anchor.getAttribute("rel")).toBe("noreferrer noopener");
   });
 });

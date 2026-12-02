@@ -534,6 +534,56 @@
   .qs-agent-md li::marker {
     color: var(--qs-color-text-faint);
   }
+  .qs-agent-md ul ul,
+  .qs-agent-md ul ol,
+  .qs-agent-md ol ul,
+  .qs-agent-md ol ol {
+    margin: 2px 0;
+  }
+  .qs-agent-md .task-list-item {
+    list-style: none;
+  }
+  .qs-agent-md .task-list-item input {
+    margin-right: 6px;
+    accent-color: var(--qs-color-accent);
+  }
+  .qs-agent-md del {
+    color: var(--qs-color-text-faint);
+  }
+  .qs-agent-md table {
+    display: block;
+    width: 100%;
+    margin: 8px 0;
+    border-collapse: collapse;
+    font-size: var(--qs-fs-sm);
+    overflow-x: auto;
+  }
+  .qs-agent-md th,
+  .qs-agent-md td {
+    padding: 4px 8px;
+    border: 1px solid var(--qs-color-border);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .qs-agent-md th {
+    background: var(--qs-color-surface-muted);
+    color: var(--qs-color-text);
+    font-weight: 600;
+  }
+  .qs-agent-md td {
+    color: var(--qs-color-text-muted);
+  }
+  .qs-agent-md tr:nth-child(2n) td {
+    background: color-mix(
+      in srgb,
+      var(--qs-color-surface-muted) 45%,
+      transparent
+    );
+  }
+  .qs-agent-md img {
+    max-width: 100%;
+    border-radius: var(--qs-radius-sm);
+  }
   .qs-agent-md code {
     padding: 1px 4px;
     border: 1px solid var(--qs-color-border);

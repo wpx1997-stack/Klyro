@@ -8,7 +8,7 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 
-marked.setOptions({ gfm: true, breaks: false });
+marked.setOptions({ gfm: true, breaks: true });
 
 /** 解析并清洗为安全 HTML。 */
 export function markdownToHtml(source: string): string {

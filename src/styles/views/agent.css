@@ -495,7 +495,7 @@
 
   /* ---- Markdown（助手消息） ---- */
   .qs-agent-md {
-    white-space: pre-wrap;
+    white-space: normal;
     overflow-wrap: anywhere;
   }
   .qs-agent-md > :first-child {
@@ -593,7 +593,7 @@
     font-family: var(--qs-font-mono);
     font-size: var(--qs-fs-sm);
   }
-  .qs-agent-md .qs-md-pre {
+  .qs-agent-md pre {
     margin: 8px 0;
     padding: 9px 10px;
     border: 1px solid var(--qs-color-border);
@@ -601,7 +601,7 @@
     background: var(--qs-color-bg);
     overflow-x: auto;
   }
-  .qs-agent-md .qs-md-pre code {
+  .qs-agent-md pre code {
     display: block;
     padding: 0;
     border: 0;

@@ -15,6 +15,18 @@ describe("markdown", () => {
     expect(host.querySelector("code")?.textContent).toBe("date");
   });
 
+  it("renders bold closed by full-width punctuation before Chinese text", () => {
+    const host = render("**硬链接（hard link）**指向同一个文件。");
+    expect(host.querySelector("strong")?.textContent).toBe("硬链接（hard link）");
+    expect(host.textContent).not.toContain("**");
+  });
+
+  it("keeps CJK bold inside inline code untouched", () => {
+    const host = render("运行 `echo **a）**b` 即可。");
+    expect(host.querySelector("strong")).toBeNull();
+    expect(host.querySelector("code")?.textContent).toBe("echo **a）**b");
+  });
+
   it("renders fenced code blocks without interpreting their content", () => {
     const host = render("```bash\nls <dir>\n```");
     const code = host.querySelector("pre code");

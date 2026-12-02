@@ -230,6 +230,11 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
   let configBanner: string | null = null;
   let disposed = false;
   let shown = true;
+  /** 用户是否停在底部；上滚后暂停跟随，避免流式输出把视口拉走。 */
+  let stickBottom = true;
+  /** 下一次渲染强制滚到底：切会话、发送、面板重新出现时使用。 */
+  let forceScroll = true;
+  let renderedActiveId: string | null = null;
 
   // ---- 折叠 rail ----
   const railButton = el("button", "qs-agent-rail-btn", [icon("i-star")]);
@@ -323,6 +328,9 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
   errorEl.hidden = true;
   const body = el("div", "qs-agent-body");
   const scrollEl = el("div", "qs-agent-scroll", [errorEl, body]);
+  scrollEl.addEventListener("scroll", () => {
+    stickBottom = isNearBottom(scrollEl);
+  });
 
   // ---- Composer（面板底部） ----
   const composerOrb = el("span", "qs-agent-composer-orb", [icon("i-star")]);
@@ -479,6 +487,9 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
 
   function selectTab(next: AgentTab): void {
     tab = next;
+    if (next === "session") {
+      forceScroll = true;
+    }
     sessionTabButton.classList.toggle("is-active", tab === "session");
     historyTabButton.classList.toggle("is-active", tab === "history");
     sessionTabButton.setAttribute("aria-selected", String(tab === "session"));
@@ -601,6 +612,7 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
         return;
       }
     }
+    forceScroll = true;
     const sent = await store.send(text);
     if (sent) {
       textarea.value = "";
@@ -724,7 +736,13 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     busy: boolean,
     active: AgentSession | null,
   ): void {
-    const stick = isNearBottom(scrollEl);
+    if (state.activeId !== renderedActiveId) {
+      renderedActiveId = state.activeId;
+      forceScroll = true;
+    }
+    // 每次重建后内容高度都会变化，不能用当前的 isNearBottom 判断；
+    // 以用户此前的滚动意图（跟随/上滚）和强制标记为准。
+    const stick = forceScroll || stickBottom || isNearBottom(scrollEl);
     body.replaceChildren(
       ...(tab === "history"
         ? historyNodes(state, active, busy)
@@ -732,7 +750,9 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     );
     if (stick) {
       scrollEl.scrollTop = scrollEl.scrollHeight;
+      stickBottom = true;
     }
+    forceScroll = false;
   }
 
   function sessionNodes(
@@ -875,14 +895,28 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
       "div",
       `qs-agent-session${isActive ? " is-active" : ""}`,
     );
-    item.tabIndex = 0;
+    // 生成中切换会话会让流式输出与界面错位，这里禁用并给出原因。
+    const locked = busy && !isActive;
+    if (locked) {
+      item.classList.add("is-locked");
+      item.setAttribute("aria-disabled", "true");
+      item.title = "生成中，结束后可切换会话";
+    } else {
+      item.tabIndex = 0;
+    }
     item.setAttribute("role", "button");
     item.dataset.sessionId = session.id;
     item.addEventListener("click", () => {
+      if (locked) {
+        return;
+      }
       selectTab("session");
       void store.selectSession(session.id);
     });
     item.addEventListener("keydown", (event) => {
+      if (locked) {
+        return;
+      }
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         selectTab("session");
@@ -949,6 +983,9 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
       // 避免每次状态变化都触发一次凭据库 IPC。
       if (next && !shown) {
         void checkConfiguration();
+        // 隐藏期间无法测量高度，重新出现时直接对齐到最新消息。
+        stickBottom = true;
+        scrollEl.scrollTop = scrollEl.scrollHeight;
       }
       shown = next;
     },

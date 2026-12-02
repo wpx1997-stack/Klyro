@@ -296,6 +296,118 @@ describe("AgentPanel", () => {
     emit(stopped());
   });
 
+  it("scrolls to the latest message after loading a session", async () => {
+    const api = makeApi({
+      agentListSessions: vi.fn(async () => [session("s-1")]),
+      agentSessionMessages: vi.fn(async () => [
+        message("a-1", "assistant", "第一条"),
+        message("a-2", "assistant", "第二条"),
+      ]),
+    });
+    const { panel } = mount({ api });
+    const scroll =
+      panel.element.querySelector<HTMLElement>(".qs-agent-scroll")!;
+    Object.defineProperty(scroll, "scrollHeight", {
+      configurable: true,
+      value: 500,
+    });
+
+    await flush();
+
+    expect(scroll.scrollTop).toBe(500);
+  });
+
+  it("does not follow streaming output after the user scrolls up", async () => {
+    let emit!: (event: AgentChatEvent) => void;
+    const api = makeApi({
+      agentListSessions: vi.fn(async () => [session("s-1")]),
+      agentChat: vi.fn(
+        async (
+          _sessionId: string,
+          _content: string,
+          onEvent: (event: AgentChatEvent) => void,
+        ) => {
+          emit = onEvent;
+          return { runId: "r-1" };
+        },
+      ),
+    });
+    const { panel } = mount({ api });
+    const scroll =
+      panel.element.querySelector<HTMLElement>(".qs-agent-scroll")!;
+    Object.defineProperty(scroll, "scrollHeight", {
+      configurable: true,
+      value: 500,
+    });
+    await flush();
+
+    const textarea = panel.composer.querySelector("textarea")!;
+    textarea.value = "你好";
+    textarea.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await flush();
+    emit(started());
+
+    // 用户上滚后，后续流式增量不应把视口拉回底部。
+    scroll.scrollTop = 0;
+    scroll.dispatchEvent(new Event("scroll"));
+    emit({
+      type: "delta",
+      payload: { runId: "r-1", sessionId: "s-1", text: "你" },
+    });
+    expect(scroll.scrollTop).toBe(0);
+  });
+
+  it("locks other sessions while a reply is streaming", async () => {
+    let emit!: (event: AgentChatEvent) => void;
+    const api = makeApi({
+      agentListSessions: vi.fn(async () => [
+        session("s-1", { title: "当前会话" }),
+        session("s-2", { title: "另一个会话" }),
+      ]),
+      agentChat: vi.fn(
+        async (
+          _sessionId: string,
+          _content: string,
+          onEvent: (event: AgentChatEvent) => void,
+        ) => {
+          emit = onEvent;
+          return { runId: "r-1" };
+        },
+      ),
+    });
+    const { panel } = mount({ api });
+    await flush();
+
+    const textarea = panel.composer.querySelector("textarea")!;
+    textarea.value = "你好";
+    textarea.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await flush();
+    emit(started());
+
+    panel.element
+      .querySelector<HTMLButtonElement>('[data-tab="history"]')!
+      .click();
+    const locked = Array.from(
+      panel.element.querySelectorAll<HTMLElement>(".qs-agent-session"),
+    ).find((item) => item.dataset.sessionId === "s-2")!;
+    expect(locked.classList.contains("is-locked")).toBe(true);
+    expect(locked.getAttribute("aria-disabled")).toBe("true");
+
+    const loads = vi.mocked(api.agentSessionMessages).mock.calls.length;
+    locked.click();
+    await flush();
+    expect(vi.mocked(api.agentSessionMessages).mock.calls).toHaveLength(loads);
+    expect(
+      panel.element
+        .querySelector('[data-tab="session"]')!
+        .getAttribute("aria-selected"),
+    ).toBe("false");
+  });
+
   it("renders the missing-key banner and opens the Agent settings tab", async () => {
     const api = makeApi({
       agentApiKeyState: vi.fn(async () => "missing" as const),

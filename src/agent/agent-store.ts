@@ -40,12 +40,15 @@ export interface AgentState {
 
 /** 终止事件丢失时，停止请求后等待终止的最长时间。 */
 const STOP_FALLBACK_MS = 2_000;
+/** 后端尚未登记 run 时，补发停止请求的延迟。 */
+const STOP_RETRY_MS = 300;
 
 export class AgentStore {
   private state: AgentState;
   private readonly listeners = new Set<() => void>();
   private readonly api: AgentChatApi;
   private stopFallback: ReturnType<typeof setTimeout> | null = null;
+  private stopRetry: ReturnType<typeof setTimeout> | null = null;
 
   constructor(api: AgentChatApi) {
     this.api = api;
@@ -143,10 +146,12 @@ export class AgentStore {
 
   /**
    * 删除会话：先清空活动会话（让迟到的终止事件按「非活动」丢弃），
-   * 再停止后台运行，最后删除并选中下一条。
+   * 再停止后台运行，最后删除。只有删除的是活动会话时才自动选中下一条，
+   * 删除其他会话不应把当前正在看的会话切走。
    */
   async deleteSession(id: string): Promise<void> {
-    if (id === this.state.activeId) {
+    const wasActive = id === this.state.activeId;
+    if (wasActive) {
       this.patch({
         activeId: null,
         messages: [],
@@ -165,6 +170,9 @@ export class AgentStore {
     }
     const sessions = this.state.sessions.filter((session) => session.id !== id);
     this.patch({ sessions });
+    if (!wasActive) {
+      return;
+    }
     const next = sessions[0];
     if (next) {
       await this.selectSession(next.id);
@@ -234,11 +242,12 @@ export class AgentStore {
     this.patch({ status: "stopping" });
     try {
       const result = await this.api.agentChatStop(sessionId);
-      if (!result.stopped) {
-        // 终止事件已在路上，不强行改状态。
-        return;
-      }
+      // 无论后端是否立即承认停止，都要安排兜底，避免永久停在 stopping。
       this.scheduleStopFallback(sessionId);
+      if (!result.stopped) {
+        // 发送瞬间点停止时 run 可能尚未登记，稍后补发一次停止请求。
+        this.scheduleStopRetry(sessionId);
+      }
     } catch (error) {
       const mapped = toIpcError(error);
       this.patch({
@@ -346,10 +355,26 @@ export class AgentStore {
     }, STOP_FALLBACK_MS);
   }
 
+  private scheduleStopRetry(sessionId: string): void {
+    this.stopRetry = setTimeout(() => {
+      this.stopRetry = null;
+      if (this.state.activeId !== sessionId || !this.isBusy()) {
+        return;
+      }
+      void this.api.agentChatStop(sessionId).catch(() => {
+        // 补发失败由兜底逻辑处理，避免重复报错。
+      });
+    }, STOP_RETRY_MS);
+  }
+
   private clearStopFallback(): void {
     if (this.stopFallback !== null) {
       clearTimeout(this.stopFallback);
       this.stopFallback = null;
+    }
+    if (this.stopRetry !== null) {
+      clearTimeout(this.stopRetry);
+      this.stopRetry = null;
     }
   }
 

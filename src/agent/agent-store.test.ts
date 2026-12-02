@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatApi } from "../ipc/commands";
 import type {
   AgentChatEvent,
@@ -102,6 +102,10 @@ function stopped(
 }
 
 describe("AgentStore", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("applies a reply stream in order", async () => {
     const api = fakeApi();
     const store = await readyStore(api);
@@ -238,5 +242,51 @@ describe("AgentStore", () => {
 
     expect(order).toEqual(["stop", "delete"]);
     expect(store.snapshot().activeId).toBeNull();
+  });
+
+  it("keeps the active session when deleting another one", async () => {
+    const api = fakeApi({
+      agentListSessions: vi.fn(async () => [session("s-1"), session("s-2")]),
+    });
+    const store = new AgentStore(api);
+    await store.loadSessions();
+    await store.selectSession("s-1");
+    const loads = vi.mocked(api.agentSessionMessages).mock.calls.length;
+
+    await store.deleteSession("s-2");
+
+    expect(store.snapshot().activeId).toBe("s-1");
+    expect(vi.mocked(api.agentSessionMessages).mock.calls).toHaveLength(loads);
+  });
+
+  it("retries stop when the backend has not registered the run yet", async () => {
+    vi.useFakeTimers();
+    const api = fakeApi();
+    api.agentChat = vi.fn(
+      async (
+        _sessionId: string,
+        _content: string,
+        onEvent: (event: AgentChatEvent) => void,
+      ) => {
+        onEvent(started());
+        return { runId: "r-1" };
+      },
+    );
+    api.agentChatStop = vi.fn(async () => ({ stopped: false }));
+    const store = await readyStore(api);
+    await store.send("你好");
+
+    await store.stop();
+    expect(api.agentChatStop).toHaveBeenCalledTimes(1);
+    expect(store.snapshot().status).toBe("stopping");
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(api.agentChatStop).toHaveBeenCalledTimes(2);
+    expect(store.snapshot().status).toBe("stopping");
+
+    // 终止事件仍未到达时，兜底以落库消息结束 stopping。
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(store.snapshot().status).toBe("ready");
+    expect(store.snapshot().streaming).toBeNull();
   });
 });

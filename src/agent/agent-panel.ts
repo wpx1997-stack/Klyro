@@ -30,10 +30,8 @@ export interface AgentPanelOptions {
 }
 
 export interface AgentPanelView {
-  /** 右侧面板本体（含折叠 rail 与拖拽条）。 */
+  /** 右侧面板本体（含折叠 rail、对话区和输入区）。 */
   readonly element: HTMLElement;
-  /** 主列底部的输入区；由工作区插入到状态栏上方。 */
-  readonly composer: HTMLElement;
   /** 首页隐藏面板；不销毁 DOM。 */
   setVisible(visible: boolean): void;
   dispose(): void;
@@ -315,18 +313,7 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
   const body = el("div", "qs-agent-body");
   const scrollEl = el("div", "qs-agent-scroll", [errorEl, body]);
 
-  const shell = el("div", "qs-agent-shell", [
-    head,
-    modebar,
-    banner,
-    scrollEl,
-  ]);
-
-  const element = el("aside", "qs-agent-panel", [resizer, rail, shell]);
-  element.setAttribute("aria-label", "Klyro Agent");
-  element.style.setProperty("--qs-agent-width", `${width}px`);
-
-  // ---- Composer（主列底部） ----
+  // ---- Composer（面板底部） ----
   const composerOrb = el("span", "qs-agent-composer-orb", [icon("i-star")]);
   const textarea = document.createElement("textarea");
   textarea.setAttribute("aria-label", "Agent 输入");
@@ -461,6 +448,17 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
     event.preventDefault();
     void submit();
   });
+
+  const shell = el("div", "qs-agent-shell", [
+    head,
+    modebar,
+    banner,
+    scrollEl,
+    composer,
+  ]);
+  const element = el("aside", "qs-agent-panel", [resizer, rail, shell]);
+  element.setAttribute("aria-label", "Klyro Agent");
+  element.style.setProperty("--qs-agent-width", `${width}px`);
 
   const unsubscribe = store.subscribe(() => render());
   applyCollapsedState();
@@ -930,7 +928,6 @@ export function createAgentPanel(options: AgentPanelOptions): AgentPanelView {
 
   return {
     element,
-    composer,
     setVisible(next: boolean): void {
       element.hidden = !next;
       if (next) {

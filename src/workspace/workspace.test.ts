@@ -885,20 +885,6 @@ describe("workspace agent panel", () => {
       view.statusbar.parentElement?.classList.contains("qs-workspace-main"),
     ).toBe(true);
   });
-
-  it("mounts the agent composer above the status bar", () => {
-    const composer = el("form", "fake-agent-composer");
-    const { view } = mount({
-      agentPanel: fakeAgentPanel(),
-      agentComposer: composer,
-    });
-
-    const main = view.element.querySelector<HTMLElement>(
-      ".qs-workspace-main",
-    )!;
-    expect(main.children[1]).toBe(composer);
-    expect(main.lastElementChild).toBe(view.statusbar);
-  });
 });
 
 interface FakeSplitPane {

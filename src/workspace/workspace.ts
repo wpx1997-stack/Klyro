@@ -102,8 +102,6 @@ export interface WorkspaceViewOptions {
   onSplitError?: (message: string) => void;
   /** Right-hand Agent panel; hidden on the home tab but kept mounted. */
   agentPanel?: AgentPanelLike;
-  /** Agent composer docked above the status bar. */
-  agentComposer?: HTMLElement;
 }
 
 const STATUS_LABELS: Record<TabStatus, string> = {
@@ -299,12 +297,10 @@ export class WorkspaceView {
 
     this.empty = createEmptyState();
 
-    const mainChildren: HTMLElement[] = [this.workspace];
-    if (this.options.agentComposer) {
-      mainChildren.push(this.options.agentComposer);
-    }
-    mainChildren.push(this.statusbar);
-    const main = el("div", "qs-workspace-main", mainChildren);
+    const main = el("div", "qs-workspace-main", [
+      this.workspace,
+      this.statusbar,
+    ]);
     const body = el("div", "qs-workspace-body", [main]);
     if (this.options.agentPanel) {
       body.append(this.options.agentPanel.element);

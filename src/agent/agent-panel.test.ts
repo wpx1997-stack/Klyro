@@ -77,7 +77,7 @@ function mount(
     getSettings: overrides.getSettings ?? settings,
     openSettings,
   });
-  document.body.append(panel.element, panel.composer);
+  document.body.append(panel.element);
   return { panel, api, openSettings };
 }
 
@@ -140,7 +140,7 @@ describe("AgentPanel", () => {
       .querySelectorAll<HTMLButtonElement>(".qs-agent-starter")[0]
       .click();
 
-    const textarea = panel.composer.querySelector("textarea")!;
+    const textarea = panel.element.querySelector("textarea")!;
     expect(textarea.value).toBe("磁盘快满了，帮我看看");
     expect(api.agentChat).not.toHaveBeenCalled();
   });
@@ -150,7 +150,7 @@ describe("AgentPanel", () => {
     const { panel } = mount({ api });
     await flush();
 
-    const textarea = panel.composer.querySelector("textarea")!;
+    const textarea = panel.element.querySelector("textarea")!;
     textarea.value = "你好";
     const enter = new KeyboardEvent("keydown", {
       key: "Enter",
@@ -187,7 +187,7 @@ describe("AgentPanel", () => {
     const { panel } = mount({ api });
     await flush();
 
-    const textarea = panel.composer.querySelector("textarea")!;
+    const textarea = panel.element.querySelector("textarea")!;
     textarea.value = "你好";
     textarea.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
@@ -220,9 +220,9 @@ describe("AgentPanel", () => {
     const { panel } = mount({ api });
     await flush();
 
-    const textarea = panel.composer.querySelector("textarea")!;
+    const textarea = panel.element.querySelector("textarea")!;
     const stopButton =
-      panel.composer.querySelector<HTMLButtonElement>('[data-action="stop"]')!;
+      panel.element.querySelector<HTMLButtonElement>('[data-action="stop"]')!;
     textarea.value = "你好";
     textarea.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
@@ -255,7 +255,7 @@ describe("AgentPanel", () => {
     const { panel } = mount({ api });
     await flush();
 
-    const textarea = panel.composer.querySelector("textarea")!;
+    const textarea = panel.element.querySelector("textarea")!;
     textarea.value = "你好";
     textarea.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
@@ -264,7 +264,7 @@ describe("AgentPanel", () => {
     emit(started());
 
     const stopButton =
-      panel.composer.querySelector<HTMLButtonElement>('[data-action="stop"]')!;
+      panel.element.querySelector<HTMLButtonElement>('[data-action="stop"]')!;
     stopButton.click();
     await flush();
 

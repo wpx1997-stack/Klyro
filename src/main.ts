@@ -375,6 +375,10 @@ async function boot(): Promise<void> {
       getSession: (sessionId) =>
         store.snapshot().sessions.find((session) => session.id === sessionId),
       createView: createTerminalView,
+      onConnected: () => {
+        // 终端连接成功会更新后端的 last_connected_at，刷新卡片与「最近连接」。
+        void store.refreshSessions().catch(() => undefined);
+      },
     });
 
     const activeTerminalTab = (): string | null => {

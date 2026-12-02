@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 
 use crate::dto::{ConnectSessionRequest, ConnectSessionResult};
 use crate::error::CommandError;
-use crate::services::connection::{connect_plan, resolve_saved_plan};
+use crate::services::connection::{connect_plan, resolve_saved_plan, touch_last_connected};
 use crate::services::forwards::ForwardManager;
 use crate::state::AppPaths;
 use crate::tail::LogTailManager;
@@ -227,6 +227,9 @@ pub async fn connect(
     if let Some(reader) = cwd_watch {
         tokio::spawn(run_cwd_watch(reader, on_event));
     }
+
+    // 终端连接成功后才刷新最近连接时间，供「最近连接」与会话卡片展示。
+    touch_last_connected(Arc::clone(&store), session.id.clone()).await;
 
     Ok(ConnectSessionResult {
         terminal_id,

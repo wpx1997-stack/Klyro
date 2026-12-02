@@ -463,7 +463,8 @@ fn resolve_password(
 /// Updates a session's `last_connected_at` after a successful test. This is
 /// best-effort bookkeeping: a failure here must not turn a successful
 /// connection test into an error.
-async fn touch_last_connected(store: Arc<Mutex<Store>>, session_id: String) {
+/// Refreshes a saved session's `last_connected_at` after a successful connect.
+pub(crate) async fn touch_last_connected(store: Arc<Mutex<Store>>, session_id: String) {
     let _ = tokio::task::spawn_blocking(move || {
         let Ok(mut guard) = store.lock() else {
             return;

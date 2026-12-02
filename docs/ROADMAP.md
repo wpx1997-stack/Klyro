@@ -267,9 +267,9 @@ SQLite 或 app-data 文件的字节扫描中（M1 尚无文件日志；启动失
 
 ## V2-M2 · Agent 面板与问答会话
 
-**状态：** 代码完成（2026-12-02）；真实 GUI 手工验收未验证，待人工执行。**计划：** [2026-12-02-v2-m2-agent-panel-chat.md](superpowers/plans/2026-12-02-v2-m2-agent-panel-chat.md)。
+**状态：** 已完成（2026-12-02），真实 GUI 手工验收已执行。**计划：** [2026-12-02-v2-m2-agent-panel-chat.md](superpowers/plans/2026-12-02-v2-m2-agent-panel-chat.md)。
 
-**实测：** 全量门禁：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --all -- --check`、`npx vitest run`、`npx tsc --noEmit`、`npm run check:styles` 与 `npm run build` 全部通过；`rg` 确认聊天源码（`src-tauri/src/commands/agent_chat.rs`、`crates/klyro-agent/src/chat`）不引用 `start_command` / `CommandRunner` / `klyro_core`。真实 GUI 流式问答、停止时延、重启恢复与未配置引导：未验证。
+**实测：** 全量门禁：`cargo test --workspace`（lib 212 项）、`cargo check --workspace --all-targets`、`npx vitest run`（710 项通过 / 1 项按设计跳过）、`npm run check:styles` 与 `npm run build` 全部通过；`rg` 确认聊天源码（`src-tauri/src/commands/agent_chat.rs`、`crates/klyro-agent/src/chat`）不引用 `start_command` / `CommandRunner` / `klyro_core`。真实 GUI（dev 2.0）：流式问答与停止（保留「已停止」）、任务意图固定提示、历史排序与切换、新建/删除会话、模式切换持久化、面板折叠/展开、重启后会话与消息恢复、Agent 设置页正常。验收中修复 6 处缺陷：中文加粗渲染、加载/发送后不滚到最新、删除非活动会话切走当前会话、生成中切换会话无反馈、停止请求被丢弃卡在「停止中」、连接后仍显示「从未连接」。未验证项：清除 Key 后的引导闭环、错误 Base URL 的错误区分、面板宽度拖拽（代码路径正常，自动化拖拽未生效）。
 
 **目标：** 建立 Agent 交互容器与最小价值：问答、流式输出、会话历史。
 

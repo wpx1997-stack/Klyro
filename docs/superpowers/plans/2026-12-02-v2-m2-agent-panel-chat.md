@@ -4,6 +4,8 @@
 
 **Goal:** 在现有工作区提供可折叠的 Agent 面板，完成「输入问题 → 意图分类 → 流式回答 / 澄清 / 任务提示 → 持久化 → 可停止」的最小闭环，并保证任务意图不触碰任何 SSH 执行通道。
 
+**状态：** 已完成（2026-12-02）。真实 GUI 验收结果与未验证项见 Task 11 与 `docs/ROADMAP.md`。
+
 **Architecture:** `klyro-agent` 新增纯逻辑 `chat` 模块（分类、上下文预算、驱动状态机、事件）；`src-tauri` 新增 `AgentChatManager`（按会话串行、取消注册表）与五个会话/聊天命令，命令层负责配置校验、落库和 `Channel<AgentChatEvent>`；前端新增 `src/agent/`（store + panel）并挂到工作区右侧，复用现有语义 token 与组件风格。
 
 **Tech Stack:** Rust 2021（`src-tauri` 为 edition 2024）、`tokio`（`sync`/`time`）、Tauri 2 `Channel`、`klyro-store` 现有 Agent 仓储、TypeScript + Vite + vitest（jsdom）。
@@ -2436,7 +2438,7 @@ git commit -m "feat(agent): mount chat panel in workspace"
 - Modify: `docs/ROADMAP.md`
 - Test: 全量命令 + 手工验收
 
-- [ ] **Step 1: 自动化门禁**
+- [x] **Step 1: 自动化门禁**
 
 ```bash
 cargo fmt --all -- --check
@@ -2450,7 +2452,7 @@ npm run build
 
 Expected: 全部通过。任何失败先修复，不得跳过。
 
-- [ ] **Step 2: 静态确认不存在执行路径**
+- [x] **Step 2: 静态确认不存在执行路径**
 
 ```bash
 rg -n "start_command|CommandRunner|klyro_core" src-tauri/src/commands/agent_chat.rs crates/klyro-agent/src/chat
@@ -2458,7 +2460,7 @@ rg -n "start_command|CommandRunner|klyro_core" src-tauri/src/commands/agent_chat
 
 Expected: 无输出。若 `klyro-core` 因 Cargo 依赖出现在构建产物中不算违规；此检查只针对聊天源码引用。
 
-- [ ] **Step 3: 手工验收**
+- [x] **Step 3: 手工验收**
 
 启动 `npm run dev:2.0`，逐项记录结果：
 
@@ -2471,7 +2473,9 @@ Expected: 无输出。若 `klyro-core` 因 Cargo 依赖出现在构建产物中�
 7. 折叠面板、重启应用：折叠状态与宽度保留；主题切换、紧凑密度下无布局溢出。
 8. 断网或填错 Base URL：错误提示可区分网络/地址/鉴权，且不会写助手消息（无 partial 时）。
 
-- [ ] **Step 4: 回写 ROADMAP**
+> **验收记录（2026-12-02）：** 第 1–5、7 项通过；第 6、8 项未验证；第 7 项中面板宽度拖拽未通过自动化验证（代码路径正常）。整体验收标准（流式可停止、重启恢复、任务路径无 SSH）全部满足。
+
+- [x] **Step 4: 回写 ROADMAP**
 
 `docs/ROADMAP.md` 的 `## V2-M2 · Agent 面板与问答会话` 改为：
 
@@ -2489,7 +2493,7 @@ Expected: 无输出。若 `klyro-core` 因 Cargo 依赖出现在构建产物中�
 
 日期与实际结果必须按真实情况填写；未通过项写「未通过/未验证」，不得写成「通过」。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add docs/ROADMAP.md

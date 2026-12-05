@@ -26,7 +26,7 @@ function press(key: string): void {
 }
 
 describe("openMenu", () => {
-  it("opens a role=menu with items, separators and first-item focus", () => {
+  it("opens a role=menu focused as a whole, without preselecting an item", () => {
     const trigger = anchor();
     menu = openMenu({
       entries: [
@@ -51,8 +51,8 @@ describe("openMenu", () => {
     expect(items[1].textContent).toContain("删除");
     expect(items[1].disabled).toBe(true);
 
-    // Disabled items are skipped when focusing the first entry.
-    expect(document.activeElement).toBe(items[0]);
+    // The menu owns focus, so no row looks selected until the user navigates.
+    expect(document.activeElement).toBe(root);
   });
 
   it("runs the selected action, closes, and restores focus", () => {
@@ -116,6 +116,8 @@ describe("openMenu", () => {
       ...document.querySelectorAll<HTMLButtonElement>(".qs-menu__item"),
     ];
 
+    expect(document.activeElement).toBe(menu.root);
+    press("ArrowDown");
     expect(activeItem()).toBe(items[0]);
     press("ArrowDown");
     expect(activeItem()).toBe(items[1]);
@@ -139,6 +141,33 @@ describe("openMenu", () => {
     outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
 
     expect(document.querySelector(".qs-menu")).toBeNull();
+  });
+
+  it("keeps labels aligned when only some items have icons", () => {
+    menu = openMenu({
+      entries: [
+        { label: "复制", iconId: "i-copy" },
+        { label: "粘贴" },
+      ],
+    });
+    const items = [
+      ...document.querySelectorAll<HTMLButtonElement>(".qs-menu__item"),
+    ];
+
+    expect(items[0].querySelector(".qs-menu__icon-gap")).toBeNull();
+    expect(items[1].querySelector(".qs-menu__icon-gap")).not.toBeNull();
+  });
+
+  it("adds no icon gutter when the menu has no icons at all", () => {
+    menu = openMenu({
+      entries: [{ label: "一" }, { label: "二" }],
+    });
+    const items = [
+      ...document.querySelectorAll<HTMLButtonElement>(".qs-menu__item"),
+    ];
+
+    expect(items[0].querySelector(".qs-menu__icon-gap")).toBeNull();
+    expect(items[1].querySelector(".qs-menu__icon-gap")).toBeNull();
   });
 
   it("opens at explicit context-menu coordinates", () => {

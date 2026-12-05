@@ -66,9 +66,6 @@
   .qs-tree-row {
     position: relative;
   }
-  .qs-tree-row.has-actions .qs-tree-item {
-    padding-right: 30px;
-  }
   .qs-tree-item-count {
     transition: opacity var(--qs-t-fast);
   }

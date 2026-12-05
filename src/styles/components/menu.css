@@ -5,6 +5,7 @@
 @layer components {
   .qs-menu {
     position: fixed;
+    outline: none;
     z-index: var(--qs-z-tooltip);
     min-width: 156px;
     max-width: 260px;
@@ -32,6 +33,9 @@
   .qs-menu__item:focus-visible {
     background: var(--qs-color-hover);
     color: var(--qs-color-text);
+    /* The menu opens with the first item focused; the UA focus ring reads as
+       a stray blue border. Keep the background highlight instead. */
+    outline: none;
   }
   .qs-menu__item[disabled] {
     opacity: 0.45;
@@ -41,6 +45,11 @@
     width: 13px;
     height: 13px;
     color: var(--qs-color-text-faint);
+    flex: none;
+  }
+  .qs-menu__icon-gap {
+    width: 13px;
+    height: 13px;
     flex: none;
   }
   .qs-menu__item:hover .qs-icon,

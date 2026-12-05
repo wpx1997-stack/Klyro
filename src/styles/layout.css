@@ -3,8 +3,13 @@
  */
 
 @layer base {
-  .qs-app {
+  /* Global on purpose: body-level portals (#toast-root) sit outside `.qs-app`
+     and still need the topbar height. */
+  :root {
     --qs-topbar-h: 48px;
+  }
+
+  .qs-app {
     --qs-tabbar-h: 42px;
     --qs-sidebar-w: 260px;
 

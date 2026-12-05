@@ -61,6 +61,10 @@ export function openMenu(options: MenuOptions): MenuHandle {
   }
 
   const items: HTMLButtonElement[] = [];
+  // Iconless items in a mixed menu keep the label column aligned.
+  const hasIcons = options.entries.some(
+    (entry) => !isSeparator(entry) && entry.iconId !== undefined,
+  );
 
   for (const entry of options.entries) {
     if (isSeparator(entry)) {
@@ -82,6 +86,8 @@ export function openMenu(options: MenuOptions): MenuHandle {
     }
     if (entry.iconId) {
       button.append(icon(entry.iconId, "qs-icon"));
+    } else if (hasIcons) {
+      button.append(el("span", "qs-menu__icon-gap"));
     }
     button.append(el("span", "qs-menu__label", [entry.label]));
     if (entry.hint) {
@@ -103,12 +109,13 @@ export function openMenu(options: MenuOptions): MenuHandle {
     root.append(button);
   }
 
+  // Focus the menu itself instead of its first item: keyboard users get a
+  // working target for Arrow keys, while pointer users see no pre-selected row.
+  root.tabIndex = -1;
   root.style.visibility = "hidden";
   document.body.append(root);
   position();
-
-  const first = items.find((item) => !item.disabled);
-  first?.focus();
+  root.focus({ preventScroll: true });
 
   let closed = false;
 

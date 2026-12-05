@@ -844,69 +844,6 @@ describe("workspace sftp layout", () => {
   });
 });
 
-describe("workspace agent panel", () => {
-  function fakeAgentPanel() {
-    return {
-      element: el("div", "fake-agent-panel"),
-      setVisible: vi.fn(),
-    };
-  }
-
-  it("mounts the agent panel beside the workspace main column", () => {
-    const panel = fakeAgentPanel();
-    const { view } = mount({ agentPanel: panel });
-
-    const body = view.element.querySelector<HTMLElement>(
-      ".qs-workspace-body",
-    )!;
-    expect(body.children[0].classList.contains("qs-workspace-main")).toBe(
-      true,
-    );
-    expect(body.children[1]).toBe(panel.element);
-  });
-
-  it("hides the agent panel on the home tab", () => {
-    const panel = fakeAgentPanel();
-    const { view, workspaceStore } = mount({ agentPanel: panel });
-
-    expect(panel.setVisible).toHaveBeenLastCalledWith(false);
-
-    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
-    expect(panel.setVisible).toHaveBeenLastCalledWith(true);
-
-    view.showHome();
-    expect(panel.setVisible).toHaveBeenLastCalledWith(false);
-  });
-
-  it("keeps the status bar inside the main column", () => {
-    const { view } = mount({ agentPanel: fakeAgentPanel() });
-
-    expect(
-      view.statusbar.parentElement?.classList.contains("qs-workspace-main"),
-    ).toBe(true);
-  });
-
-  it("docks the agent composer inside the terminal column", () => {
-    const composer = el("form", "fake-agent-composer");
-    const { view, workspaceStore } = mount({
-      agentPanel: fakeAgentPanel(),
-      agentComposer: composer,
-    });
-
-    expect(composer.hidden).toBe(true);
-
-    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
-    const slot = view.paneFor("t1")!;
-    const column = slot.parentElement!;
-    expect(column.classList.contains("qs-workspace-terminal-col")).toBe(true);
-    expect(composer.parentElement).toBe(column);
-    expect(composer.hidden).toBe(false);
-
-    view.showHome();
-    expect(composer.hidden).toBe(true);
-  });
-});
-
 interface FakeSplitPane {
   element: HTMLElement;
   start: ReturnType<typeof vi.fn>;

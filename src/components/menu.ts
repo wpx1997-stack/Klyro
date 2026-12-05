@@ -35,15 +35,6 @@ export interface MenuOptions {
   y?: number;
   align?: "start" | "end";
   ariaLabel?: string;
-  /** Matches the menu's minimum width to the anchor's width; used by selects. */
-  matchAnchorWidth?: boolean;
-  /** Focuses the checked item instead of the first one; used by selects. */
-  focusChecked?: boolean;
-  /**
-   * Leaves closing to the anchor when the anchor is pressed; used by selects so
-   * a second click on the trigger toggles the list closed.
-   */
-  ignoreAnchorPointerDown?: boolean;
   /** Resolved after close so re-rendered triggers can still receive focus. */
   returnFocus?: () => HTMLElement | null;
   onClose?: () => void;
@@ -114,19 +105,10 @@ export function openMenu(options: MenuOptions): MenuHandle {
 
   root.style.visibility = "hidden";
   document.body.append(root);
-  if (options.matchAnchorWidth) {
-    const width = options.anchor?.getBoundingClientRect().width ?? 0;
-    if (width > 0) {
-      root.style.minWidth = `${Math.ceil(width)}px`;
-    }
-  }
   position();
 
   const first = items.find((item) => !item.disabled);
-  const checked = items.find(
-    (item) => item.getAttribute("aria-checked") === "true" && !item.disabled,
-  );
-  (options.focusChecked && checked ? checked : first)?.focus();
+  first?.focus();
 
   let closed = false;
 
@@ -205,12 +187,7 @@ export function openMenu(options: MenuOptions): MenuHandle {
 
   function onPointerDown(event: PointerEvent): void {
     const target = event.target as Node | null;
-    if (
-      target &&
-      (root.contains(target) ||
-        (options.ignoreAnchorPointerDown &&
-          options.anchor?.contains(target)))
-    ) {
+    if (target && root.contains(target)) {
       return;
     }
     close();

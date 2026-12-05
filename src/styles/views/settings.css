@@ -461,45 +461,6 @@
     display: none;
   }
 
-  /* ---- Agent tab ---- */
-  .qs-agent-key-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .qs-agent-key-row .qs-input {
-    flex: 1;
-    min-width: 200px;
-  }
-  .qs-agent-key-toggle {
-    flex: 0 0 auto;
-    padding-inline: 10px;
-  }
-  .qs-agent-test-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .qs-agent-test-result {
-    flex: 1;
-    min-width: 160px;
-    font-size: 11px;
-    line-height: 1.45;
-    color: var(--qs-color-text-muted);
-    overflow-wrap: anywhere;
-  }
-  .qs-agent-test-result.is-ok {
-    color: var(--qs-color-success);
-  }
-  .qs-agent-test-result.is-error {
-    color: var(--qs-color-danger);
-  }
-  .qs-agent-test-result.is-pending {
-    color: var(--qs-color-text-faint);
-  }
-
   @media (max-width: 720px) {
     .qs-settings-options--themes,
     .qs-settings-options--density,

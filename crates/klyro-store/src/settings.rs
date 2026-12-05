@@ -56,9 +56,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use crate::models::{
-        Accent, AgentMode, AgentPreset, AgentProfile, AgentSettings, AppSettings, ThemeSetting,
-    };
+    use crate::models::{Accent, AppSettings, ThemeSetting};
     use crate::Store;
 
     #[test]
@@ -186,108 +184,5 @@ mod tests {
         let settings = store.get_settings().unwrap();
         assert_eq!(settings.theme, ThemeSetting::Dark);
         assert_eq!(settings.accent, Accent::Purple);
-    }
-
-    #[test]
-    fn legacy_settings_get_agent_defaults() {
-        let store = Store::open_in_memory().unwrap();
-        store
-            .set_setting_raw_for_test(
-                "app",
-                r#"{"theme":"light","accent":"blue","density":"compact",
-                "terminalFont":"monospace","terminalFontSize":16,"terminalLineHeight":1.5,
-                "terminalCursor":"bar","terminalCursorBlink":false,"scrollback":20000,
-                "confirmClose":false}"#,
-            )
-            .unwrap();
-
-        let settings = store.get_settings().unwrap();
-        assert_eq!(settings.theme, ThemeSetting::Light);
-        assert!(settings.agent.enabled);
-        assert_eq!(settings.agent.active_profile_id, "default");
-        assert_eq!(settings.agent.profiles.len(), 1);
-        assert_eq!(settings.agent.profiles[0].preset, AgentPreset::DeepSeek);
-        assert_eq!(settings.agent.default_mode, AgentMode::Auto);
-        assert_eq!(settings.agent.max_steps, 20);
-        assert_eq!(settings.agent.read_timeout_seconds, 30);
-        assert_eq!(settings.agent.write_timeout_seconds, 120);
-        assert_eq!(settings.agent.max_output_kb, 64);
-    }
-
-    #[test]
-    fn agent_settings_roundtrip_and_clamp() {
-        let mut store = Store::open_in_memory().unwrap();
-        let mut settings = store.get_settings().unwrap();
-        settings.agent.enabled = false;
-        settings.agent.default_mode = AgentMode::Flow;
-        settings.agent.max_steps = 999;
-        settings.agent.read_timeout_seconds = 1;
-        settings.agent.write_timeout_seconds = 9999;
-        settings.agent.max_output_kb = 1;
-        settings.agent.profiles[0].base_url = " https://example.com/v1/ ".into();
-        settings.agent.profiles[0].model = " custom-model ".into();
-
-        let saved = store.update_settings(&settings).unwrap();
-        assert!(!saved.agent.enabled);
-        assert_eq!(saved.agent.default_mode, AgentMode::Flow);
-        assert_eq!(saved.agent.max_steps, 20);
-        assert_eq!(saved.agent.read_timeout_seconds, 5);
-        assert_eq!(saved.agent.write_timeout_seconds, 600);
-        assert_eq!(saved.agent.max_output_kb, 8);
-        assert_eq!(saved.agent.profiles[0].base_url, "https://example.com/v1");
-        assert_eq!(saved.agent.profiles[0].model, "custom-model");
-
-        let reread = store.get_settings().unwrap();
-        assert_eq!(reread.agent, saved.agent);
-    }
-
-    #[test]
-    fn agent_profiles_are_cleaned_and_active_id_is_repaired() {
-        let settings = AgentSettings {
-            profiles: vec![
-                AgentProfile {
-                    id: "  ".into(),
-                    name: "空 id".into(),
-                    preset: AgentPreset::Custom,
-                    base_url: "".into(),
-                    model: "".into(),
-                },
-                AgentProfile {
-                    id: " p-1 ".into(),
-                    name: "".into(),
-                    preset: AgentPreset::OpenAi,
-                    base_url: "".into(),
-                    model: " gpt-4o-mini ".into(),
-                },
-                AgentProfile {
-                    id: "p-1".into(),
-                    name: "重复".into(),
-                    preset: AgentPreset::DeepSeek,
-                    base_url: "https://api.deepseek.com".into(),
-                    model: "deepseek-chat".into(),
-                },
-            ],
-            active_profile_id: "missing".into(),
-            ..AgentSettings::default()
-        };
-
-        let cleaned = settings.sanitized();
-        assert_eq!(cleaned.profiles.len(), 1);
-        assert_eq!(cleaned.profiles[0].id, "p-1");
-        assert_eq!(cleaned.profiles[0].name, "p-1");
-        assert_eq!(cleaned.profiles[0].base_url, "https://api.openai.com/v1");
-        assert_eq!(cleaned.profiles[0].model, "gpt-4o-mini");
-        assert_eq!(cleaned.active_profile_id, "p-1");
-    }
-
-    #[test]
-    fn empty_agent_profiles_fall_back_to_the_default_profile() {
-        let mut settings = AgentSettings::default();
-        settings.profiles.clear();
-
-        let cleaned = settings.sanitized();
-        assert_eq!(cleaned.profiles.len(), 1);
-        assert_eq!(cleaned.profiles[0].id, "default");
-        assert_eq!(cleaned.active_profile_id, "default");
     }
 }

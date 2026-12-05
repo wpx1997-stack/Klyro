@@ -165,28 +165,6 @@ export interface SessionForm {
   clearProxyPassword: boolean;
 }
 
-export type AgentPreset = "openai" | "deepseek" | "dashscope" | "moonshot" | "custom";
-export type AgentMode = "auto" | "plan" | "flow";
-
-export interface AgentProfile {
-  id: string;
-  name: string;
-  preset: AgentPreset;
-  baseUrl: string;
-  model: string;
-}
-
-export interface AgentSettings {
-  enabled: boolean;
-  activeProfileId: string;
-  profiles: AgentProfile[];
-  defaultMode: AgentMode;
-  maxSteps: number;
-  readTimeoutSeconds: number;
-  writeTimeoutSeconds: number;
-  maxOutputKb: number;
-}
-
 /** Global application settings; extends the appearance fields with terminal. */
 export interface AppSettings extends AppearanceSettings {
   terminalFont: string;
@@ -200,7 +178,6 @@ export interface AppSettings extends AppearanceSettings {
   confirmRiskyPaste: boolean;
   /** Shortcut overrides keyed by action id; missing entries use defaults. */
   shortcuts: Record<string, string>;
-  agent: AgentSettings;
 }
 
 export interface AppInfo {
@@ -240,111 +217,6 @@ export interface TestConnectionResult {
   host: string;
   port: number;
 }
-
-export type AgentTestKind =
-  | "ok"
-  | "auth"
-  | "not_found"
-  | "rate_limit"
-  | "network"
-  | "timeout"
-  | "missing_key"
-  | "config"
-  | "server"
-  | "other";
-
-export interface AgentTestConnectionRequest {
-  profileId: string;
-  baseUrl: string;
-  model: string;
-  /** 未保存的新 Key；留空时后端使用已保存的 Key。 */
-  apiKey?: string;
-}
-
-export interface AgentTestConnectionResult {
-  ok: boolean;
-  kind: AgentTestKind;
-  message: string;
-  latencyMs: number;
-}
-
-export type AgentRole = "user" | "assistant" | "system";
-
-/** A saved Agent conversation; `chatMode` defaults to the settings mode. */
-export interface AgentSession {
-  id: string;
-  title: string;
-  chatMode: AgentMode;
-  terminalSessionId: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface AgentMessage {
-  id: string;
-  sessionId: string;
-  seq: number;
-  role: AgentRole;
-  content: string;
-  /** plan / status / usage JSON；普通用户消息为 null。 */
-  payload: string | null;
-  createdAt: string;
-}
-
-export interface AgentChatAccepted {
-  runId: string;
-}
-
-export interface AgentChatStopResult {
-  stopped: boolean;
-}
-
-export interface AgentUsage {
-  promptTokens: number;
-  completionTokens: number;
-}
-
-export type AgentIntentKind = "reply" | "task" | "clarify";
-
-/** Events streamed by `agent_chat` through a Channel. */
-export type AgentChatEvent =
-  | {
-      type: "started";
-      payload: { runId: string; sessionId: string; userMessage: AgentMessage };
-    }
-  | {
-      type: "intent";
-      payload: { runId: string; sessionId: string; kind: AgentIntentKind };
-    }
-  | { type: "delta"; payload: { runId: string; sessionId: string; text: string } }
-  | {
-      type: "done";
-      payload: {
-        runId: string;
-        sessionId: string;
-        message: AgentMessage;
-        usage?: AgentUsage | null;
-      };
-    }
-  | {
-      type: "stopped";
-      payload: {
-        runId: string;
-        sessionId: string;
-        message?: AgentMessage | null;
-        reason: string;
-      };
-    }
-  | {
-      type: "error";
-      payload: {
-        runId: string;
-        sessionId: string;
-        kind: string;
-        message: string;
-        partial?: AgentMessage | null;
-      };
-    };
 
 /** Reason reported by the backend when a PTY session ends (design §7.5). */
 export type TerminalCloseCause = "user" | "remote_exit" | "network" | "unknown";

@@ -1,7 +1,5 @@
 //! Tauri command modules.
 
-pub mod agent;
-pub mod agent_chat;
 pub mod app_logs;
 pub mod clipboard;
 pub mod connection;
@@ -40,26 +38,6 @@ where
     })
     .await
     .map_err(|e| CommandError::internal(e.to_string()))?
-}
-
-/// Like [`with_store`], but takes the shared handle directly so spawned tasks
-/// (which cannot borrow `AppState`) can persist results.
-pub(crate) async fn with_store_arc<T, F>(
-    store: Arc<std::sync::Mutex<Store>>,
-    f: F,
-) -> Result<T, CommandError>
-where
-    T: Send + 'static,
-    F: FnOnce(&mut Store) -> Result<T, CommandError> + Send + 'static,
-{
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut guard = store
-            .lock()
-            .map_err(|_| CommandError::internal("存储锁不可用"))?;
-        f(&mut guard)
-    })
-    .await
-    .map_err(|error| CommandError::internal(error.to_string()))?
 }
 
 /// Like [`with_store`], but also hands the shared [`CredentialStore`] to the

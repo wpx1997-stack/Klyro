@@ -108,8 +108,6 @@ export interface TerminalControllerOptions {
   getSession?: (sessionId: string) => Session | undefined;
   /** Injected so unit tests can use a fake instead of real xterm/WebGL. */
   createView: (container: HTMLElement, settings: AppSettings) => TerminalViewLike;
-  /** Called after a terminal (re)connects successfully, e.g. to refresh session cards. */
-  onConnected?: (sessionId: string) => void;
   /** Defaults to the shared `confirmDialog`. */
   confirmClose?: (tab: WorkspaceTab) => Promise<boolean>;
   /** One confirmation for closing several tabs at once. */
@@ -224,7 +222,6 @@ export class TerminalController {
     container: HTMLElement,
     settings: AppSettings,
   ) => TerminalViewLike;
-  private readonly onConnected: (sessionId: string) => void;
   private readonly confirmClose: (tab: WorkspaceTab) => Promise<boolean>;
   private readonly confirmBulkClose: (tabs: WorkspaceTab[]) => Promise<boolean>;
   private readonly confirmHostKey: (info: HostKeyInfo) => Promise<boolean>;
@@ -262,7 +259,6 @@ export class TerminalController {
     this.getSettings = options.getSettings ?? (() => DEFAULT_SETTINGS);
     this.getSession = options.getSession ?? (() => undefined);
     this.createView = options.createView;
-    this.onConnected = options.onConnected ?? (() => {});
     this.confirmClose =
       options.confirmClose ?? ((tab) => this.defaultConfirmClose(tab));
     this.confirmBulkClose =
@@ -327,7 +323,6 @@ export class TerminalController {
 
       this.openGenerations.delete(session.id);
       this.mountBridge(bridge, result);
-      this.onConnected(session.id);
     } catch (error) {
       this.workspaceStore.endConnect(session.id);
       this.disposeBridge(bridge);
@@ -424,7 +419,6 @@ export class TerminalController {
       this.workspaceStore.setStatus(tabId, "connected");
       this.workspaceStore.setReconnectAttempt(tabId, 0);
       this.workspaceStore.clearCloseInfo(tabId);
-      this.onConnected(session.id);
       this.sftp?.bindTabSftp(tabId, result.terminalId, session.defaultPath);
       this.writeViewText(previous.view, "\r\n[已重新连接]\r\n");
       this.fitAndResize(tabId, bridge);

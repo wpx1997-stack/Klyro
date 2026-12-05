@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AppSettings } from "../ipc/types";
 import { applyAppearance } from "./theme";
-import { DEFAULT_AGENT_SETTINGS, SettingsDraft } from "./settings-draft";
+import { SettingsDraft } from "./settings-draft";
 
 /** Mirrors the backend `AppSettings::default()` values. */
 const defaultSettings: AppSettings = {
@@ -17,7 +17,6 @@ const defaultSettings: AppSettings = {
   confirmClose: true,
   confirmRiskyPaste: true,
   shortcuts: {},
-  agent: DEFAULT_AGENT_SETTINGS,
 };
 
 describe("SettingsDraft", () => {
@@ -91,22 +90,6 @@ describe("SettingsDraft", () => {
     expect(draft.isDirty()).toBe(true);
     draft.revert();
     expect(draft.draft.shortcuts).toEqual({ palette: "Mod+K" });
-    expect(draft.isDirty()).toBe(false);
-  });
-
-  it("tracks nested agent profile edits and reverts them", () => {
-    const draft = new SettingsDraft(defaultSettings);
-    const profiles = draft.draft.agent.profiles.map((profile, index) =>
-      index === 0 ? { ...profile, model: "custom-model" } : profile,
-    );
-    draft.set({ agent: { ...draft.draft.agent, profiles } });
-
-    expect(draft.isDirty()).toBe(true);
-    expect(draft.base.agent.profiles[0].model).toBe("deepseek-chat");
-    expect(draft.draft.agent.profiles[0].model).toBe("custom-model");
-
-    draft.revert();
-    expect(draft.draft.agent.profiles[0].model).toBe("deepseek-chat");
     expect(draft.isDirty()).toBe(false);
   });
 });

@@ -7,19 +7,10 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { toIpcError } from "./errors";
 import type {
-  AgentChatAccepted,
-  AgentChatEvent,
-  AgentChatStopResult,
-  AgentMessage,
-  AgentMode,
-  AgentSession,
-  AgentTestConnectionRequest,
-  AgentTestConnectionResult,
   AppInfo,
   AppSettings,
   ConnectSessionRequest,
   ConnectSessionResult,
-  CredentialState,
   DirListing,
   Folder,
   NetworkSession,
@@ -121,31 +112,6 @@ export interface AppApi {
   duplicateSession(id: string): Promise<Session>;
   updateSettings(settings: AppSettings): Promise<AppSettings>;
   getAppInfo(): Promise<AppInfo>;
-  agentApiKeyState(profileId: string): Promise<CredentialState>;
-  /** Reads the saved key so the masked input can be refilled. */
-  agentRevealApiKey(profileId: string): Promise<string | null>;
-  /** Writes the key to the OS credential store; never persists it in SQLite. */
-  agentSetApiKey(profileId: string, apiKey: string): Promise<void>;
-  agentClearApiKey(profileId: string): Promise<void>;
-  agentTestConnection(
-    request: AgentTestConnectionRequest,
-  ): Promise<AgentTestConnectionResult>;
-  agentListSessions(): Promise<AgentSession[]>;
-  agentCreateSession(request: {
-    terminalSessionId?: string | null;
-    title?: string | null;
-  }): Promise<AgentSession>;
-  agentDeleteSession(id: string): Promise<void>;
-  agentSessionMessages(id: string): Promise<AgentMessage[]>;
-  agentSetSessionMode(id: string, mode: AgentMode): Promise<AgentSession>;
-  /** 立即返回 runId；流式内容通过 Channel 推送。 */
-  agentChat(
-    sessionId: string,
-    content: string,
-    onEvent: (event: AgentChatEvent) => void,
-  ): Promise<AgentChatAccepted>;
-  /** 幂等；没有运行时返回 stopped=false。 */
-  agentChatStop(sessionId: string): Promise<AgentChatStopResult>;
   logFrontend(
     level: "trace" | "debug" | "info" | "warn" | "error",
     message: string,
@@ -211,19 +177,6 @@ export interface AppApi {
   disconnectTerminal(terminalId: string): Promise<void>;
 }
 
-/** The subset of `AppApi` the Agent panel depends on (test fixtures rely on it). */
-export type AgentChatApi = Pick<
-  AppApi,
-  | "agentListSessions"
-  | "agentCreateSession"
-  | "agentDeleteSession"
-  | "agentSessionMessages"
-  | "agentSetSessionMode"
-  | "agentChat"
-  | "agentChatStop"
-  | "agentApiKeyState"
->;
-
 export const api: AppApi & SftpApi = {
   listFolders: () => call<Folder[]>("list_folders"),
   listSessions: () => call<Session[]>("list_sessions"),
@@ -237,35 +190,6 @@ export const api: AppApi & SftpApi = {
   duplicateSession: (id) => call<Session>("duplicate_session", { id }),
   updateSettings: (settings) => call<AppSettings>("update_settings", { settings }),
   getAppInfo: () => call<AppInfo>("get_app_info"),
-  agentApiKeyState: (profileId) =>
-    call<CredentialState>("agent_api_key_state", { profileId }),
-  agentRevealApiKey: (profileId) =>
-    call<string | null>("agent_reveal_api_key", { profileId }),
-  agentSetApiKey: (profileId, apiKey) =>
-    call<void>("agent_set_api_key", { profileId, apiKey }),
-  agentClearApiKey: (profileId) =>
-    call<void>("agent_clear_api_key", { profileId }),
-  agentTestConnection: (request) =>
-    call<AgentTestConnectionResult>("agent_test_connection", { request }),
-  agentListSessions: () => call<AgentSession[]>("agent_list_sessions"),
-  agentCreateSession: (request) =>
-    call<AgentSession>("agent_create_session", { request }),
-  agentDeleteSession: (id) => call<void>("agent_delete_session", { id }),
-  agentSessionMessages: (id) =>
-    call<AgentMessage[]>("agent_session_messages", { id }),
-  agentSetSessionMode: (id, mode) =>
-    call<AgentSession>("agent_set_session_mode", { id, mode }),
-  agentChat: (sessionId, content, onEvent) => {
-    const eventChannel = new Channel<AgentChatEvent>();
-    eventChannel.onmessage = onEvent;
-    return call<AgentChatAccepted>("agent_chat", {
-      sessionId,
-      content,
-      onEvent: eventChannel,
-    });
-  },
-  agentChatStop: (sessionId) =>
-    call<AgentChatStopResult>("agent_chat_stop", { sessionId }),
   logFrontend: (level, message, context) =>
     call<void>("log_frontend", { level, message, context }),
   openAppLogsFolder: () => call<void>("open_app_logs_folder"),

@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 
 use klyro_store::Store;
 
-use crate::services::agent_chat::AgentChatManager;
 use crate::services::forwards::ForwardManager;
 use crate::sftp::SftpManager;
 use crate::tail::LogTailManager;
@@ -40,8 +39,6 @@ pub struct AppState {
     pub sftp: SftpManager,
     /// Per-session forwarding hosts and their rules.
     pub forwards: ForwardManager,
-    /// Single active Agent chat run per session.
-    pub agent_chat: AgentChatManager,
 }
 
 impl AppState {
@@ -60,7 +57,6 @@ impl AppState {
             tail: LogTailManager::default(),
             sftp,
             forwards,
-            agent_chat: AgentChatManager::default(),
         }
     }
 }

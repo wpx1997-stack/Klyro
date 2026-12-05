@@ -309,19 +309,6 @@ describe("TerminalController.openSession", () => {
     expect(api.api.terminalResize).toHaveBeenCalledWith("term-1", 120, 32);
   });
 
-  it("notifies after a successful connect so cards can refresh", async () => {
-    const onConnected = vi.fn();
-    const { controller, api } = setup({ onConnected });
-
-    const opening = controller.openSession(session());
-    expect(onConnected).not.toHaveBeenCalled();
-
-    api.calls[0].resolve(result("term-1"));
-    await opening;
-
-    expect(onConnected).toHaveBeenCalledWith("s1");
-  });
-
   it("does not overwrite the fitted size with a late connected event", async () => {
     const { controller, workspaceStore, api } = setup();
     const opening = controller.openSession(session());
@@ -897,23 +884,6 @@ describe("TerminalController.reconnect", () => {
       Array.from(new TextEncoder().encode("id\r")),
     );
     expect(views[0].disposed).toBe(false);
-  });
-
-  it("notifies after a successful reconnect", async () => {
-    const onConnected = vi.fn();
-    const { controller, workspaceStore, api } = setup({ onConnected });
-    const opening = controller.openSession(session());
-    api.calls[0].resolve(result("term-1"));
-    await opening;
-    const tabId = workspaceStore.tabForSession("s1")!.id;
-    onConnected.mockClear();
-
-    const reconnecting = controller.reconnect(tabId);
-    await flush();
-    api.calls[1].resolve(result("term-2"));
-    await reconnecting;
-
-    expect(onConnected).toHaveBeenCalledWith("s1");
   });
 
   it("uses the latest saved session settings and title on reconnect", async () => {

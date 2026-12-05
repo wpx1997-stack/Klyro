@@ -41,7 +41,6 @@ dirs = "6"
 async-trait = "0.1"
 klyro-core = { path = "../crates/klyro-core" }
 klyro-store = { path = "../crates/klyro-store" }
-klyro-agent = { path = "../crates/klyro-agent" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

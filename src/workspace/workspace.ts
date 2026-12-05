@@ -73,12 +73,6 @@ export interface SplitPaneCallbacks {
   onError(message: string): void;
 }
 
-/** Structural slice of the Agent panel the layout mounts and toggles. */
-export interface AgentPanelLike {
-  readonly element: HTMLElement;
-  setVisible(visible: boolean): void;
-}
-
 export interface WorkspaceViewOptions {
   /**
    * Closes a tab through the terminal controller (confirm/disconnect/dispose).
@@ -100,10 +94,6 @@ export interface WorkspaceViewOptions {
   promptSplitPath?: (defaultPath: string) => Promise<string | null>;
   /** Surfaces pane failures (toast in the app shell). */
   onSplitError?: (message: string) => void;
-  /** Right-hand Agent panel; hidden on the home tab but kept mounted. */
-  agentPanel?: AgentPanelLike;
-  /** Agent composer docked under the active tab's terminal. */
-  agentComposer?: HTMLElement;
 }
 
 const STATUS_LABELS: Record<TabStatus, string> = {
@@ -261,7 +251,6 @@ export class WorkspaceView {
   private readonly panes = new Map<string, HTMLElement>();
   private readonly terminalSlots = new Map<string, HTMLElement>();
   private readonly sftpHosts = new Map<string, HTMLElement>();
-  private readonly terminalColumns = new Map<string, HTMLElement>();
   private readonly resizers = new Map<string, HTMLElement>();
   private readonly expandRails = new Map<string, HTMLElement>();
   private readonly sftpPanels = new Map<string, SftpPanelLike>();
@@ -300,14 +289,7 @@ export class WorkspaceView {
 
     this.empty = createEmptyState();
 
-    const main = el("div", "qs-workspace-main", [
-      this.workspace,
-      this.statusbar,
-    ]);
-    const body = el("div", "qs-workspace-body", [main]);
-    if (this.options.agentPanel) {
-      body.append(this.options.agentPanel.element);
-    }
+    const body = el("div", "qs-workspace-body", [this.workspace, this.statusbar]);
     this.element = el("div", "qs-workspace-view", [tabbar, body]);
 
     this.unsubscribeWorkspace = this.workspaceStore.subscribe(() => this.render());
@@ -762,7 +744,6 @@ export class WorkspaceView {
     this.updateTabbar();
     this.syncPanes(tabs, activeTabId);
     this.renderStatusbar();
-    this.options.agentPanel?.setVisible(!isHome);
   }
 
   private createHomeTab(active: boolean): HTMLElement {
@@ -935,7 +916,6 @@ export class WorkspaceView {
         pane.remove();
         this.panes.delete(id);
         this.terminalSlots.delete(id);
-        this.terminalColumns.delete(id);
         this.sftpHosts.delete(id);
         this.resizers.delete(id);
         this.expandRails.delete(id);
@@ -980,27 +960,6 @@ export class WorkspaceView {
     }
     // Activate after the active pane is visible: hidden panes measure 0×0.
     this.splitPanes.get(activeTabId)?.setActive(true);
-    this.attachComposer(activeTabId);
-  }
-
-  /**
-   * Keeps the shared Agent composer docked at the bottom of the active tab's
-   * terminal column, so it never stretches under the SFTP file tree.
-   */
-  private attachComposer(activeTabId: string): void {
-    const composer = this.options.agentComposer;
-    if (!composer) {
-      return;
-    }
-    const column = this.terminalColumns.get(activeTabId);
-    if (!column) {
-      composer.hidden = true;
-      return;
-    }
-    if (composer.parentElement !== column) {
-      column.append(composer);
-    }
-    composer.hidden = false;
   }
 
   /** Creates the flex row: [SFTP panel][resizer][terminal slot]. */
@@ -1035,14 +994,10 @@ export class WorkspaceView {
 
     const slot = el("div", "qs-workspace-terminal");
     slot.dataset.tabId = tab.id;
-    // The Agent composer docks under the terminal, inside this column, so it
-    // never stretches beneath the SFTP file tree.
-    const terminalColumn = el("div", "qs-workspace-terminal-col", [slot]);
 
-    pane.append(expand, host, resizer, terminalColumn);
+    pane.append(expand, host, resizer, slot);
     this.panes.set(tab.id, pane);
     this.terminalSlots.set(tab.id, slot);
-    this.terminalColumns.set(tab.id, terminalColumn);
     this.sftpHosts.set(tab.id, host);
     this.resizers.set(tab.id, resizer);
     this.expandRails.set(tab.id, expand);

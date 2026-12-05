@@ -8,16 +8,7 @@
 
 import { api as defaultApi, type AppApi } from "../ipc/commands";
 import { IpcError, toIpcError } from "../ipc/errors";
-import type {
-  AgentTestConnectionRequest,
-  AgentTestConnectionResult,
-  AppInfo,
-  AppSettings,
-  CredentialState,
-  Folder,
-  Session,
-  SessionForm,
-} from "../ipc/types";
+import type { AppInfo, AppSettings, Folder, Session, SessionForm } from "../ipc/types";
 import { formStateFromSession, toSessionFormDto } from "../lib/session-form";
 
 /**
@@ -241,51 +232,6 @@ export class AppStore {
     try {
       const saved = await this.api.updateSettings(settings);
       this.patch({ settings: saved });
-    } catch (error) {
-      throw toIpcError(error);
-    }
-  }
-
-  /** Reads whether an Agent profile has an API key in the OS credential store. */
-  async getAgentApiKeyState(profileId: string): Promise<CredentialState> {
-    try {
-      return await this.api.agentApiKeyState(profileId);
-    } catch (error) {
-      throw toIpcError(error);
-    }
-  }
-
-  /** Reads the saved Agent API key so the masked input can be refilled. */
-  async revealAgentApiKey(profileId: string): Promise<string | null> {
-    try {
-      return await this.api.agentRevealApiKey(profileId);
-    } catch (error) {
-      throw toIpcError(error);
-    }
-  }
-
-  /** Writes an Agent API key to the OS credential store. */
-  async saveAgentApiKey(profileId: string, apiKey: string): Promise<void> {
-    try {
-      await this.api.agentSetApiKey(profileId, apiKey);
-    } catch (error) {
-      throw toIpcError(error);
-    }
-  }
-
-  async clearAgentApiKey(profileId: string): Promise<void> {
-    try {
-      await this.api.agentClearApiKey(profileId);
-    } catch (error) {
-      throw toIpcError(error);
-    }
-  }
-
-  async testAgentConnection(
-    request: AgentTestConnectionRequest,
-  ): Promise<AgentTestConnectionResult> {
-    try {
-      return await this.api.agentTestConnection(request);
     } catch (error) {
       throw toIpcError(error);
     }

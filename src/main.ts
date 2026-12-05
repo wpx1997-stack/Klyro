@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { renderBootError, renderShell } from "./app";
-import { createAgentPanel } from "./agent/agent-panel";
 import { buildAppCommands } from "./commands/app-commands";
 import { CommandPalette } from "./commands/command-palette";
 import { api } from "./ipc/commands";
@@ -86,20 +85,8 @@ async function boot(): Promise<void> {
     );
 
     const workspaceStore = new WorkspaceStore();
-    const agentPanel = createAgentPanel({
-      api,
-      currentSession: () => {
-        const { tabs, activeTabId } = workspaceStore.snapshot();
-        const tab = tabs.find((item) => item.id === activeTabId);
-        return tab ? { sessionId: tab.sessionId, title: tab.title } : null;
-      },
-      getSettings: () => store.snapshot().settings,
-      openSettings: () => openSettingsDialog(store, { initialTab: "agent" }),
-    });
     let controller: TerminalController | null = null;
     const workspaceView = createWorkspaceView(workspaceStore, store, {
-      agentPanel,
-      agentComposer: agentPanel.composer,
       onCloseTab: (tabId) => {
         void controller?.closeTab(tabId);
       },
@@ -375,10 +362,6 @@ async function boot(): Promise<void> {
       getSession: (sessionId) =>
         store.snapshot().sessions.find((session) => session.id === sessionId),
       createView: createTerminalView,
-      onConnected: () => {
-        // 终端连接成功会更新后端的 last_connected_at，刷新卡片与「最近连接」。
-        void store.refreshSessions().catch(() => undefined);
-      },
     });
 
     const activeTerminalTab = (): string | null => {

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppApi } from "../ipc/commands";
 import { IpcError } from "../ipc/errors";
 import type { AppInfo, AppSettings } from "../ipc/types";
-import { DEFAULT_AGENT_SETTINGS } from "../lib/settings-draft";
 import { AppStore } from "../store/app-store";
 import { openSettingsDialog } from "./settings-dialog";
 
@@ -20,7 +19,6 @@ const defaultSettings: AppSettings = {
   confirmClose: true,
   confirmRiskyPaste: true,
   shortcuts: {},
-  agent: DEFAULT_AGENT_SETTINGS,
 };
 
 const appInfo: AppInfo = {
@@ -43,18 +41,6 @@ function makeApi(overrides: Partial<AppApi> = {}): AppApi {
     duplicateSession: vi.fn(),
     updateSettings: vi.fn(async (settings: AppSettings) => settings),
     getAppInfo: vi.fn(async () => appInfo),
-    agentApiKeyState: vi.fn(async () => "present" as const),
-    agentRevealApiKey: vi.fn(async () => null),
-    agentSetApiKey: vi.fn(async () => undefined),
-    agentClearApiKey: vi.fn(async () => undefined),
-    agentTestConnection: vi.fn(),
-    agentListSessions: vi.fn(async () => []),
-    agentCreateSession: vi.fn(),
-    agentDeleteSession: vi.fn(),
-    agentSessionMessages: vi.fn(async () => []),
-    agentSetSessionMode: vi.fn(),
-    agentChat: vi.fn(),
-    agentChatStop: vi.fn(),
     logFrontend: vi.fn(async () => undefined),
     openAppLogsFolder: vi.fn(async () => undefined),
     listSnippets: vi.fn(async () => []),
@@ -341,86 +327,5 @@ describe("settings dialog", () => {
     await settle();
 
     expect(api.openAppLogsFolder).toHaveBeenCalledOnce();
-  });
-
-  it("saves agent configuration with the shared settings action", async () => {
-    const { api, store } = await makeStore();
-    openSettingsDialog(store);
-
-    tab("Agent").click();
-    const model = dialog().querySelector<HTMLInputElement>(
-      "#qs-settings-agent-model",
-    );
-    if (!model) {
-      throw new Error("agent model input is missing");
-    }
-    model.value = "deepseek-reasoner";
-    model.dispatchEvent(new Event("input"));
-
-    dialog()
-      .querySelector<HTMLButtonElement>('[data-action="save-settings"]')
-      ?.click();
-    await settle();
-
-    expect(api.updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agent: expect.objectContaining({
-          profiles: [expect.objectContaining({ model: "deepseek-reasoner" })],
-        }),
-      }),
-    );
-  });
-
-  it("saves the agent api key together with settings", async () => {
-    const { api, store } = await makeStore();
-    openSettingsDialog(store);
-
-    tab("Agent").click();
-    const key = dialog().querySelector<HTMLInputElement>(
-      "#qs-settings-agent-key",
-    );
-    if (!key) {
-      throw new Error("agent key input is missing");
-    }
-    key.value = "sk-test";
-    saveButton().click();
-    await settle();
-
-    expect(api.agentSetApiKey).toHaveBeenCalledWith("default", "sk-test");
-    expect(api.updateSettings).toHaveBeenCalledTimes(1);
-  });
-
-  it("clears the saved agent api key when the input is emptied", async () => {
-    const agentRevealApiKey = vi.fn(async () => "sk-saved");
-    const { api, store } = await makeStore({ agentRevealApiKey });
-    openSettingsDialog(store);
-
-    tab("Agent").click();
-    await settle();
-    const key = dialog().querySelector<HTMLInputElement>(
-      "#qs-settings-agent-key",
-    );
-    if (!key) {
-      throw new Error("agent key input is missing");
-    }
-    expect(key.value).toBe("sk-saved");
-
-    key.value = "";
-    saveButton().click();
-    await settle();
-
-    expect(api.agentClearApiKey).toHaveBeenCalledWith("default");
-    expect(api.updateSettings).toHaveBeenCalledTimes(1);
-  });
-
-  it("opens directly on the Agent tab when initialTab is agent", async () => {
-    const { store } = await makeStore();
-    openSettingsDialog(store, { initialTab: "agent" });
-    await settle();
-
-    const selected = document.querySelector(
-      '[role="tab"][aria-selected="true"]',
-    );
-    expect(selected?.textContent?.trim()).toBe("Agent");
   });
 });

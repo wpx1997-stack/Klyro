@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { AppApi } from "../ipc/commands";
 import { IpcError } from "../ipc/errors";
 import type { AppSettings, Folder, Session, SessionForm } from "../ipc/types";
-import { DEFAULT_AGENT_SETTINGS } from "../lib/settings-draft";
 import { AppStore } from "./app-store";
 
 function settings(overrides: Partial<AppSettings> = {}): AppSettings {
@@ -19,7 +18,6 @@ function settings(overrides: Partial<AppSettings> = {}): AppSettings {
     confirmClose: true,
     confirmRiskyPaste: true,
     shortcuts: {},
-    agent: DEFAULT_AGENT_SETTINGS,
     ...overrides,
   };
 }
@@ -93,18 +91,6 @@ function makeApi(overrides: Partial<AppApi> = {}): AppApi {
     duplicateSession: vi.fn(),
     updateSettings: vi.fn(),
     getAppInfo: vi.fn(),
-    agentApiKeyState: vi.fn(async () => "present" as const),
-    agentRevealApiKey: vi.fn(async () => "sk-test"),
-    agentSetApiKey: vi.fn(async () => undefined),
-    agentClearApiKey: vi.fn(async () => undefined),
-    agentTestConnection: vi.fn(),
-    agentListSessions: vi.fn(async () => []),
-    agentCreateSession: vi.fn(),
-    agentDeleteSession: vi.fn(),
-    agentSessionMessages: vi.fn(async () => []),
-    agentSetSessionMode: vi.fn(),
-    agentChat: vi.fn(),
-    agentChatStop: vi.fn(),
     logFrontend: vi.fn(),
     openAppLogsFolder: vi.fn(),
     listSnippets: vi.fn(async () => []),
@@ -560,37 +546,5 @@ describe("AppStore", () => {
 
     await expect(store.getAppInfo()).resolves.toBe(info);
     expect(getAppInfo).toHaveBeenCalledTimes(1);
-  });
-
-  it("delegates agent key and connection calls", async () => {
-    const api = makeApi({
-      agentApiKeyState: vi.fn(async () => "missing" as const),
-      agentRevealApiKey: vi.fn(async () => "sk-test"),
-      agentSetApiKey: vi.fn(async () => undefined),
-      agentClearApiKey: vi.fn(async () => undefined),
-      agentTestConnection: vi.fn(async () => ({
-        ok: true,
-        kind: "ok" as const,
-        message: "连接成功",
-        latencyMs: 3,
-      })),
-    });
-    const store = new AppStore(api);
-
-    await expect(store.getAgentApiKeyState("default")).resolves.toBe("missing");
-    await expect(store.revealAgentApiKey("default")).resolves.toBe("sk-test");
-    await store.saveAgentApiKey("default", "sk-test");
-    await store.clearAgentApiKey("default");
-    await expect(
-      store.testAgentConnection({
-        profileId: "default",
-        baseUrl: "https://api.deepseek.com",
-        model: "deepseek-chat",
-      }),
-    ).resolves.toMatchObject({ ok: true });
-
-    expect(api.agentSetApiKey).toHaveBeenCalledWith("default", "sk-test");
-    expect(api.agentRevealApiKey).toHaveBeenCalledWith("default");
-    expect(api.agentClearApiKey).toHaveBeenCalledWith("default");
   });
 });

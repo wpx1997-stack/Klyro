@@ -64,11 +64,6 @@ pub fn proxy_password_account(id: &str) -> String {
     format!("session:{id}:proxy-password")
 }
 
-/// The account name under which an Agent profile's API key is stored.
-pub fn agent_api_key_account(profile_id: &str) -> String {
-    format!("agent:{profile_id}:api-key")
-}
-
 /// Production [`CredentialStore`] backed by the OS credential manager via the
 /// `keyring` crate.
 #[derive(Debug, Default)]

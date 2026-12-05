@@ -329,217 +329,6 @@ impl_tolerant_deserialize!(
     [("block", Block), ("bar", Bar), ("underline", Underline)]
 );
 
-/// Agent 模型服务预设。未知值回退到自定义地址，避免旧配置让整个设置不可读。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum AgentPreset {
-    OpenAi,
-    DeepSeek,
-    DashScope,
-    Moonshot,
-    #[default]
-    Custom,
-}
-
-impl AgentPreset {
-    /// 预设对应的默认 OpenAI 兼容 Base URL；自定义预设没有默认值。
-    pub(crate) fn default_base_url(self) -> &'static str {
-        match self {
-            AgentPreset::OpenAi => "https://api.openai.com/v1",
-            AgentPreset::DeepSeek => "https://api.deepseek.com",
-            AgentPreset::DashScope => "https://dashscope.aliyuncs.com/compatible-mode/v1",
-            AgentPreset::Moonshot => "https://api.moonshot.cn/v1",
-            AgentPreset::Custom => "",
-        }
-    }
-}
-
-/// Agent 处理模式，同时用于会话的 `chat_mode` 与全局默认模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum AgentMode {
-    #[default]
-    Auto,
-    Plan,
-    Flow,
-}
-
-impl AgentMode {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            AgentMode::Auto => "auto",
-            AgentMode::Plan => "plan",
-            AgentMode::Flow => "flow",
-        }
-    }
-
-    pub(crate) fn from_db(value: &str) -> AgentMode {
-        match value {
-            "plan" => AgentMode::Plan,
-            "flow" => AgentMode::Flow,
-            _ => AgentMode::Auto,
-        }
-    }
-}
-
-impl_tolerant_deserialize!(
-    AgentPreset,
-    Custom,
-    [
-        ("openai", OpenAi),
-        ("deepseek", DeepSeek),
-        ("dashscope", DashScope),
-        ("moonshot", Moonshot),
-        ("custom", Custom),
-    ]
-);
-impl_tolerant_deserialize!(
-    AgentMode,
-    Auto,
-    [("auto", Auto), ("plan", Plan), ("flow", Flow)]
-);
-
-pub const AGENT_DEFAULT_PROFILE_ID: &str = "default";
-pub const AGENT_MAX_PROFILES: usize = 8;
-
-/// 一个可切换的模型配置。API Key 不在这里，按 `id` 存系统凭据库。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentProfile {
-    pub id: String,
-    pub name: String,
-    pub preset: AgentPreset,
-    pub base_url: String,
-    pub model: String,
-}
-
-fn default_agent_profile() -> AgentProfile {
-    AgentProfile {
-        id: AGENT_DEFAULT_PROFILE_ID.into(),
-        name: "DeepSeek".into(),
-        preset: AgentPreset::DeepSeek,
-        base_url: AgentPreset::DeepSeek.default_base_url().into(),
-        model: "deepseek-chat".into(),
-    }
-}
-
-/// Agent 全局配置。旧设置的 JSON 没有这个字段时使用默认值。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentSettings {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default = "default_agent_profile_id")]
-    pub active_profile_id: String,
-    #[serde(default)]
-    pub profiles: Vec<AgentProfile>,
-    #[serde(default)]
-    pub default_mode: AgentMode,
-    #[serde(default = "default_agent_max_steps")]
-    pub max_steps: i32,
-    #[serde(default = "default_agent_read_timeout")]
-    pub read_timeout_seconds: i32,
-    #[serde(default = "default_agent_write_timeout")]
-    pub write_timeout_seconds: i32,
-    #[serde(default = "default_agent_max_output_kb")]
-    pub max_output_kb: i32,
-}
-
-fn default_agent_profile_id() -> String {
-    AGENT_DEFAULT_PROFILE_ID.into()
-}
-
-fn default_agent_max_steps() -> i32 {
-    20
-}
-
-fn default_agent_read_timeout() -> i32 {
-    30
-}
-
-fn default_agent_write_timeout() -> i32 {
-    120
-}
-
-fn default_agent_max_output_kb() -> i32 {
-    64
-}
-
-impl Default for AgentSettings {
-    fn default() -> Self {
-        AgentSettings {
-            enabled: true,
-            active_profile_id: AGENT_DEFAULT_PROFILE_ID.into(),
-            profiles: vec![default_agent_profile()],
-            default_mode: AgentMode::Auto,
-            max_steps: default_agent_max_steps(),
-            read_timeout_seconds: default_agent_read_timeout(),
-            write_timeout_seconds: default_agent_write_timeout(),
-            max_output_kb: default_agent_max_output_kb(),
-        }
-    }
-}
-
-impl AgentSettings {
-    /// 去掉空白、丢弃空 id、去重、限制数量，并保证 `active_profile_id` 指向存在的 profile。
-    pub fn sanitized(mut self) -> AgentSettings {
-        self.max_steps = self.max_steps.clamp(1, 20);
-        self.read_timeout_seconds = self.read_timeout_seconds.clamp(5, 120);
-        self.write_timeout_seconds = self.write_timeout_seconds.clamp(5, 600);
-        self.max_output_kb = self.max_output_kb.clamp(8, 1024);
-
-        let mut seen = std::collections::HashSet::new();
-        self.profiles = std::mem::take(&mut self.profiles)
-            .into_iter()
-            .filter_map(|profile| {
-                let id = profile.id.trim().to_string();
-                if id.is_empty() {
-                    return None;
-                }
-                let name = {
-                    let trimmed = profile.name.trim();
-                    if trimmed.is_empty() {
-                        id.clone()
-                    } else {
-                        trimmed.to_string()
-                    }
-                };
-                let base_url = {
-                    let trimmed = profile.base_url.trim().trim_end_matches('/');
-                    if trimmed.is_empty() {
-                        profile.preset.default_base_url().to_string()
-                    } else {
-                        trimmed.to_string()
-                    }
-                };
-                Some(AgentProfile {
-                    id,
-                    name,
-                    preset: profile.preset,
-                    base_url,
-                    model: profile.model.trim().to_string(),
-                })
-            })
-            .filter(|profile| seen.insert(profile.id.clone()))
-            .take(AGENT_MAX_PROFILES)
-            .collect();
-
-        if self.profiles.is_empty() {
-            self.profiles.push(default_agent_profile());
-        }
-
-        self.active_profile_id = self.active_profile_id.trim().to_string();
-        if !self
-            .profiles
-            .iter()
-            .any(|profile| profile.id == self.active_profile_id)
-        {
-            self.active_profile_id = self.profiles[0].id.clone();
-        }
-        self
-    }
-}
-
 /// Global application settings, serialized as a single JSON document under the
 /// `app` key in the `settings` table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -562,9 +351,6 @@ pub struct AppSettings {
     /// Ask before pasting multiline/control/large clipboard text.
     #[serde(default = "default_true")]
     pub confirm_risky_paste: bool,
-    /// Agent 配置。旧设置 JSON 没有该字段时使用默认值。
-    #[serde(default)]
-    pub agent: AgentSettings,
 }
 
 fn default_true() -> bool {
@@ -586,7 +372,6 @@ impl Default for AppSettings {
             confirm_close: true,
             shortcuts: BTreeMap::new(),
             confirm_risky_paste: true,
-            agent: AgentSettings::default(),
         }
     }
 }
@@ -597,7 +382,6 @@ impl AppSettings {
     pub fn sanitized(mut self) -> AppSettings {
         self.terminal_font_size = self.terminal_font_size.clamp(10, 24);
         self.terminal_line_height = self.terminal_line_height.clamp(1.0, 1.8);
-        self.agent = std::mem::take(&mut self.agent).sanitized();
         self.scrollback = self.scrollback.clamp(1000, 100_000);
         if self.terminal_font.trim().is_empty() {
             self.terminal_font = AppSettings::default().terminal_font;

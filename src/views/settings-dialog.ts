@@ -1,5 +1,5 @@
 /**
- * Settings dialog: appearance, terminal, agent, shortcuts and about tabs.
+ * Settings dialog: appearance, terminal, shortcuts and about tabs.
  *
  * Appearance edits are previewed immediately through `applyAppearance()` but
  * are only persisted by the single "保存" action. Cancel, Escape, the close
@@ -17,14 +17,6 @@ import { el, icon, showToast } from "../lib/dom";
 import { DEFAULT_SETTINGS, SettingsDraft } from "../lib/settings-draft";
 import { formatChord } from "../shortcuts/keymap";
 import { resolveTabNavigation } from "../lib/tab-navigation";
-import { createAgentSettingsPanel } from "./agent-settings";
-import {
-  checkRow,
-  selectInput,
-  settingsNote,
-  settingsSection,
-  textInput,
-} from "./settings-section";
 import { createShortcutEditor } from "./shortcuts-section";
 import {
   applyAppearance,
@@ -35,22 +27,11 @@ import {
 } from "../lib/theme";
 import type { AppStore } from "../store/app-store";
 
-export type SettingsTab =
-  | "appearance"
-  | "terminal"
-  | "agent"
-  | "shortcuts"
-  | "about";
-
-export interface SettingsDialogOptions {
-  /** Tab shown on open; defaults to appearance. */
-  initialTab?: SettingsTab;
-}
+type SettingsTab = "appearance" | "terminal" | "shortcuts" | "about";
 
 const TAB_DEFS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
   { id: "appearance", label: "外观" },
   { id: "terminal", label: "终端" },
-  { id: "agent", label: "Agent" },
   { id: "shortcuts", label: "快捷键" },
   { id: "about", label: "关于" },
 ];
@@ -99,6 +80,17 @@ const SHORTCUTS: ReadonlyArray<{ keys: string; action: string }> = [
   { keys: "Space", action: "切换当前勾选状态" },
 ];
 
+function settingsSection(title: string, children: Node[]): HTMLElement {
+  return el("section", "qs-settings-section", [
+    el("div", "qs-settings-section__title", [title]),
+    ...children,
+  ]);
+}
+
+function settingsNote(iconId: string, text: string): HTMLElement {
+  return el("div", "qs-settings-note", [icon(iconId), el("span", undefined, [text])]);
+}
+
 function clampNumber(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -144,6 +136,44 @@ function numberInput(
   input.value = String(value);
   input.inputMode = "decimal";
   return input;
+}
+
+function textInput(id: string, value: string, placeholder: string): HTMLInputElement {
+  const input = document.createElement("input");
+  input.id = id;
+  input.className = "qs-input";
+  input.type = "text";
+  input.value = value;
+  input.placeholder = placeholder;
+  input.spellcheck = false;
+  return input;
+}
+
+function selectInput(id: string): HTMLSelectElement {
+  const select = document.createElement("select");
+  select.id = id;
+  select.className = "qs-select";
+  return select;
+}
+
+function checkRow(
+  id: string,
+  checked: boolean,
+  label: string,
+  description: string,
+): { root: HTMLLabelElement; input: HTMLInputElement } {
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.id = id;
+  input.checked = checked;
+  const root = el("label", "qs-settings-check", [
+    input,
+    el("span", undefined, [
+      label,
+      el("small", undefined, [description]),
+    ]),
+  ]);
+  return { root, input };
 }
 
 function optionButton(
@@ -207,15 +237,12 @@ function aboutRow(label: string, value: Node): HTMLElement {
 }
 
 /** Opens the centered settings dialog for `store`. */
-export function openSettingsDialog(
-  store: AppStore,
-  options: SettingsDialogOptions = {},
-): void {
+export function openSettingsDialog(store: AppStore): void {
   const savedSettings = store.snapshot().settings ?? DEFAULT_SETTINGS;
   const draft = new SettingsDraft(savedSettings);
   applyAppearance(draft.draft);
 
-  let currentTab: SettingsTab = options.initialTab ?? "appearance";
+  let currentTab: SettingsTab = "appearance";
   let saving = false;
   let saved = false;
   let isOpen = true;
@@ -443,28 +470,6 @@ export function openSettingsDialog(
   ]);
   terminalPanel.id = "qs-settings-panel-terminal";
 
-  // ---- Agent panel ----
-  const agentSettingsPanel = createAgentSettingsPanel({
-    getAgent: () => draft.draft.agent,
-    setAgent: (patch) => {
-      draft.set({ agent: { ...draft.draft.agent, ...patch } });
-    },
-    setProfile: (patch) => {
-      const agent = draft.draft.agent;
-      const profiles = agent.profiles.map((profile, index) =>
-        index === 0 ? { ...profile, ...patch } : profile,
-      );
-      draft.set({ agent: { ...agent, profiles } });
-    },
-    getApiKeyState: (profileId) => store.getAgentApiKeyState(profileId),
-    revealApiKey: (profileId) => store.revealAgentApiKey(profileId),
-    saveApiKey: (profileId, apiKey) =>
-      store.saveAgentApiKey(profileId, apiKey),
-    clearApiKey: (profileId) => store.clearAgentApiKey(profileId),
-    testConnection: (request) => store.testAgentConnection(request),
-  });
-  const agentPanel = agentSettingsPanel.element;
-
   // ---- Shortcuts panel ----
   const shortcutEditor = createShortcutEditor({
     getShortcuts: () => draft.draft.shortcuts,
@@ -528,7 +533,6 @@ export function openSettingsDialog(
   const panelIds: Record<SettingsTab, HTMLElement> = {
     appearance: appearancePanel,
     terminal: terminalPanel,
-    agent: agentPanel,
     shortcuts: shortcutsPanel,
     about: aboutPanel,
   };
@@ -563,7 +567,6 @@ export function openSettingsDialog(
   const panelHost = el("div", "qs-settings__panels", [
     appearancePanel,
     terminalPanel,
-    agentPanel,
     shortcutsPanel,
     aboutPanel,
   ]);
@@ -592,12 +595,12 @@ export function openSettingsDialog(
 
   const dialog = openDialog({
     title: "设置",
-    description: "外观、终端与 Agent 偏好保存在本机；终端设置保存后立即生效。",
+    description: "外观与终端偏好保存在本机；终端设置保存后立即生效。",
     iconId: "i-settings",
     wide: true,
     body: settingsRoot,
     footer,
-    initialFocus: tabButtons.get(currentTab),
+    initialFocus: tabButtons.get("appearance"),
     onClose: () => {
       isOpen = false;
       stopWatchingSystem();
@@ -723,12 +726,6 @@ export function openSettingsDialog(
     }
     setStatus(undefined);
     normalizeTerminalDraft();
-    const agentError = agentSettingsPanel.validate();
-    if (agentError) {
-      setStatus(agentError);
-      selectTab("agent");
-      return;
-    }
 
     saving = true;
     saveButton.disabled = true;
@@ -737,14 +734,13 @@ export function openSettingsDialog(
     dialog.setBeforeClose(() => false);
 
     try {
-      await agentSettingsPanel.commitApiKey();
       await store.saveSettings(draft.draft);
       const applied: AppSettings = store.snapshot().settings ?? draft.draft;
       applyAppearance(applied);
       saved = true;
       dialog.setBeforeClose(null);
       dialog.close();
-      showToast("success", "设置已保存", "外观、终端与 Agent 设置已更新");
+      showToast("success", "设置已保存", "外观与终端设置已更新");
     } catch (error) {
       const ipcError = toIpcError(error);
       // Roll the preview and the draft back to the persisted snapshot, keep the
@@ -754,7 +750,6 @@ export function openSettingsDialog(
       syncChoiceStates();
       syncTerminalControls();
       shortcutEditor.refresh();
-      agentSettingsPanel.refresh();
       setStatus(ipcError.message);
       showToast("error", "保存设置失败", ipcError.message);
     } finally {

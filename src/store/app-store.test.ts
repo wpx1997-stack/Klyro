@@ -114,6 +114,7 @@ function makeApi(overrides: Partial<AppApi> = {}): AppApi {
     listNetworkStatus: vi.fn(async () => []),
     startForward: vi.fn(async () => undefined),
     stopForward: vi.fn(async () => undefined),
+    getServerPerf: vi.fn(),
     testConnection: vi.fn(),
     connectSession: vi.fn(),
     terminalWrite: vi.fn(),

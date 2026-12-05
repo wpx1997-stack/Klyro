@@ -113,6 +113,7 @@ pub fn run() {
             commands::tail::start_log_tail,
             commands::tail::stop_log_tail,
             commands::tail::stop_all_log_tails,
+            commands::monitor::server_perf_snapshot,
             commands::window::set_window_chrome_color,
             commands::connection::test_connection,
             commands::terminal::connect_session,

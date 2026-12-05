@@ -35,3 +35,4 @@
 @import "./views/session-log.css" layer(views);
 @import "./views/split-log.css" layer(views);
 @import "./views/network.css" layer(views);
+@import "./views/monitor.css" layer(views);

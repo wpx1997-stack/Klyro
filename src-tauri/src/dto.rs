@@ -135,6 +135,30 @@ pub struct NetworkSessionDto {
     pub forwards: Vec<ForwardRuntimeDto>,
 }
 
+/// One read-only performance snapshot of a remote Linux host.
+///
+/// `cpu_usage_percent` is `None` when the two `/proc/stat` reads carried no
+/// measurable delta; the UI shows an unknown value instead of a fake zero.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerPerf {
+    pub cpu_usage_percent: Option<f64>,
+    pub cpu_cores: u32,
+    pub memory_total_bytes: u64,
+    pub memory_used_bytes: u64,
+    pub swap_total_bytes: u64,
+    pub swap_used_bytes: u64,
+    pub load1: f64,
+    pub load5: f64,
+    pub load15: f64,
+    pub uptime_seconds: u64,
+    pub disk_total_bytes: u64,
+    pub disk_used_bytes: u64,
+    /// Cumulative counters; the frontend derives the current rate.
+    pub network_rx_bytes: u64,
+    pub network_tx_bytes: u64,
+}
+
 /// A session plus its forwarding rules and credential state, returned to the
 /// frontend. Never contains secret material.
 #[derive(Debug, Clone, Serialize)]

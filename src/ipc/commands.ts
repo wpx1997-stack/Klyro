@@ -15,6 +15,7 @@ import type {
   Folder,
   NetworkSession,
   RemoteEntry,
+  ServerPerf,
   Session,
   SessionForm,
   SessionLogContent,
@@ -160,6 +161,8 @@ export interface AppApi {
   listNetworkStatus(): Promise<NetworkSession[]>;
   startForward(sessionId: string, forwardId: string): Promise<void>;
   stopForward(sessionId: string, forwardId: string): Promise<void>;
+  /** Read-only CPU/memory/load/disk/network snapshot on a live terminal. */
+  getServerPerf(terminalId: string): Promise<ServerPerf>;
   testConnection(request: TestConnectionRequest): Promise<TestConnectionResult>;
   /**
    * Opens a real PTY. Both channels must exist before invoking so the first
@@ -232,6 +235,8 @@ export const api: AppApi & SftpApi = {
     call<void>("start_forward", { sessionId, forwardId }),
   stopForward: (sessionId, forwardId) =>
     call<void>("stop_forward", { sessionId, forwardId }),
+  getServerPerf: (terminalId) =>
+    call<ServerPerf>("server_perf_snapshot", { terminalId }),
   testConnection: (request) => call<TestConnectionResult>("test_connection", { request }),
   connectSession: (request, onData, onEvent) => {
     // `onData` carries `InvokeResponseBody::Raw`, exposed as an ArrayBuffer.

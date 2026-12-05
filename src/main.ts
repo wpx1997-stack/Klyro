@@ -15,6 +15,7 @@ import {
   type AppearanceSettings,
 } from "./lib/theme";
 import { installWindowCloseGuard } from "./lib/window-close";
+import { PerfPopover } from "./monitor/perf-popover";
 import { NetworkPopover } from "./network/network-popover";
 import { syncWindowTheme } from "./lib/window-theme";
 import { SessionLogDialog } from "./session-log/dialog";
@@ -208,6 +209,31 @@ async function boot(): Promise<void> {
         subscribe: (listener) => workspaceStore.subscribe(listener),
       },
       onError: (message) => showToast("error", "网络转发", message),
+    });
+
+    const perfPopover = new PerfPopover({
+      api,
+      tabs: {
+        activeTarget: () => {
+          const ws = workspaceStore.snapshot();
+          if (ws.activeTabId === HOME_TAB_ID) {
+            return null;
+          }
+          const tab = workspaceStore.tabForId(ws.activeTabId);
+          if (!tab || !tab.terminalId || tab.status !== "connected") {
+            return null;
+          }
+          const session = store
+            .snapshot()
+            .sessions.find((item) => item.id === tab.sessionId);
+          return {
+            terminalId: tab.terminalId,
+            title: tab.title,
+            host: session?.host ?? "",
+          };
+        },
+        subscribe: (listener) => workspaceStore.subscribe(listener),
+      },
     });
 
     const snippetStore = new SnippetStore(api);
@@ -452,6 +478,7 @@ async function boot(): Promise<void> {
         snippetPopover.button,
         sessionLogDialog.button,
         networkPopover.button,
+        perfPopover.button,
         transferPopover.button,
       ],
       onOpenPalette: () => commandPalette.open(),
@@ -460,6 +487,7 @@ async function boot(): Promise<void> {
       transferPopover.element,
       snippetPopover.element,
       networkPopover.element,
+      perfPopover.element,
     );
 
     // Release probe: tools/perf/startup.mjs reads this mark over CDP.

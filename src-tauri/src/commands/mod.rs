@@ -4,6 +4,7 @@ pub mod app_logs;
 pub mod clipboard;
 pub mod connection;
 pub mod folders;
+pub mod monitor;
 pub mod network;
 pub mod session_logs;
 pub mod sessions;

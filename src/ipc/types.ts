@@ -95,6 +95,27 @@ export interface NetworkSession {
   forwards: ForwardRuntime[];
 }
 
+/**
+ * One read-only snapshot of the active remote host (`server_perf_snapshot`).
+ * Network fields are cumulative counters; the popover derives the rate.
+ */
+export interface ServerPerf {
+  cpuUsagePercent: number | null;
+  cpuCores: number;
+  memoryTotalBytes: number;
+  memoryUsedBytes: number;
+  swapTotalBytes: number;
+  swapUsedBytes: number;
+  load1: number;
+  load5: number;
+  load15: number;
+  uptimeSeconds: number;
+  diskTotalBytes: number;
+  diskUsedBytes: number;
+  networkRxBytes: number;
+  networkTxBytes: number;
+}
+
 export interface Session {
   id: string;
   name: string;

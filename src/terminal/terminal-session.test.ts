@@ -117,6 +117,7 @@ function createFakeView() {
   const settings: unknown[] = [];
   let themeUpdates = 0;
   let focuses = 0;
+  let clears = 0;
   const terminal = {
     cols: 100,
     rows: 30,
@@ -164,6 +165,9 @@ function createFakeView() {
     focus() {
       focuses += 1;
     },
+    clear() {
+      clears += 1;
+    },
     dispose() {
       disposed = true;
       resizeListeners.clear();
@@ -197,6 +201,9 @@ function createFakeView() {
     },
     get focuses() {
       return focuses;
+    },
+    get clears() {
+      return clears;
     },
   };
 }
@@ -307,6 +314,29 @@ describe("TerminalController.openSession", () => {
       ["term-1", Array.from(new TextEncoder().encode("tmux\r"))],
     ]);
     expect(api.api.terminalResize).toHaveBeenCalledWith("term-1", 120, 32);
+  });
+
+  it("notifies after a successful connect", async () => {
+    const onConnected = vi.fn();
+    const { controller, api } = setup({ onConnected });
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+
+    expect(onConnected).toHaveBeenCalledWith("s1");
+  });
+
+  it("clears the local view without writing to the PTY", async () => {
+    const { controller, workspaceStore, api, views } = setup();
+    const opening = controller.openSession(session());
+    api.calls[0].resolve(result("term-1"));
+    await opening;
+
+    const tabId = workspaceStore.tabForSession("s1")!.id;
+    controller.clearTerminal(tabId);
+
+    expect(views[0].clears).toBe(1);
+    expect(api.api.terminalWrite).not.toHaveBeenCalled();
   });
 
   it("does not overwrite the fitted size with a late connected event", async () => {

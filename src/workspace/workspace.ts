@@ -66,6 +66,12 @@ export interface SplitLogPaneLike {
   dispose(): void;
 }
 
+interface TerminalHead {
+  readonly root: HTMLElement;
+  readonly identity: HTMLElement;
+  readonly cwd: HTMLElement;
+}
+
 export interface SplitPaneCallbacks {
   /** The pane's close button was used; the workspace removes the split. */
   onClose(): void;
@@ -86,6 +92,8 @@ export interface WorkspaceViewOptions {
   onReconnectTab?: (tabId: string) => void;
   /** Opens another terminal tab for the same saved connection profile. */
   onDuplicateTab?: (tabId: string) => void;
+  /** Clears the tab's terminal viewport and scrollback (header button). */
+  onClearTab?: (tabId: string) => void;
   /** Creates the left SFTP file panel for a tab (Task 6). */
   createSftpPanel?: (tabId: string) => SftpPanelLike | null;
   /** Creates the split log pane; omitted in isolated views/tests. */
@@ -260,6 +268,8 @@ export class WorkspaceView {
   private readonly splitResizers = new Map<string, HTMLElement>();
   private readonly collapsedSftp = new Set<string>();
   private readonly bannerKeys = new Map<string, string>();
+  private readonly heads = new Map<string, TerminalHead>();
+  private readonly cwds = new Map<string, string>();
   private readonly tabNodes = new Map<string, HTMLElement>();
   private readonly unsubscribeWorkspace: () => void;
   private readonly unsubscribeSessions: () => void;
@@ -421,8 +431,13 @@ export class WorkspaceView {
     panel?.close(bound ?? terminalId);
   }
 
-  /** Terminal output hook: forwards OSC 7 cwd to the tab's file panel. */
+  /** Terminal output hook: shows the cwd in the header and follows it in SFTP. */
   followTabCwd(tabId: string, cwd: string): void {
+    this.cwds.set(tabId, cwd);
+    const head = this.heads.get(tabId);
+    if (head) {
+      head.cwd.textContent = cwd;
+    }
     this.sftpPanelFor(tabId)?.followCwd?.(cwd);
   }
 
@@ -923,6 +938,8 @@ export class WorkspaceView {
         this.boundSftpTerminals.delete(id);
         this.collapsedSftp.delete(id);
         this.bannerKeys.delete(id);
+        this.heads.delete(id);
+        this.cwds.delete(id);
       }
     }
     for (const tab of tabs) {
@@ -995,6 +1012,10 @@ export class WorkspaceView {
     const slot = el("div", "qs-workspace-terminal");
     slot.dataset.tabId = tab.id;
 
+    const head = this.createTerminalHead(tab);
+    slot.append(head.root);
+    this.heads.set(tab.id, head);
+
     pane.append(expand, host, resizer, slot);
     this.panes.set(tab.id, pane);
     this.terminalSlots.set(tab.id, slot);
@@ -1013,6 +1034,64 @@ export class WorkspaceView {
     }
 
     this.applySftpPlacement(tab.id);
+  }
+
+  /** Builds the terminal header: connection identity, cwd and the clear action. */
+  private createTerminalHead(tab: WorkspaceTab): TerminalHead {
+    const identity = el("span", "qs-terminal-head-identity");
+    const cwd = el("span", "qs-terminal-head-cwd");
+
+    const title = el("div", "qs-terminal-head-title", [
+      icon("i-terminal", "qs-icon qs-terminal-head-icon"),
+      identity,
+      el("span", "qs-terminal-head-sep", ["·"]),
+      cwd,
+    ]);
+    title.title = `${tab.title} 的终端`;
+
+    const clearButton = el("button", "qs-terminal-head-btn", [
+      icon("i-refresh", "qs-icon"),
+      "清屏",
+    ]);
+    clearButton.type = "button";
+    clearButton.title = "清空屏幕与回滚缓冲";
+    clearButton.setAttribute("aria-label", "清屏");
+    clearButton.addEventListener("click", () => {
+      this.options.onClearTab?.(tab.id);
+    });
+
+    const root = el("div", "qs-terminal-head", [
+      title,
+      el("div", "qs-terminal-head-actions", [clearButton]),
+    ]);
+
+    const head: TerminalHead = { root, identity, cwd };
+    this.applyTerminalHead(tab, head);
+    return head;
+  }
+
+  /** Refreshes identity and cwd text without rebuilding the header. */
+  private applyTerminalHead(tab: WorkspaceTab, head: TerminalHead): void {
+    const session = this.sessionForTab(tab);
+    head.identity.textContent = session
+      ? `${session.user}@${session.host}:${session.port}`
+      : tab.title;
+    head.cwd.textContent = this.cwds.get(tab.id) ?? "~";
+  }
+
+  private renderTerminalHeads(): void {
+    for (const [tabId, head] of this.heads) {
+      const tab = this.workspaceStore.tabForId(tabId);
+      if (tab) {
+        this.applyTerminalHead(tab, head);
+      }
+    }
+  }
+
+  private sessionForTab(tab: WorkspaceTab): Session | undefined {
+    return this.sessionSource
+      .snapshot()
+      .sessions.find((item) => item.id === tab.sessionId);
   }
 
   /** Applies the global placement and matching size to one mounted pane. */
@@ -1172,14 +1251,13 @@ export class WorkspaceView {
   private renderStatusbar(): void {
     const { tabs, activeTabId } = this.workspaceStore.snapshot();
     const tab = tabs.find((item) => item.id === activeTabId);
+    this.renderTerminalHeads();
     if (!tab) {
       this.statusbar.replaceChildren(statusGroup(["就绪"]));
       return;
     }
 
-    const session = this.sessionSource
-      .snapshot()
-      .sessions.find((item) => item.id === tab.sessionId);
+    const session = this.sessionForTab(tab);
 
     const name = el("span", "qs-statusbar-name", [tab.title]);
     const nameGroup = statusGroup([statusDot(tab.status), name]);

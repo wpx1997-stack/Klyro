@@ -13,11 +13,17 @@ import {
 } from "./clipboard";
 import { confirmPasteRisk } from "./paste-dialog";
 import { PasteGate } from "./paste-gate";
+import { openTerminalContextMenu } from "./context-menu";
+import type { MenuHandle } from "../components/menu";
 import {
   createTerminalSearch,
   type SearchDecorationOptions,
 } from "./search";
-import { chordFromEvent, resolveShortcuts } from "../shortcuts/keymap";
+import {
+  chordFromEvent,
+  formatChord,
+  resolveShortcuts,
+} from "../shortcuts/keymap";
 import { parseCssRgb, searchDecorations, type Rgb } from "./search-colors";
 import { buildTerminalTheme } from "./terminal-theme";
 import { terminalOptions } from "./xterm-options";
@@ -49,6 +55,8 @@ export interface TerminalView {
   /** Re-measures the container. No-op while the host is not laid out yet. */
   fit(): void;
   focus(): void;
+  /** Clears the viewport and scrollback locally; nothing is sent to the PTY. */
+  clear(): void;
   dispose(): void;
   /**
    * Applies font, size, line-height, cursor and scrollback changes.
@@ -118,6 +126,56 @@ export function createTerminalView(
     onClose: () => terminal.focus(),
     clearSelection: () => terminal.clearSelection(),
   });
+
+  const clearTerminal = (): void => {
+    terminal.clear();
+    terminal.focus();
+  };
+
+  let contextMenu: MenuHandle | null = null;
+  const shortcutHint = (chord: string | undefined): string | undefined =>
+    chord ? formatChord(chord) : undefined;
+
+  // WebView2 shows its own menu on the xterm textarea; replace it with the same
+  // actions the keymap exposes. The search overlay keeps its native input menu.
+  const onContextMenu = (event: MouseEvent): void => {
+    if (search.containsTarget(event.target)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    contextMenu?.close();
+    const selection = terminal.getSelection();
+    contextMenu = openTerminalContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      hasSelection: selection !== "",
+      hints: {
+        copy: shortcutHint(shortcuts.copy),
+        paste: shortcutHint(shortcuts.paste),
+        search: shortcutHint(shortcuts.search),
+      },
+      onCopy: () => {
+        void copyTerminalSelection(terminal);
+      },
+      onPaste: () => {
+        pasteGate.run(() => pasteTerminalClipboard(terminal, clipboardGuard));
+      },
+      onPasteSelection: () => {
+        const text = terminal.getSelection();
+        if (text !== "") {
+          pasteGate.run(() => pasteTerminalText(terminal, text, clipboardGuard));
+        }
+      },
+      onSearch: () => search.open(),
+      onClear: clearTerminal,
+      onClose: () => {
+        contextMenu = null;
+        terminal.focus();
+      },
+    });
+  };
+  container.addEventListener("contextmenu", onContextMenu, true);
 
   const onKeyDown = (event: KeyboardEvent): void => {
     // The overlay's input/buttons keep their own typing and paste behavior.
@@ -222,9 +280,15 @@ export function createTerminalView(
     focus(): void {
       terminal.focus();
     },
+    clear(): void {
+      clearTerminal();
+    },
     dispose(): void {
       resizeObserver?.disconnect();
       resizeObserver = null;
+      contextMenu?.close();
+      contextMenu = null;
+      container.removeEventListener("contextmenu", onContextMenu, true);
       container.removeEventListener("keydown", onKeyDown, true);
       container.removeEventListener("paste", onPaste, true);
       search.dispose();

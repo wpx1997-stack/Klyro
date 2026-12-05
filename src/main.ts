@@ -106,6 +106,9 @@ async function boot(): Promise<void> {
           void controller?.openSession(session);
         }
       },
+      onClearTab: (tabId) => {
+        controller?.clearTerminal(tabId);
+      },
       createSftpPanel: (tabId) => {
         let panel: SftpPanel;
         panel = new SftpPanel({
@@ -387,6 +390,10 @@ async function boot(): Promise<void> {
       getSettings: () => store.snapshot().settings,
       getSession: (sessionId) =>
         store.snapshot().sessions.find((session) => session.id === sessionId),
+      // The backend stamps `last_connected_at`; reload so 最近连接 updates.
+      onConnected: () => {
+        void store.refreshSessions().catch(() => undefined);
+      },
       createView: createTerminalView,
     });
 

@@ -67,6 +67,7 @@ export interface TerminalViewLike {
   write(data: ArrayBuffer): void;
   fit(): void;
   focus(): void;
+  clear(): void;
   dispose(): void;
   setSettings(settings: AppSettings): void;
   setTheme(): void;
@@ -106,6 +107,8 @@ export interface TerminalControllerOptions {
   getSettings?: () => AppSettings | null | undefined;
   /** Looks up the current saved session so reconnect uses fresh settings. */
   getSession?: (sessionId: string) => Session | undefined;
+  /** Fires after a terminal connects so the app can reload `lastConnectedAt`. */
+  onConnected?: (sessionId: string) => void;
   /** Injected so unit tests can use a fake instead of real xterm/WebGL. */
   createView: (container: HTMLElement, settings: AppSettings) => TerminalViewLike;
   /** Defaults to the shared `confirmDialog`. */
@@ -218,6 +221,7 @@ export class TerminalController {
   private readonly sftp: SftpTabLifecycle | undefined;
   private readonly getSettings: () => AppSettings | null | undefined;
   private readonly getSession: (sessionId: string) => Session | undefined;
+  private readonly onConnected: (sessionId: string) => void;
   private readonly createView: (
     container: HTMLElement,
     settings: AppSettings,
@@ -258,6 +262,7 @@ export class TerminalController {
     this.sftp = options.sftp;
     this.getSettings = options.getSettings ?? (() => DEFAULT_SETTINGS);
     this.getSession = options.getSession ?? (() => undefined);
+    this.onConnected = options.onConnected ?? (() => {});
     this.createView = options.createView;
     this.confirmClose =
       options.confirmClose ?? ((tab) => this.defaultConfirmClose(tab));
@@ -323,6 +328,7 @@ export class TerminalController {
 
       this.openGenerations.delete(session.id);
       this.mountBridge(bridge, result);
+      this.onConnected(session.id);
     } catch (error) {
       this.workspaceStore.endConnect(session.id);
       this.disposeBridge(bridge);
@@ -432,6 +438,7 @@ export class TerminalController {
       previous.view.focus();
       // The first output may have arrived while terminalId was still unknown.
       this.sendStartup(bridge);
+      this.onConnected(session.id);
     } catch (error) {
       if (!this.isBridgeCurrent(bridge)) {
         return;
@@ -661,6 +668,14 @@ export class TerminalController {
     this.fitAndResize(tabId, bridge);
     bridge.view.focus();
     return bridge.view;
+  }
+
+  /**
+   * Clears one tab's viewport and scrollback locally. Nothing is written to the
+   * PTY; a running remote command keeps running.
+   */
+  clearTerminal(tabId: string): void {
+    this.bridges.get(tabId)?.view.clear();
   }
 
   /**

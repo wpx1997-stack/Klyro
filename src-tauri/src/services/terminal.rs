@@ -228,6 +228,32 @@ pub async fn connect(
         tokio::spawn(run_cwd_watch(reader, on_event));
     }
 
+    // Bookkeeping only: a failed timestamp write must not fail the connection.
+    let touched = tokio::task::spawn_blocking({
+        let store = Arc::clone(&store);
+        let session_id = request.session_id.clone();
+        move || -> Result<(), CommandError> {
+            let mut store = store
+                .lock()
+                .map_err(|_| CommandError::internal("存储锁不可用"))?;
+            store.touch_last_connected(&session_id)?;
+            Ok(())
+        }
+    })
+    .await;
+    match touched {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => log::warn!(
+            "terminal connect: failed to update last_connected_at session={} code={}",
+            request.session_id,
+            error.code
+        ),
+        Err(error) => log::warn!(
+            "terminal connect: last_connected_at task failed session={} error={error}",
+            request.session_id
+        ),
+    }
+
     Ok(ConnectSessionResult {
         terminal_id,
         session_id: request.session_id,

@@ -328,6 +328,81 @@
     color: var(--qs-color-text-muted);
   }
 
+  /* ---- Terminal header ---- */
+  .qs-terminal-head {
+    flex: none;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--qs-space-2);
+    padding: 0 var(--qs-space-3) 0 var(--qs-space-4);
+    border-bottom: 1px solid var(--qs-color-border);
+    background: color-mix(in srgb, var(--qs-color-surface) 55%, transparent);
+  }
+  .qs-terminal-head-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    font-size: var(--qs-fs-md);
+    color: var(--qs-color-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .qs-terminal-head-icon {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    color: var(--qs-color-text-faint);
+  }
+  .qs-terminal-head-identity {
+    font-weight: 600;
+  }
+  .qs-terminal-head-sep {
+    color: var(--qs-color-text-faint);
+  }
+  .qs-terminal-head-cwd {
+    min-width: 0;
+    color: var(--qs-color-text-faint);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .qs-terminal-head-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .qs-terminal-head-btn {
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 var(--qs-space-2);
+    border-radius: var(--qs-radius-xs);
+    border: 1px solid var(--qs-color-border);
+    background: transparent;
+    color: var(--qs-color-text-faint);
+    font-size: var(--qs-fs-sm);
+    cursor: pointer;
+    transition: background var(--qs-t-fast), color var(--qs-t-fast),
+      border-color var(--qs-t-fast);
+  }
+  .qs-terminal-head-btn .qs-icon {
+    width: 12px;
+    height: 12px;
+  }
+  .qs-terminal-head-btn:hover {
+    background: var(--qs-color-hover);
+    border-color: var(--qs-color-border-strong);
+    color: var(--qs-color-text);
+  }
+  .qs-terminal-head-btn:focus-visible {
+    outline: 2px solid var(--qs-color-accent);
+    outline-offset: 1px;
+  }
+
   /* ---- Terminal host (wired in Task 6) ---- */
   .qs-terminal-host {
     position: relative;
@@ -360,12 +435,12 @@
   .qs-workspace-terminal.is-split-vertical {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 5px minmax(0, var(--qs-split-size, 50%));
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
   }
   .qs-workspace-terminal.is-split-horizontal {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) 5px minmax(0, var(--qs-split-size, 50%));
+    grid-template-rows: auto auto minmax(0, 1fr) 5px minmax(0, var(--qs-split-size, 50%));
   }
 
   /* The banner spans both halves, so disconnects stay visible above xterm. */
@@ -374,29 +449,34 @@
     grid-column: 1 / -1;
     grid-row: 1;
   }
+  .qs-workspace-terminal.is-split-vertical > .qs-terminal-head,
+  .qs-workspace-terminal.is-split-horizontal > .qs-terminal-head {
+    grid-column: 1;
+    grid-row: 2;
+  }
   .qs-workspace-terminal.is-split-vertical > .qs-terminal-host {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .qs-workspace-terminal.is-split-vertical > .qs-split-resizer {
-    grid-column: 2;
-    grid-row: 2;
-  }
-  .qs-workspace-terminal.is-split-vertical > .qs-split-log {
-    grid-column: 3;
-    grid-row: 2;
-  }
-  .qs-workspace-terminal.is-split-horizontal > .qs-terminal-host {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .qs-workspace-terminal.is-split-horizontal > .qs-split-resizer {
     grid-column: 1;
     grid-row: 3;
   }
-  .qs-workspace-terminal.is-split-horizontal > .qs-split-log {
+  .qs-workspace-terminal.is-split-vertical > .qs-split-resizer {
+    grid-column: 2;
+    grid-row: 2 / 4;
+  }
+  .qs-workspace-terminal.is-split-vertical > .qs-split-log {
+    grid-column: 3;
+    grid-row: 2 / 4;
+  }
+  .qs-workspace-terminal.is-split-horizontal > .qs-terminal-host {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .qs-workspace-terminal.is-split-horizontal > .qs-split-resizer {
     grid-column: 1;
     grid-row: 4;
+  }
+  .qs-workspace-terminal.is-split-horizontal > .qs-split-log {
+    grid-column: 1;
+    grid-row: 5;
   }
 
   .qs-split-resizer {

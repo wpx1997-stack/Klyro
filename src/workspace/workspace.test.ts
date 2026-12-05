@@ -197,6 +197,25 @@ describe("workspace view", () => {
     expect(status).not.toContain("ms");
   });
 
+  it("shows user@host and the followed cwd in the terminal header", () => {
+    const onClearTab = vi.fn();
+    const { view, workspaceStore } = mount({ onClearTab });
+
+    workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));
+
+    const head = view.paneFor("t1")!.querySelector(".qs-terminal-head")!;
+    expect(head.textContent).toContain("deploy@10.0.0.8:2222");
+    expect(head.querySelector(".qs-terminal-head-cwd")?.textContent).toBe("~");
+
+    view.followTabCwd("t1", "/var/log/nginx");
+    expect(head.querySelector(".qs-terminal-head-cwd")?.textContent).toBe(
+      "/var/log/nginx",
+    );
+
+    head.querySelector("button")!.click();
+    expect(onClearTab).toHaveBeenCalledWith("t1");
+  });
+
   it("returns home when the home tab is clicked", () => {
     const { root, home, view, workspaceStore } = mount();
     workspaceStore.addTab(tab({ id: "t1", sessionId: "s1" }));

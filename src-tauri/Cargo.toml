@@ -1,6 +1,6 @@
 [package]
 name = "klyro"
-version = "1.1.0"
+version = "1.2.0"
 description = "Klyro — a fast, modern SSH GUI client"
 authors = ["Klyro"]
 edition = "2024"
